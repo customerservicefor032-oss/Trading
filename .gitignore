@@ -5,3 +5,6 @@ build/
 .gradle/
 .kotlin/
 local.properties
+
+__pycache__/
+*.pyc
