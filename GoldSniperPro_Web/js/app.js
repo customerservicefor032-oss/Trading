@@ -1433,7 +1433,7 @@ async function refreshRobotState() {
     const run = data.workflow_runs?.[0];
     state.robot = run
       ? {
-          at: Math.floor(new Date(run.created_at).getTime() / 1000),
+          at: Math.floor(new Date(run.updated_at || run.created_at).getTime() / 1000),
           status: run.status,
           conclusion: run.conclusion,
           event: run.event,

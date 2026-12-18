@@ -275,25 +275,10 @@ async function fetchHighImpactEvents(nowSeconds, windowMinutes = 30) {
   }
 }
 
-async function main() {
+/** Un passage complet : données, suivi, filtres, alertes. */
+async function runCycle() {
   const now = Math.floor(Date.now() / 1000);
   console.log(`Analyse du ${new Date(now * 1000).toISOString()}`);
-
-  if (process.env.SEND_TEST === 'true') {
-    const subscriptions = loadSubscriptions();
-    console.log(`${subscriptions.length} abonnement(s) trouvé(s).`);
-    if (!subscriptions.length) {
-      console.log('Aucun abonnement : le secret PUSH_SUBSCRIPTION est absent ou vide.');
-      return;
-    }
-    if (!configurePush()) {
-      console.log('Clé privée VAPID absente : le secret VAPID_PRIVATE_KEY est manquant.');
-      return;
-    }
-    const sent = await sendTestPush(subscriptions);
-    console.log(sent ? `Test envoyé à ${sent} appareil(s).` : 'Aucun envoi réussi.');
-    return;
-  }
 
   const market = await fetchMarket();
   const quoteAge = now - market.quote.epochSeconds;
@@ -412,6 +397,63 @@ async function main() {
     const sent = await sendPush(subscriptions, alert.snapshot);
     console.log(`Push envoyé à ${sent} appareil(s) pour ${alert.key}.`);
   }
+}
+
+async function sendTest() {
+  const subscriptions = loadSubscriptions();
+  console.log(`${subscriptions.length} abonnement(s) trouvé(s).`);
+  if (!subscriptions.length) {
+    console.log('Aucun abonnement : le secret PUSH_SUBSCRIPTION est absent ou vide.');
+    return;
+  }
+  if (!configurePush()) {
+    console.log('Clé privée VAPID absente : le secret VAPID_PRIVATE_KEY est manquant.');
+    return;
+  }
+  const sent = await sendTestPush(subscriptions);
+  console.log(sent ? `Test envoyé à ${sent} appareil(s).` : 'Aucun envoi réussi.');
+}
+
+/** Attente jusqu'à la prochaine frontière de bougie, pour analyser juste après la clôture. */
+function waitUntilNextBoundary(cycleSeconds) {
+  const step = cycleSeconds * 1000;
+  const target = Math.ceil((Date.now() + 3000) / step) * step;
+  return Math.max(2000, target - Date.now());
+}
+
+/**
+ * Le cron GitHub n'est pas ponctuel : un passage isolé peut être espacé de plusieurs heures.
+ * En mode boucle, un seul démarrage couvre une longue plage en réanalysant à chaque bougie.
+ */
+async function main() {
+  if (process.env.SEND_TEST === 'true') {
+    await sendTest();
+    return;
+  }
+
+  const loopMinutes = Number(process.env.LOOP_MINUTES || 0);
+  const cycleSeconds = Number(process.env.CYCLE_SECONDS || 300);
+
+  if (!loopMinutes) {
+    await runCycle();
+    return;
+  }
+
+  const deadline = Date.now() + loopMinutes * 60000;
+  let cycle = 0;
+  while (Date.now() < deadline) {
+    cycle += 1;
+    console.log(`--- cycle ${cycle} ---`);
+    try {
+      await runCycle();
+    } catch (error) {
+      console.error(`Cycle ${cycle} en échec : ${error.message}`);
+    }
+    const wait = waitUntilNextBoundary(cycleSeconds);
+    if (Date.now() + wait > deadline) break;
+    await new Promise((resolve) => setTimeout(resolve, wait));
+  }
+  console.log(`Boucle terminée après ${cycle} cycle(s).`);
 }
 
 const launchedDirectly = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
