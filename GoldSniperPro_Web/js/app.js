@@ -529,11 +529,18 @@ function renderSignals() {
     box.innerHTML = '<article class="card"><p class="muted small">Analyse en attente du flux.</p></article>';
     return;
   }
+  const budget = (state.settings.capital * state.settings.risk) / 100;
   if (decision.type !== 'signal') {
     box.innerHTML = `
       <article class="card">
         <div class="card-head"><h3>SIGNAUX M5</h3><span class="badge warn">${decision.code || 'ATTENTE'}</span></div>
         <ul class="reasons">${(decision.reasons || []).map((r) => `<li>${r}</li>`).join('')}</ul>
+        <div class="levels" style="margin-top:10px">
+          <div class="row"><span>Capital</span><span>${nf(state.settings.capital, 0)} USD</span></div>
+          <div class="row"><span>Risque par trade</span><span>${nf(state.settings.risk, 1)} %</span></div>
+          <div class="row"><span>Budget de risque</span><span>${nf(budget)} USD</span></div>
+        </div>
+        <p class="muted tiny" style="margin-top:6px">Budget prêt pour le prochain signal confirmé.</p>
       </article>`;
     return;
   }
@@ -554,6 +561,7 @@ function renderSignals() {
         <div class="row"><span>TP2</span><span>${nf(s.levels.tp2)}</span></div>
         <div class="row"><span>TP3</span><span>${nf(s.levels.tp3)}</span></div>
         <div class="row"><span>Risque par unité</span><span>${nf(risk)} USD</span></div>
+        <div class="row"><span>Budget de risque</span><span>${nf(budget)} USD</span></div>
         <div class="row"><span>Volume théorique</span><span>${plan.lots ? `${nf(plan.lots)} lot` : 'refusé'}</span></div>
       </div>
       <p class="muted tiny" style="margin-top:8px">${plan.message}</p>
