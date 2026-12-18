@@ -10,6 +10,19 @@ Aucune installation, aucun compte, aucune clé API : le flux public Deriv est lu
 3. Ouvrir l'app depuis la nouvelle icône (elle s'ouvre en plein écran, sans barre Safari).
 4. Onglet **Réglages** → **Activer les notifications** → autoriser.
 
+## Les huit onglets (comme l'APK)
+
+| Onglet | Contenu |
+|---|---|
+| Accueil | Tableau de bord, prix, cotation, décision M5, capital et risque, état de la liaison, notifications |
+| Graphique | Chandeliers M5 / M15 / H1, EMA 9/21/50, OHLC, indicateurs |
+| Signaux | Signal M5 : entrée, stop, TP1–TP3, risque par unité, volume théorique |
+| Scalp | Analyse directionnelle complète : SCALPING M5 et M15, structure, score détaillé, niveaux, price action |
+| Journal | Signaux enregistrés avec état et score |
+| Diagno | Compteurs de bougies, âges, symboles, journal technique |
+| CFD | Indices Volatility et Boom découverts sur le flux (profils non calibrés : aucune analyse) |
+| Réglages | Capital, risque, alertes confirmées / potentielles, annonce vocale |
+
 ## Ce que fait l'app
 
 | Élément | Détail |
@@ -21,9 +34,14 @@ Aucune installation, aucun compte, aucune clé API : le flux public Deriv est lu
 | Sortie | entrée, stop, TP1/TP2/TP3 dérivés de l'ATR, dimensionnement en lots selon capital et risque |
 | Journal | signaux et sorties conservés dans le navigateur (`localStorage`) |
 
-Le portage est vérifié : sur les fixtures réelles Deriv, il produit exactement les mêmes
-valeurs que le moteur Kotlin (ATR `2.9355963668819465`, bande `2.929334681518977`–`5.044797812076557`,
-code de refus `CROISEMENT` et mêmes motifs).
+Les deux portages sont vérifiés sur les trames réelles Deriv, en comparant avec la sortie du
+moteur Kotlin sur les mêmes données :
+
+- moteur M5 : mêmes valeurs (ATR `2.9355963668819465`, bande `2.929334681518977`–`5.044797812076557`,
+  code de refus `CROISEMENT`, mêmes motifs) ;
+- analyse directionnelle : mêmes directions, états, scores, facteurs et niveaux
+  (SCALPING M5 : SELL / POTENTIEL / 59, ATR 2.9355963668819465, stop 3677.3527156402583 ;
+  SCALPING M15 : SELL / POTENTIEL / 46, ATR 6.325587678880948, stop 3684.6083815183215).
 
 ## Notifications : ce qu'iOS autorise vraiment
 

@@ -1,46 +1,61 @@
 import { DerivClient, GOLD_SYMBOL } from './deriv.js';
+import { DEFAULT_SETTINGS, ema, evaluate, fmt, planPosition } from './engine.js';
 import {
-  DEFAULT_SETTINGS,
-  REFUSAL_LABELS,
-  ema,
-  evaluate,
-  fmt,
-  planPosition,
-} from './engine.js';
+  analyze,
+  aggregate,
+  formatNumber,
+  MODES,
+  prepareInputs,
+  stamp,
+} from './analysis.js';
 
-const STORAGE = {
-  settings: 'gsp.settings.v1',
-  signals: 'gsp.signals.v1',
-  journal: 'gsp.journal.v1',
-};
+const VERSION = '3.0.4 (web)';
+const STORAGE = { settings: 'gsp.settings.v2', journal: 'gsp.journal.v2' };
 
 const state = {
-  status: 'IDLE',
-  statusDetail: '',
-  symbol: null,
+  tab: 'accueil',
+  watch: false,
+  conn: 'IDLE',
+  connDetail: '',
   quote: null,
+  quoteAt: 0,
   m5: [],
   m15: [],
-  outcome: null,
-  lastEvaluatedCandle: null,
-  signals: [],
+  symbols: [],
+  decision: null,
+  analysis: {},
+  mode: 'M5_SCALPING',
+  chartTf: 300,
+  logs: [],
   journal: [],
-  settings: { capital: 50, riskPercent: 0.5, notifications: false },
-  error: '',
-  tab: 'dashboard',
+  lastAlertKey: {},
+  settings: {
+    capital: 50,
+    risk: 0.5,
+    notif: false,
+    alertConfirmed: true,
+    alertPotential: false,
+    voice: false,
+  },
 };
 
 const el = (id) => document.getElementById(id);
 const now = () => Math.floor(Date.now() / 1000);
+const nf = (value, digits = 2) => (value == null || Number.isNaN(value) ? '—' : Number(value).toFixed(digits).replace('.', ','));
+
+function log(message) {
+  state.logs.unshift(`${new Date().toLocaleTimeString('fr-FR')} · ${message}`);
+  state.logs = state.logs.slice(0, 120);
+  if (state.tab === 'diagno') render();
+}
 
 function load() {
   try {
-    const s = JSON.parse(localStorage.getItem(STORAGE.settings) || 'null');
-    if (s) state.settings = { ...state.settings, ...s };
-    state.signals = JSON.parse(localStorage.getItem(STORAGE.signals) || '[]');
+    const saved = JSON.parse(localStorage.getItem(STORAGE.settings) || 'null');
+    if (saved) state.settings = { ...state.settings, ...saved };
     state.journal = JSON.parse(localStorage.getItem(STORAGE.journal) || '[]');
   } catch {
-    /* stockage indisponible : on repart des valeurs par défaut */
+    /* stockage indisponible */
   }
 }
 
@@ -48,131 +63,515 @@ function persist(key, value) {
   try {
     localStorage.setItem(key, JSON.stringify(value));
   } catch {
-    /* quota ou mode privé : l'app continue sans persistance */
+    /* quota ou navigation privée */
   }
 }
 
 /* ------------------------------------------------------------------ notifications */
 
-async function notify(title, body, tag) {
-  if (!state.settings.notifications) return;
-  try {
-    const registration = await navigator.serviceWorker?.getRegistration();
-    if (registration?.showNotification) {
-      await registration.showNotification(title, {
-        body,
-        tag,
-        icon: 'icons/icon-192.png',
-        badge: 'icons/icon-192.png',
-        vibrate: [120, 60, 120],
-      });
-      return;
-    }
-    if ('Notification' in window && Notification.permission === 'granted') {
-      new Notification(title, { body, icon: 'icons/icon-192.png' });
-    }
-  } catch {
-    /* notification refusée : l'affichage dans l'app suffit */
-  }
+function notifContext() {
+  const ua = navigator.userAgent;
+  const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const standalone = window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+  const hasApi = 'Notification' in window;
+  const hasSw = 'serviceWorker' in navigator;
+  const permission = hasApi ? Notification.permission : 'unsupported';
+  return { isIOS, standalone, hasApi, hasSw, permission };
 }
 
-async function requestNotifications() {
-  if (!('Notification' in window)) {
-    state.error = "Ce navigateur n'expose pas les notifications.";
-    render();
+/** Pourquoi les notifications ne peuvent pas fonctionner, en clair. */
+function notifBlocker(ctx) {
+  if (!ctx.hasApi) {
+    if (ctx.isIOS && !ctx.standalone) {
+      return "Sur iPhone, Safari n'expose les notifications que si l'app est ajoutée à l'écran d'accueil (Partager → Sur l'écran d'accueil), iOS 16.4 minimum.";
+    }
+    return "Ce navigateur n'expose pas les notifications.";
+  }
+  if (ctx.permission === 'denied') {
+    return 'Autorisation refusée. Réglages du navigateur (ou iOS : Réglages → Notifications → GoldSniper) puis recharge la page.';
+  }
+  return null;
+}
+
+async function showNotification(title, body, tag = 'gsp') {
+  const ctx = notifContext();
+  const blocker = notifBlocker(ctx);
+  if (blocker) throw new Error(blocker);
+  if (ctx.permission !== 'granted') throw new Error('Autorisation non accordée : appuie sur ACTIVER.');
+
+  if (ctx.hasSw) {
+    const registration = await navigator.serviceWorker.ready;
+    await registration.showNotification(title, {
+      body,
+      tag,
+      icon: 'icons/icon-192.png',
+      badge: 'icons/icon-192.png',
+      vibrate: [140, 70, 140],
+      data: { url: './' },
+    });
     return;
   }
+  new Notification(title, { body, icon: 'icons/icon-192.png' });
+}
+
+async function ensurePermission() {
+  const ctx = notifContext();
+  const blocker = notifBlocker(ctx);
+  if (blocker) throw new Error(blocker);
+  if (ctx.permission === 'granted') return 'granted';
   const permission = await Notification.requestPermission();
-  state.settings.notifications = permission === 'granted';
-  persist(STORAGE.settings, state.settings);
-  if (!state.settings.notifications) {
-    state.error = 'Notifications refusées. Sur iPhone : Réglages > Safari > Notifications.';
-  } else {
-    state.error = '';
-    await notify('GoldSniperPro', 'Notifications activées. Un signal déclenchera une alerte.', 'test');
+  if (permission !== 'granted') throw new Error('Autorisation refusée par l’utilisateur.');
+  return permission;
+}
+
+async function enableNotifications() {
+  try {
+    await ensurePermission();
+    state.settings.notif = true;
+    persist(STORAGE.settings, state.settings);
+    await showNotification('GoldSniperPro', 'Notifications activées.', 'gsp-on');
+    log('Notifications activées.');
+  } catch (error) {
+    state.settings.notif = false;
+    persist(STORAGE.settings, state.settings);
+    state.notifError = error.message;
+    log(`Notifications indisponibles : ${error.message}`);
   }
   render();
 }
 
-/* ------------------------------------------------------------------------- journal */
+async function testNotification() {
+  try {
+    await ensurePermission();
+    state.settings.notif = true;
+    persist(STORAGE.settings, state.settings);
+    await showNotification(
+      'GoldSniperPro — test',
+      `Alerte de test ${new Date().toLocaleTimeString('fr-FR')} : si tu vois ce message, les notifications fonctionnent.`,
+      'gsp-test',
+    );
+    state.notifError = '';
+    log('Notification de test envoyée.');
+  } catch (error) {
+    state.notifError = error.message;
+    log(`Test de notification échoué : ${error.message}`);
+  }
+  render();
+}
 
-function logJournal(entry) {
+function announce(text) {
+  if (!state.settings.voice || !('speechSynthesis' in window)) return;
+  try {
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = 'fr-FR';
+    speechSynthesis.speak(utterance);
+  } catch {
+    /* voix indisponible */
+  }
+}
+
+/* ---------------------------------------------------------------------- journal */
+
+function addJournal(entry) {
   state.journal.unshift(entry);
   state.journal = state.journal.slice(0, 200);
   persist(STORAGE.journal, state.journal);
 }
 
-/* ------------------------------------------------------------------------- signaux */
+/* --------------------------------------------------------------------- alertes */
 
-function trackSignals(quote) {
-  if (!quote) return;
-  let changed = false;
-  for (const signal of state.signals) {
-    if (signal.status !== 'OPEN') continue;
-    const hitStop = signal.direction === 'BUY' ? quote.price <= signal.levels.stopLoss : quote.price >= signal.levels.stopLoss;
-    const hitTp1 = signal.direction === 'BUY' ? quote.price >= signal.levels.tp1 : quote.price <= signal.levels.tp1;
-    if (hitStop) {
-      signal.status = 'STOP';
-      signal.closedAt = now();
-      changed = true;
-      logJournal({ at: now(), type: 'SORTIE', text: `Stop touché sur ${signal.direction} @ ${fmt(quote.price)}.` });
-      notify('GoldSniperPro — stop', `Le ${signal.direction} a touché son stop à ${fmt(quote.price)} USD.`, `stop-${signal.id}`);
-    } else if (hitTp1) {
-      signal.status = 'TP1';
-      signal.closedAt = now();
-      changed = true;
-      logJournal({ at: now(), type: 'SORTIE', text: `TP1 atteint sur ${signal.direction} @ ${fmt(quote.price)}.` });
-      notify('GoldSniperPro — TP1', `Le ${signal.direction} a atteint TP1 à ${fmt(quote.price)} USD.`, `tp1-${signal.id}`);
-    }
-  }
-  if (changed) persist(STORAGE.signals, state.signals);
-}
+function alertOn(snapshot) {
+  if (!snapshot || snapshot.direction === 'NEUTRE') return;
+  const key = `${snapshot.mode.key}|${snapshot.state}|${snapshot.direction}|${snapshot.triggerCandleEpoch}`;
+  if (state.lastAlertKey[snapshot.mode.key] === key) return;
+  state.lastAlertKey[snapshot.mode.key] = key;
 
-function recordSignal(signal) {
-  const id = `${signal.triggerCandleEpochSeconds}-${signal.direction}`;
-  if (state.signals.some((s) => s.id === id)) return;
-  const entry = { ...signal, id, status: 'OPEN' };
-  state.signals.unshift(entry);
-  state.signals = state.signals.slice(0, 50);
-  persist(STORAGE.signals, state.signals);
-  logJournal({ at: signal.createdAtEpochSeconds, type: 'SIGNAL', text: `${signal.direction} @ ${fmt(signal.levels.entry)} — score ${signal.score.total}/100.` });
-  notify(
-    `GoldSniperPro — ${signal.direction} XAUUSD`,
-    `Entrée ${fmt(signal.levels.entry)} · SL ${fmt(signal.levels.stopLoss)} · TP1 ${fmt(signal.levels.tp1)} · score ${signal.score.total}/100`,
-    `signal-${id}`,
-  );
-}
+  const confirmed = snapshot.state === 'CONFIRMÉ';
+  if (confirmed && !state.settings.alertConfirmed) return;
+  if (!confirmed && !state.settings.alertPotential) return;
 
-/* ---------------------------------------------------------------------- évaluation */
+  const levels = snapshot.levels;
+  const title = `${snapshot.mode.label} · ${snapshot.direction} ${snapshot.state}`;
+  const body = levels
+    ? `Entrée ${nf(levels.entryLow)}–${nf(levels.entryHigh)} · SL ${nf(levels.stopLoss)} · TP1 ${nf(levels.tp1)} · score ${snapshot.score}/100`
+    : `Score ${snapshot.score}/100 — ${snapshot.reasons[0] || ''}`;
 
-let lastRun = 0;
-function runEngine(force = false) {
-  if (!state.m5.length || !state.m15.length) return;
-  const ts = now();
-  if (!force && ts - lastRun < 2) return;
-  lastRun = ts;
-  const outcome = evaluate({
-    symbol: state.symbol?.symbol || GOLD_SYMBOL,
-    m5: state.m5,
-    m15: state.m15,
-    quote: state.quote,
-    now: ts,
-    settings: DEFAULT_SETTINGS,
+  addJournal({
+    at: now(),
+    mode: snapshot.mode.label,
+    direction: snapshot.direction,
+    state: snapshot.state,
+    score: snapshot.score,
+    entry: levels ? (levels.entryLow + levels.entryHigh) / 2 : null,
+    stop: levels?.stopLoss ?? null,
+    tp1: levels?.tp1 ?? null,
+    trigger: snapshot.triggerCandleEpoch,
   });
-  state.outcome = outcome;
-  if (outcome.type === 'signal') recordSignal(outcome.signal);
+
+  if (state.settings.notif) {
+    showNotification(title, body, `gsp-${snapshot.mode.key}`).catch((error) => {
+      state.notifError = error.message;
+    });
+  }
+  announce(`${snapshot.mode.label} ${snapshot.direction === 'BUY' ? 'achat' : 'vente'} ${snapshot.state.toLowerCase()}`);
   render();
 }
 
-/* ------------------------------------------------------------------------- graphique */
+/* ------------------------------------------------------------------- calculs */
 
-function drawChart() {
+function recompute() {
+  const nowSeconds = now();
+  const quoteAge = state.quote ? nowSeconds - state.quote.epochSeconds : null;
+
+  state.decision = evaluate({
+    symbol: GOLD_SYMBOL,
+    m5: state.m5,
+    m15: state.m15,
+    quote: state.quote,
+    now: nowSeconds,
+    settings: DEFAULT_SETTINGS,
+  });
+
+  for (const modeKey of Object.keys(MODES)) {
+    const prepared = prepareInputs(modeKey, state.m5, state.m15, nowSeconds);
+    const snapshot = analyze({
+      modeKey,
+      entryCandles: prepared.entry,
+      confirmCandles: prepared.confirm,
+      contextCandles: prepared.context,
+      bid: state.quote?.bid ?? null,
+      ask: state.quote?.ask ?? null,
+      nowEpochSeconds: nowSeconds,
+      quoteAgeSeconds: quoteAge,
+      capitalUsd: state.settings.capital,
+      riskPercent: state.settings.risk,
+    });
+    state.analysis[modeKey] = snapshot;
+    alertOn(snapshot);
+  }
+  render();
+}
+
+/* --------------------------------------------------------------------- rendu */
+
+const CONN_LABELS = {
+  IDLE: 'HORS LIGNE',
+  CONNECTING: 'CONNEXION…',
+  CONNECTED: 'CONNECTÉ',
+  RECONNECTING: 'RECONNEXION…',
+  RETRYING: 'NOUVELLE TENTATIVE…',
+  DISCONNECTED: 'DÉCONNECTÉ',
+};
+
+function badgeClass() {
+  if (state.conn === 'CONNECTED') return 'badge ok';
+  if (state.conn === 'CONNECTING' || state.conn === 'RETRYING' || state.conn === 'RECONNECTING') return 'badge warn';
+  return 'badge bad';
+}
+
+function row(label, value, cls = '') {
+  return `<div class="row"><span>${label}</span><span class="${cls}">${value}</span></div>`;
+}
+
+function renderHeader() {
+  const quote = state.quote;
+  el('price').textContent = quote ? nf(quote.price) : '—';
+  el('quote-line').textContent = quote
+    ? `bid ${nf(quote.bid)} · ask ${nf(quote.ask)} · spread ${nf(quote.spread)}`
+    : 'en attente du flux Deriv';
+
+  const badge = el('conn-badge');
+  badge.textContent = CONN_LABELS[state.conn] || state.conn;
+  badge.className = badgeClass();
+
+  el('m-capital').textContent = `$${nf(state.settings.capital, 0)}`;
+  el('m-risk').textContent = `${nf(state.settings.risk, 1)} %`;
+
+  const lastQuote = state.quote
+    ? [
+        row('Prix', `${nf(state.quote.price)} USD`),
+        row('Bid / Ask', `${nf(state.quote.bid)} / ${nf(state.quote.ask)}`),
+        row('Spread', `${nf(state.quote.spread)} USD`),
+        row('Reçue à', new Date(state.quote.epochSeconds * 1000).toLocaleTimeString('fr-FR')),
+      ].join('')
+    : row('Cotation', 'aucune', 'warn');
+  el('last-quote').innerHTML = lastQuote;
+
+  const lastM5 = state.m5.at(-1);
+  const lastM15 = state.m15.at(-1);
+  el('link').innerHTML = [
+    row('Flux', state.conn === 'CONNECTED' ? 'public Deriv (lecture seule)' : 'inactif', state.conn === 'CONNECTED' ? 'ok' : 'warn'),
+    row('Bougies M5', `${state.m5.length}`),
+    row('Bougies M15', `${state.m15.length}`),
+    row('Dernière M5', lastM5 ? stamp(lastM5.epochSeconds) : '—'),
+    row('Dernière M15', lastM15 ? stamp(lastM15.epochSeconds) : '—'),
+    row('Reconnexions', `${client?.attempt ?? 0}`),
+  ].join('');
+
+  const ctx = notifContext();
+  const blocker = notifBlocker(ctx);
+  const status = ctx.permission === 'granted' ? 'accordées' : ctx.permission === 'denied' ? 'refusées' : ctx.permission === 'unsupported' ? 'indisponibles' : 'non demandées';
+  const notifRows = [
+    row('Autorisation', status, ctx.permission === 'granted' ? 'ok' : 'warn'),
+    row('App installée', ctx.standalone ? 'oui' : 'non', ctx.standalone ? 'ok' : 'warn'),
+    row('Service worker', ctx.hasSw ? 'disponible' : 'absent', ctx.hasSw ? 'ok' : 'bad'),
+    row('Alertes', state.settings.notif ? 'actives' : 'inactives', state.settings.notif ? 'ok' : ''),
+  ];
+  if (blocker) notifRows.push(`<p class="tiny warn" style="margin:8px 0 0">${blocker}</p>`);
+  if (state.notifError) notifRows.push(`<p class="tiny bad" style="margin:8px 0 0">${state.notifError}</p>`);
+  el('notif-state').innerHTML = notifRows.join('');
+  el('notif-state-2').innerHTML = notifRows.slice(0, 1).join('');
+  el('notif-hint').textContent = ctx.isIOS && !ctx.standalone
+    ? "iPhone : ajoute d'abord l'app à l'écran d'accueil, puis ouvre-la depuis l'icône."
+    : "Sur Android et sur ordinateur, l'alerte s'affiche même si l'onglet est en arrière-plan.";
+
+  el('watch-state').textContent = state.watch
+    ? 'Surveillance active : le flux est lu en continu, chaque bougie clôturée est analysée.'
+    : 'Surveillance arrêtée. Appuie sur DÉMARRER pour lire le flux public Deriv.';
+}
+
+function renderDecision() {
+  const decision = state.decision;
+  const box = el('decision');
+  if (!decision) {
+    box.innerHTML = '';
+    return;
+  }
+  if (decision.type === 'signal') {
+    const s = decision.signal;
+    const plan = planPosition(state.settings.capital, state.settings.risk, Math.abs(s.levels.entry - s.levels.stopLoss));
+    box.innerHTML = `
+      <article class="signal-card ${s.direction === 'BUY' ? 'buy' : 'sell'}">
+        <div class="signal-head">
+          <span class="signal-dir ${s.direction === 'BUY' ? 'buy' : 'sell'}">${s.direction} XAUUSD</span>
+          <span class="signal-score">score ${s.score}/100</span>
+        </div>
+        <div class="levels">
+          <div class="row"><span>Entrée</span><span>${nf(s.levels.entry)}</span></div>
+          <div class="row"><span>Stop Loss</span><span>${nf(s.levels.stopLoss)}</span></div>
+          <div class="row"><span>TP1 / TP2 / TP3</span><span>${nf(s.levels.tp1)} · ${nf(s.levels.tp2)} · ${nf(s.levels.tp3)}</span></div>
+          <div class="row"><span>Volume</span><span>${plan.lots ? `${nf(plan.lots)} lot` : 'refusé'}</span></div>
+        </div>
+        <ul class="reasons">${s.reasons.map((r) => `<li>${r}</li>`).join('')}</ul>
+      </article>`;
+    return;
+  }
+  box.innerHTML = `
+    <article class="card">
+      <div class="card-head">
+        <h3>AUCUN SIGNAL</h3>
+        <span class="badge warn">${decision.code || 'ATTENTE'}</span>
+      </div>
+      <ul class="reasons">${(decision.reasons || []).map((r) => `<li>${r}</li>`).join('')}</ul>
+    </article>`;
+}
+
+function renderSignals() {
+  const decision = state.decision;
+  const box = el('signals');
+  if (!decision) {
+    box.innerHTML = '<article class="card"><p class="muted small">Analyse en attente du flux.</p></article>';
+    return;
+  }
+  if (decision.type !== 'signal') {
+    box.innerHTML = `
+      <article class="card">
+        <div class="card-head"><h3>SIGNAUX M5</h3><span class="badge warn">${decision.code || 'ATTENTE'}</span></div>
+        <ul class="reasons">${(decision.reasons || []).map((r) => `<li>${r}</li>`).join('')}</ul>
+      </article>`;
+    return;
+  }
+  const s = decision.signal;
+  const risk = Math.abs(s.levels.entry - s.levels.stopLoss);
+  const plan = planPosition(state.settings.capital, state.settings.risk, risk);
+  box.innerHTML = `
+    <article class="signal-card ${s.direction === 'BUY' ? 'buy' : 'sell'}">
+      <div class="signal-head">
+        <span class="signal-dir ${s.direction === 'BUY' ? 'buy' : 'sell'}">${s.direction}</span>
+        <span class="signal-score">${s.score}/100</span>
+      </div>
+      <p class="muted tiny">Bougie ${stamp(s.triggerCandleEpochSeconds)} · expire ${stamp(s.expiresAtEpochSeconds)}</p>
+      <div class="levels">
+        <div class="row"><span>Entrée</span><span>${nf(s.levels.entry)}</span></div>
+        <div class="row"><span>Stop Loss</span><span>${nf(s.levels.stopLoss)}</span></div>
+        <div class="row"><span>TP1</span><span>${nf(s.levels.tp1)}</span></div>
+        <div class="row"><span>TP2</span><span>${nf(s.levels.tp2)}</span></div>
+        <div class="row"><span>TP3</span><span>${nf(s.levels.tp3)}</span></div>
+        <div class="row"><span>Risque par unité</span><span>${nf(risk)} USD</span></div>
+        <div class="row"><span>Volume théorique</span><span>${plan.lots ? `${nf(plan.lots)} lot` : 'refusé'}</span></div>
+      </div>
+      <p class="muted tiny" style="margin-top:8px">${plan.message}</p>
+      <ul class="reasons">${s.reasons.map((r) => `<li>${r}</li>`).join('')}</ul>
+    </article>`;
+}
+
+function renderScalp() {
+  const snapshot = state.analysis[state.mode];
+  const box = el('scalp');
+  if (!snapshot) {
+    box.innerHTML = '<article class="card"><p class="muted small">Analyse en attente : la surveillance doit être active et l’historique suffisant (60 bougies clôturées).</p></article>';
+    return;
+  }
+
+  const badge = (() => {
+    if (snapshot.state === 'CONFIRMÉ' && snapshot.executionBlocked) return ['RISQUE REFUSÉ', 'bad'];
+    if (snapshot.state === 'CONFIRMÉ') return ['CONFIRMÉ', 'ok'];
+    if (snapshot.state === 'POTENTIEL') return ['POTENTIEL', 'warn'];
+    return ['ATTENDRE', ''];
+  })();
+
+  const stateText = (() => {
+    if (snapshot.state === 'CONFIRMÉ' && snapshot.executionBlocked) {
+      return 'Signal techniquement confirmé, mais NON EXÉCUTABLE dans ce budget.';
+    }
+    if (snapshot.state === 'CONFIRMÉ') return "Toutes les conditions d'entrée sont réunies.";
+    if (snapshot.state === 'POTENTIEL') return "Direction détectée, confirmation incomplète : ce n'est pas une entrée.";
+    return "Aucune entrée autorisée dans l'état actuel des données.";
+  })();
+
+  const structure = snapshot.structure;
+  const dirRows = [
+    row('Prix actuel', `${nf(snapshot.price)} USD`),
+    row('Spread reçu', snapshot.spread == null ? '—' : `${nf(snapshot.spread)} USD`),
+    row(`ATR ${snapshot.mode.entryLabel}`, snapshot.atr == null ? '—' : `${nf(snapshot.atr)} USD`),
+    row('ADX', snapshot.adx == null ? '—' : nf(snapshot.adx)),
+    row('RSI', snapshot.rsi == null ? '—' : nf(snapshot.rsi)),
+  ];
+  if (structure) {
+    const breaks = [
+      structure.bosUp ? 'BOS ↑' : null,
+      structure.bosDown ? 'BOS ↓' : null,
+      structure.chochUp ? 'CHOCH ↑' : null,
+      structure.chochDown ? 'CHOCH ↓' : null,
+    ].filter(Boolean).join(' · ') || 'aucune';
+    dirRows.push(
+      row('Structure', structure.trend),
+      row('Cassure (BOS / CHOCH)', breaks),
+      row('Support / résistance', `${nf(structure.support)} / ${nf(structure.resistance)}`),
+      row('Pullback sur EMA 21', structure.pullback ? 'oui' : 'non'),
+    );
+  }
+  if (snapshot.confirmation) {
+    dirRows.push(row(
+      `Confirmation ${snapshot.confirmation.label}`,
+      `${snapshot.confirmation.direction} (${snapshot.confirmation.candles} bougies)`,
+      snapshot.confirmation.aligned ? 'ok' : 'warn',
+    ));
+  }
+  if (snapshot.context) {
+    dirRows.push(row(
+      `Contexte ${snapshot.context.label}`,
+      `${snapshot.context.direction} (${snapshot.context.candles} bougies)`,
+      snapshot.context.aligned ? 'ok' : 'warn',
+    ));
+  }
+  dirRows.push(row('Bougie analysée', stamp(snapshot.triggerCandleEpoch)));
+
+  const levels = snapshot.levels;
+  const levelsHtml = levels
+    ? [
+        row("Zone d'entrée", `${nf(levels.entryLow)} – ${nf(levels.entryHigh)}`),
+        row('Stop Loss', nf(levels.stopLoss)),
+        row(`TP1 (${levels.rewardRisk1}R)`, nf(levels.tp1)),
+        row(`TP2 (${levels.rewardRisk2}R)`, nf(levels.tp2)),
+        row(`TP3 (${levels.rewardRisk3}R)`, nf(levels.tp3)),
+        row('Risque par unité', `${nf(levels.riskPerUnit)} USD`),
+        row('Budget de risque', `${nf(levels.riskBudgetUsd)} USD`),
+        row('Volume théorique', levels.lots ? `${nf(levels.lots)} lot` : 'refusé'),
+      ].join('')
+    : `<p class="muted small">Aucun niveau : aucune direction dominante.</p>`;
+
+  const factors = snapshot.factors
+    .map((f) => `<div class="factor"><span>${f.label}</span><span class="${f.positive ? 'pos' : 'neg'}">${nf(f.points, 0)} / ${nf(f.maxPoints, 0)}</span></div>`)
+    .join('');
+
+  const priceAction = snapshot.priceAction.length
+    ? `<div class="levels">${snapshot.priceAction.map((e) => row(e.name, e.direction)).join('')}</div>`
+    : '<p class="muted tiny">Aucune configuration de price action sur la dernière bougie.</p>';
+
+  box.innerHTML = `
+    <article class="card">
+      <div class="card-head">
+        <h3>ANALYSE DIRECTIONNELLE ${snapshot.mode.entryLabel}</h3>
+        <span class="badge ${badge[1]}">${badge[0]}</span>
+      </div>
+      <p class="muted tiny">Entrée ${snapshot.mode.entryLabel} · Confirmation ${snapshot.mode.confirmLabel} · Contexte ${snapshot.mode.contextLabel}</p>
+      <p class="small" style="margin:8px 0 10px">${stateText}</p>
+      <div class="kv">${dirRows.join('')}</div>
+      <ul class="reasons">${snapshot.reasons.map((r) => `<li>${r}</li>`).join('')}</ul>
+    </article>
+
+    <article class="card">
+      <h3>SCORE DE CONFIANCE ${snapshot.score}/100</h3>
+      <div class="progress"><i style="width:${snapshot.score}%"></i></div>
+      <p class="muted tiny">Indice de qualité de la configuration. Ce n'est pas une probabilité de gain.</p>
+    </article>
+
+    <article class="card">
+      <h3>SIGNAL D'ENTRÉE</h3>
+      <div class="levels">${levelsHtml}</div>
+      ${levels?.message ? `<p class="muted tiny" style="margin-top:8px">${levels.message}</p>` : ''}
+    </article>
+
+    <article class="card">
+      <h3>DÉTAIL DU SCORE</h3>
+      ${factors}
+    </article>
+
+    <article class="card">
+      <h3>PRICE ACTION</h3>
+      ${priceAction}
+    </article>
+
+    <p class="muted tiny">Le score mesure la qualité de la configuration, pas une probabilité de gain. Aucun ordre n'est envoyé : l'exécution reste manuelle.</p>`;
+}
+
+function chartCandles() {
+  if (state.chartTf === 300) return state.m5;
+  if (state.chartTf === 900) return state.m15;
+  return aggregate(state.m15, 900, 3600);
+}
+
+function renderChart() {
+  const candles = chartCandles();
+  el('chart-title').textContent = `XAUUSD · ${state.chartTf === 300 ? 'M5' : state.chartTf === 900 ? 'M15' : 'H1'}`;
   const canvas = el('chart');
-  if (!canvas || !state.m5.length) return;
-  const candles = state.m5.slice(-60);
+  if (!candles.length) {
+    el('chart-ohlc').innerHTML = row('Bougies', '0');
+    return;
+  }
+  drawCandles(canvas, candles.slice(-90));
+
+  const last = candles.at(-1);
+  el('chart-ohlc').innerHTML = [
+    row('Ouverture', nf(last.open)),
+    row('Plus haut', nf(last.high)),
+    row('Plus bas', nf(last.low)),
+    row('Clôture', nf(last.close)),
+    row('Bougies affichées', `${Math.min(90, candles.length)} / ${candles.length}`),
+  ].join('');
+
+  const closes = candles.map((c) => c.close);
+  el('chart-indicators').innerHTML = [
+    tile('EMA 9', nf(ema(closes, 9).at(-1))),
+    tile('EMA 21', nf(ema(closes, 21).at(-1))),
+    tile('EMA 50', nf(ema(closes, 50).at(-1))),
+    tile('EMA 200', nf(ema(closes, 200).at(-1))),
+    tile('RSI 14', nf(state.analysis[state.mode]?.rsi)),
+    tile('ATR 14', nf(state.analysis[state.mode]?.atr)),
+    tile('ADX 14', nf(state.analysis[state.mode]?.adx)),
+    tile('Bougies', `${candles.length}`),
+  ].join('');
+}
+
+function tile(label, value) {
+  return `<div class="tile"><span>${label}</span><strong>${value}</strong></div>`;
+}
+
+function drawCandles(canvas, candles) {
   const ratio = window.devicePixelRatio || 1;
   const width = canvas.clientWidth || 320;
-  const height = 150;
+  const height = 240;
   if (canvas.width !== width * ratio || canvas.height !== height * ratio) {
     canvas.width = width * ratio;
     canvas.height = height * ratio;
@@ -186,13 +585,13 @@ function drawChart() {
   const max = Math.max(...highs);
   const min = Math.min(...lows);
   const span = max - min || 1;
-  const top = 8;
-  const bottom = height - 8;
+  const top = 10;
+  const bottom = height - 10;
   const y = (value) => bottom - ((value - min) / span) * (bottom - top);
   const slot = width / candles.length;
-  const bodyWidth = Math.max(1.5, slot * 0.6);
+  const bodyWidth = Math.max(1.5, slot * 0.62);
 
-  ctx.strokeStyle = 'rgba(29, 58, 95, 0.7)';
+  ctx.strokeStyle = '#e2e9f4';
   ctx.lineWidth = 1;
   for (let i = 1; i < 4; i++) {
     const gy = top + ((bottom - top) * i) / 4;
@@ -205,8 +604,8 @@ function drawChart() {
   candles.forEach((c, i) => {
     const x = i * slot + slot / 2;
     const up = c.close >= c.open;
-    ctx.strokeStyle = up ? '#16a06a' : '#d24545';
-    ctx.fillStyle = up ? '#16a06a' : '#d24545';
+    ctx.strokeStyle = up ? '#159b69' : '#d94a55';
+    ctx.fillStyle = up ? '#159b69' : '#d94a55';
     ctx.beginPath();
     ctx.moveTo(x, y(c.high));
     ctx.lineTo(x, y(c.low));
@@ -216,16 +615,14 @@ function drawChart() {
     ctx.fillRect(x - bodyWidth / 2, bodyTop, bodyWidth, bodyHeight);
   });
 
-  const closes = state.m5.map((c) => c.close);
-  const fast = ema(closes, 9).slice(-60);
-  const mid = ema(closes, 21).slice(-60);
+  const closes = candles.map((c) => c.close);
   const line = (series, color) => {
     ctx.strokeStyle = color;
     ctx.lineWidth = 1.6;
     ctx.beginPath();
     let started = false;
     series.forEach((value, i) => {
-      if (value === null) return;
+      if (value == null) return;
       const x = i * slot + slot / 2;
       if (!started) {
         ctx.moveTo(x, y(value));
@@ -236,187 +633,230 @@ function drawChart() {
     });
     ctx.stroke();
   };
-  line(fast, '#4d9bf0');
-  line(mid, '#e0a83c');
+  line(ema(closes, 9), '#4d9bf0');
+  line(ema(closes, 21), '#e0a83c');
+  line(ema(closes, 50), '#a45ad6');
 }
 
-/* ---------------------------------------------------------------------------- rendu */
+function renderJournal() {
+  const box = el('journal');
+  if (!state.journal.length) {
+    box.innerHTML = '<p class="muted small">Aucun signal enregistré pour le moment.</p>';
+    return;
+  }
+  box.innerHTML = state.journal
+    .map((entry) => {
+      const time = new Date(entry.at * 1000).toLocaleString('fr-FR');
+      const dir = entry.direction === 'BUY' ? 'buy' : 'sell';
+      return `<div class="entry">
+        <div class="entry-head">
+          <span class="entry-dir ${dir}">${entry.direction} · ${entry.mode}</span>
+          <span class="entry-time">${time}</span>
+        </div>
+        <div class="entry-detail">${entry.state} · score ${entry.score}/100${entry.entry != null ? ` · entrée ${nf(entry.entry)} · SL ${nf(entry.stop)} · TP1 ${nf(entry.tp1)}` : ''}</div>
+      </div>`;
+    })
+    .join('');
+}
 
-const STATUS_LABELS = {
-  IDLE: 'HORS LIGNE',
-  CONNECTING: 'CONNEXION…',
-  CONNECTED: 'CONNECTÉ',
-  RECONNECTING: 'RECONNEXION…',
-  RETRYING: 'NOUVELLE TENTATIVE…',
-  DISCONNECTED: 'DÉCONNECTÉ',
-};
+function renderDiagno() {
+  const nowSeconds = now();
+  const lastM5 = state.m5.filter((c) => c.epochSeconds + 300 <= nowSeconds).at(-1);
+  const lastM15 = state.m15.filter((c) => c.epochSeconds + 900 <= nowSeconds).at(-1);
+  el('diag').innerHTML = [
+    row('État du flux', CONN_LABELS[state.conn] || state.conn, state.conn === 'CONNECTED' ? 'ok' : 'warn'),
+    row('Bougies M5', `${state.m5.length}`),
+    row('Bougies M15', `${state.m15.length}`),
+    row('H1 agrégé', `${aggregate(state.m15, 900, 3600).length}`),
+    row('Âge dernière M5 clôturée', lastM5 ? `${Math.max(0, nowSeconds - (lastM5.epochSeconds + 300))} s` : '—'),
+    row('Âge dernière M15 clôturée', lastM15 ? `${Math.max(0, nowSeconds - (lastM15.epochSeconds + 900))} s` : '—'),
+    row('Âge de la cotation', state.quote ? `${nowSeconds - state.quote.epochSeconds} s` : '—'),
+    row('Symboles reçus', `${state.symbols.length}`),
+    row('Profil de risque', `${nf(state.settings.capital, 0)} USD · ${nf(state.settings.risk, 1)} %`),
+    row('Version', VERSION),
+  ].join('');
+  el('logs').innerHTML = state.logs.length
+    ? state.logs.map((line) => `<div>${line}</div>`).join('')
+    : '<div>aucun événement</div>';
+}
+
+function renderCfd() {
+  const volatility = state.symbols.filter((s) => (s.market || '').toLowerCase().includes('synthetic') || (s.submarket || '').toLowerCase().includes('volatility'));
+  el('cfd').innerHTML = volatility.length
+    ? volatility.slice(0, 12).map((s) => row(s.displayName || s.symbol, s.isOpen ? 'ouvert' : 'fermé', s.isOpen ? 'ok' : 'warn')).join('')
+    : row('Indices', state.conn === 'CONNECTED' ? 'aucun indice volatility reçu' : 'flux inactif');
+}
 
 function render() {
-  const { outcome, quote, symbol } = state;
-  const snap = outcome?.snapshot;
-
-  el('statusPill').textContent = STATUS_LABELS[state.status] || state.status;
-  el('statusPill').dataset.state = state.status;
-  el('symbolLabel').textContent = symbol ? `${symbol.displayName} · ${symbol.symbol}` : 'XAUUSD · frxXAUUSD';
-  el('price').textContent = quote ? fmt(quote.price) : '—';
-  el('priceSub').textContent = quote
-    ? `bid ${fmt(quote.bid)} · ask ${fmt(quote.ask)} · spread ${fmt(quote.spread)}`
-    : 'en attente du flux';
-
-  const trendText = snap?.trend?.message || 'Analyse en attente des bougies.';
-  el('trendText').textContent = trendText;
-
-  el('metrics').innerHTML = [
-    ['ATR M5', snap ? fmt(snap.atr) : '—'],
-    ['ADX', snap ? fmt(snap.adx) : '—'],
-    ['RSI', snap ? fmt(snap.rsi) : '—'],
-    ['MACD', snap ? fmt(snap.macdHist, 3) : '—'],
-    ['EMA50 − EMA200', snap ? fmt(snap.emaSlow - snap.emaTrend) : '—'],
-    ['Bougies M5', snap ? String(snap.closedM5) : '—'],
-  ]
-    .map(([label, value]) => `<div class="metric"><span>${label}</span><strong>${value}</strong></div>`)
-    .join('');
-
-  const decision = el('decision');
-  if (!outcome) {
-    decision.className = 'card decision';
-    decision.innerHTML = '<p class="muted">Connexion au flux Deriv en cours…</p>';
-  } else if (outcome.type === 'signal') {
-    const s = outcome.signal;
-    const plan = planPosition(state.settings.capital, state.settings.riskPercent, Math.abs(s.levels.entry - s.levels.stopLoss));
-    decision.className = `card decision ${s.direction === 'BUY' ? 'buy' : 'sell'}`;
-    decision.innerHTML = `
-      <div class="decision-head">
-        <span class="badge ${s.direction === 'BUY' ? 'buy' : 'sell'}">${s.direction}</span>
-        <span class="score">Score ${s.score.total}/100</span>
-      </div>
-      <div class="levels">
-        <div><span>Entrée</span><strong>${fmt(s.levels.entry)}</strong></div>
-        <div><span>Stop</span><strong>${fmt(s.levels.stopLoss)}</strong></div>
-        <div><span>TP1</span><strong>${fmt(s.levels.tp1)}</strong></div>
-        <div><span>TP2</span><strong>${fmt(s.levels.tp2)}</strong></div>
-        <div><span>TP3</span><strong>${fmt(s.levels.tp3)}</strong></div>
-      </div>
-      <p class="plan">${plan.message}</p>
-      <ul class="reasons">${s.reasons.map((r) => `<li>${r}</li>`).join('')}</ul>
-    `;
-  } else {
-    decision.className = 'card decision';
-    decision.innerHTML = `
-      <div class="decision-head">
-        <span class="badge neutral">AUCUN SIGNAL</span>
-        <span class="score">${REFUSAL_LABELS[outcome.code] || outcome.code}</span>
-      </div>
-      <ul class="reasons">${outcome.reasons.map((r) => `<li>${r}</li>`).join('')}</ul>
-    `;
-  }
-
-  el('signals').innerHTML = state.signals.length
-    ? state.signals
-        .map(
-          (s) => `
-        <article class="row ${s.direction === 'BUY' ? 'buy' : 'sell'}">
-          <header>
-            <span class="badge ${s.direction === 'BUY' ? 'buy' : 'sell'}">${s.direction}</span>
-            <time>${new Date(s.createdAtEpochSeconds * 1000).toLocaleString('fr-FR')}</time>
-            <span class="status ${s.status.toLowerCase()}">${s.status}</span>
-          </header>
-          <p>Entrée ${fmt(s.levels.entry)} · SL ${fmt(s.levels.stopLoss)} · TP1 ${fmt(s.levels.tp1)} · score ${s.score.total}</p>
-        </article>`,
-        )
-        .join('')
-    : '<p class="muted">Aucun signal enregistré pour le moment.</p>';
-
-  el('journal').innerHTML = state.journal.length
-    ? state.journal
-        .map(
-          (j) => `<li><time>${new Date(j.at * 1000).toLocaleTimeString('fr-FR')}</time>
-            <span class="tag">${j.type}</span> ${j.text}</li>`,
-        )
-        .join('')
-    : '<li class="muted">Journal vide.</li>';
-
-  el('capital').value = state.settings.capital;
-  el('risk').value = state.settings.riskPercent;
-  el('notifState').textContent = state.settings.notifications ? 'Activées' : 'Désactivées';
-  el('notifState').className = state.settings.notifications ? 'ok' : 'off';
-  el('error').textContent = state.error;
-  el('error').hidden = !state.error;
-
-  drawChart();
-
-  for (const section of document.querySelectorAll('[data-tab]')) {
-    section.hidden = section.dataset.tab !== state.tab;
-  }
-  for (const button of document.querySelectorAll('nav button')) {
-    button.classList.toggle('active', button.dataset.target === state.tab);
-  }
+  renderHeader();
+  renderDecision();
+  if (state.tab === 'signaux') renderSignals();
+  if (state.tab === 'scalp') renderScalp();
+  if (state.tab === 'graphique') renderChart();
+  if (state.tab === 'journal') renderJournal();
+  if (state.tab === 'diagno') renderDiagno();
+  if (state.tab === 'cfd') renderCfd();
 }
 
-/* --------------------------------------------------------------------------- démarrage */
+/* ------------------------------------------------------------------ navigation */
 
-function boot() {
-  load();
-  const client = new DerivClient({
-    onStatus: (status, detail) => {
-      state.status = status;
-      state.statusDetail = detail;
-      render();
-    },
-    onSymbol: (symbol) => {
-      state.symbol = symbol;
-      render();
-    },
-    onCandles: (tag, candles) => {
-      if (tag === 'M15') state.m15 = candles;
-      else state.m5 = candles;
-      runEngine(true);
-    },
-    onQuote: (quote) => {
-      state.quote = quote;
-      trackSignals(quote);
-      runEngine();
-    },
-    onError: (message) => {
-      state.error = message;
-      render();
-    },
-  });
-
+function setTab(tab) {
+  state.tab = tab;
+  for (const section of document.querySelectorAll('[data-tab]')) {
+    section.hidden = section.dataset.tab !== tab;
+  }
   for (const button of document.querySelectorAll('nav button')) {
-    button.addEventListener('click', () => {
-      state.tab = button.dataset.target;
-      render();
-    });
+    button.classList.toggle('active', button.dataset.go === tab);
   }
-
-  el('capital').addEventListener('change', (event) => {
-    state.settings.capital = Number(event.target.value) || 0;
-    persist(STORAGE.settings, state.settings);
-    render();
-  });
-  el('risk').addEventListener('change', (event) => {
-    state.settings.riskPercent = Number(event.target.value) || 0;
-    persist(STORAGE.settings, state.settings);
-    render();
-  });
-  el('enableNotifs').addEventListener('click', requestNotifications);
-  el('testNotif').addEventListener('click', () =>
-    notify('GoldSniperPro', 'Notification de test : le canal fonctionne.', 'test'),
-  );
-  el('clearSignals').addEventListener('click', () => {
-    state.signals = [];
-    persist(STORAGE.signals, state.signals);
-    render();
-  });
-
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
-  }
-
-  client.start();
-  setInterval(() => runEngine(true), 15000);
+  window.scrollTo({ top: 0 });
   render();
 }
 
-document.addEventListener('DOMContentLoaded', boot);
+/* ---------------------------------------------------------------------- client */
+
+let client = null;
+let pending = false;
+
+function startWatch() {
+  if (client) return;
+  state.watch = true;
+  client = new DerivClient({
+    symbol: GOLD_SYMBOL,
+    onStatus: (status, detail) => {
+      state.conn = status;
+      state.connDetail = detail || '';
+      log(`Flux : ${status}${detail ? ` (${detail})` : ''}`);
+      render();
+    },
+    onQuote: (quote) => {
+      state.quote = quote;
+      state.quoteAt = Date.now();
+      if (pending) return;
+      pending = true;
+      setTimeout(() => {
+        pending = false;
+        recompute();
+      }, 700);
+    },
+    onCandles: (tag, candles) => {
+      if (tag === 'M5') state.m5 = candles;
+      if (tag === 'M15') state.m15 = candles;
+      log(`Bougies ${tag} : ${candles.length}`);
+      recompute();
+    },
+    onSymbols: (symbols) => {
+      state.symbols = symbols;
+    },
+    onError: (message) => log(message),
+  });
+  client.start();
+  log('Surveillance démarrée.');
+  render();
+}
+
+function stopWatch() {
+  state.watch = false;
+  if (client) {
+    client.stop();
+    client = null;
+  }
+  state.conn = 'IDLE';
+  log('Surveillance arrêtée.');
+  render();
+}
+
+/* --------------------------------------------------------------------- démarrage */
+
+function wire() {
+  el('start').addEventListener('click', startWatch);
+  el('stop').addEventListener('click', stopWatch);
+  el('notif-enable').addEventListener('click', enableNotifications);
+  el('notif-test').addEventListener('click', testNotification);
+
+  for (const button of document.querySelectorAll('nav button')) {
+    button.addEventListener('click', () => setTab(button.dataset.go));
+  }
+
+  el('chart-tf').addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-tf]');
+    if (!button) return;
+    state.chartTf = Number(button.dataset.tf);
+    for (const b of el('chart-tf').children) b.classList.toggle('active', b === button);
+    renderChart();
+  });
+
+  el('mode-select').addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-mode]');
+    if (!button) return;
+    state.mode = button.dataset.mode;
+    for (const b of el('mode-select').children) b.classList.toggle('active', b === button);
+    renderScalp();
+  });
+
+  el('capital').addEventListener('input', (event) => {
+    const value = Number(event.target.value);
+    if (Number.isFinite(value) && value > 0) {
+      state.settings.capital = value;
+      persist(STORAGE.settings, state.settings);
+      recompute();
+    }
+  });
+
+  el('risk').addEventListener('input', (event) => {
+    const value = Number(event.target.value);
+    if (Number.isFinite(value) && value > 0) {
+      state.settings.risk = value;
+      persist(STORAGE.settings, state.settings);
+      recompute();
+    }
+  });
+
+  el('alert-confirmed').addEventListener('change', (event) => {
+    state.settings.alertConfirmed = event.target.checked;
+    persist(STORAGE.settings, state.settings);
+  });
+
+  el('alert-potential').addEventListener('change', (event) => {
+    state.settings.alertPotential = event.target.checked;
+    persist(STORAGE.settings, state.settings);
+  });
+
+  el('alert-voice').addEventListener('change', (event) => {
+    state.settings.voice = event.target.checked;
+    persist(STORAGE.settings, state.settings);
+    el('voice').classList.toggle('on', state.settings.voice);
+  });
+
+  el('voice').addEventListener('click', () => {
+    state.settings.voice = !state.settings.voice;
+    persist(STORAGE.settings, state.settings);
+    el('alert-voice').checked = state.settings.voice;
+    el('voice').classList.toggle('on', state.settings.voice);
+    if (state.settings.voice) announce('Annonce vocale activée.');
+  });
+
+  el('journal-clear').addEventListener('click', () => {
+    state.journal = [];
+    persist(STORAGE.journal, state.journal);
+    renderJournal();
+  });
+}
+
+function boot() {
+  load();
+  el('capital').value = state.settings.capital;
+  el('risk').value = state.settings.risk;
+  el('alert-confirmed').checked = state.settings.alertConfirmed;
+  el('alert-potential').checked = state.settings.alertPotential;
+  el('alert-voice').checked = state.settings.voice;
+  el('voice').classList.toggle('on', state.settings.voice);
+  el('version').textContent = `GoldSniperPro ${VERSION} — moteur identique à l'APK (mêmes seuils, mêmes refus).`;
+  wire();
+  render();
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js').catch((error) => log(`Service worker : ${error.message}`));
+  }
+  startWatch();
+}
+
+boot();

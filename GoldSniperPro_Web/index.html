@@ -1,114 +1,203 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="fr">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>GoldSniperPro</title>
-  <meta name="theme-color" content="#0b1a33">
-  <meta name="description" content="Signaux XAUUSD M5/M15 sur le flux public Deriv — lecture seule, aucun ordre.">
-  <link rel="manifest" href="manifest.webmanifest">
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="GoldSniper">
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="styles.css">
-</head>
-<body>
-  <header class="topbar">
-    <div class="brand">
-      <span class="dot" id="statusPill" data-state="IDLE">HORS LIGNE</span>
-      <h1>GOLD SNIPER PRO</h1>
-      <p id="symbolLabel">XAUUSD · frxXAUUSD</p>
-    </div>
-    <div class="price-block">
-      <strong id="price">—</strong>
-      <span id="priceSub">en attente du flux</span>
-    </div>
-  </header>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#071A33" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="GoldSniper" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+    <link rel="icon" href="icons/icon-192.png" />
+    <link rel="stylesheet" href="styles.css" />
+    <title>GoldSniperPro</title>
+  </head>
+  <body>
+    <header class="topbar">
+      <div>
+        <h1>GOLD SNIPER PRO</h1>
+        <p>XAUUSD &nbsp;•&nbsp; Centre de trading</p>
+      </div>
+      <button id="voice" class="icon-btn" title="Annonce vocale" aria-label="Annonce vocale">🔊</button>
+    </header>
 
-  <main>
-    <p id="error" class="error" hidden></p>
+    <main>
+      <!-- ACCUEIL -->
+      <section data-tab="accueil">
+        <article class="hero">
+          <p class="hero-kicker">TABLEAU DE BORD</p>
+          <h2>XAUUSD / GOLD</h2>
+          <p class="hero-sub">M5 • Confirmation M15</p>
+          <div class="hero-price"><span id="price">—</span><small>USD</small></div>
+          <div class="hero-quote" id="quote-line">bid — · ask — · spread —</div>
+        </article>
 
-    <section data-tab="dashboard">
-      <article class="card" id="decision">
-        <p class="muted">Connexion au flux Deriv en cours…</p>
-      </article>
+        <article class="card">
+          <div class="card-head">
+            <h3>SURVEILLANCE</h3>
+            <span id="conn-badge" class="badge">HORS LIGNE</span>
+          </div>
+          <p class="muted small" id="watch-state">La surveillance lit le flux public Deriv et analyse chaque bougie clôturée.</p>
+          <div class="row-buttons">
+            <button id="start" class="primary">DÉMARRER</button>
+            <button id="stop" class="ghost">ARRÊTER</button>
+          </div>
+        </article>
 
-      <article class="card">
-        <h2>M5 · 60 dernières bougies</h2>
-        <canvas id="chart" height="150" aria-label="Graphique M5"></canvas>
-        <p class="legend"><span class="key ema9">EMA9</span><span class="key ema21">EMA21</span></p>
-      </article>
+        <article class="card">
+          <h3>DERNIÈRE COTATION</h3>
+          <div id="last-quote" class="kv"></div>
+        </article>
 
-      <article class="card">
-        <h2>Structure M5</h2>
-        <p id="trendText" class="trend">Analyse en attente des bougies.</p>
-        <div class="metrics" id="metrics"></div>
-      </article>
-    </section>
+        <div id="decision"></div>
 
-    <section data-tab="signals" hidden>
-      <article class="card">
-        <div class="card-head">
-          <h2>Signaux</h2>
-          <button id="clearSignals" class="ghost">Vider</button>
+        <div class="metrics">
+          <div class="metric"><span>Capital</span><strong id="m-capital">—</strong></div>
+          <div class="metric"><span>Risque / trade</span><strong id="m-risk">—</strong></div>
         </div>
+
+        <article class="card">
+          <h3>ÉTAT DE LA LIAISON</h3>
+          <div id="link" class="kv"></div>
+        </article>
+
+        <article class="card">
+          <h3>NOTIFICATIONS</h3>
+          <div id="notif-state" class="kv"></div>
+          <div class="row-buttons">
+            <button id="notif-enable" class="primary">ACTIVER</button>
+            <button id="notif-test" class="ghost">TESTER</button>
+          </div>
+          <p class="muted tiny" id="notif-hint"></p>
+        </article>
+      </section>
+
+      <!-- GRAPHIQUE -->
+      <section data-tab="graphique" hidden>
+        <div class="segmented" id="chart-tf">
+          <button data-tf="300" class="active">M5</button>
+          <button data-tf="900">M15</button>
+          <button data-tf="3600">H1</button>
+        </div>
+        <article class="card">
+          <h3 id="chart-title">XAUUSD · M5</h3>
+          <canvas id="chart" height="240"></canvas>
+          <p class="legend"><span class="key ema9">EMA9</span><span class="key ema21">EMA21</span><span class="key ema50">EMA50</span></p>
+          <div id="chart-ohlc" class="kv"></div>
+        </article>
+        <article class="card">
+          <h3>INDICATEURS</h3>
+          <div id="chart-indicators" class="grid2"></div>
+        </article>
+      </section>
+
+      <!-- SIGNAUX -->
+      <section data-tab="signaux" hidden>
         <div id="signals"></div>
-      </article>
-    </section>
+      </section>
 
-    <section data-tab="journal" hidden>
-      <article class="card">
-        <h2>Journal</h2>
-        <ul id="journal" class="journal"></ul>
-      </article>
-    </section>
+      <!-- SCALP -->
+      <section data-tab="scalp" hidden>
+        <div class="segmented" id="mode-select">
+          <button data-mode="M5_SCALPING" class="active">
+            <span>SCALPING</span><strong>M5</strong><small>Entrée M5 · Conf. M15 · Contexte H1</small>
+          </button>
+          <button data-mode="M15_SCALPING">
+            <span>SCALPING</span><strong>M15</strong><small>Entrée M15 · Conf. H1 · Contexte H4</small>
+          </button>
+        </div>
+        <div id="scalp"></div>
+      </section>
 
-    <section data-tab="settings" hidden>
-      <article class="card">
-        <h2>Réglages</h2>
-        <label class="field">
-          <span>Capital (USD)</span>
-          <input id="capital" type="number" min="1" step="1" inputmode="decimal">
-        </label>
-        <label class="field">
-          <span>Risque par trade (%)</span>
-          <input id="risk" type="number" min="0.1" max="5" step="0.1" inputmode="decimal">
-        </label>
-      </article>
+      <!-- JOURNAL -->
+      <section data-tab="journal" hidden>
+        <div class="card">
+          <div class="card-head">
+            <h3>JOURNAL</h3>
+            <button id="journal-clear" class="link">Vider</button>
+          </div>
+          <div id="journal"></div>
+        </div>
+      </section>
 
-      <article class="card">
-        <h2>Notifications</h2>
-        <p>État : <strong id="notifState" class="off">Désactivées</strong></p>
-        <button id="enableNotifs" class="primary">Activer les notifications</button>
-        <button id="testNotif" class="ghost">Envoyer un test</button>
-        <p class="hint">
-          Sur iPhone, ajoutez d'abord l'app à l'écran d'accueil (Partager → Sur l'écran d'accueil),
-          puis ouvrez-la depuis cette icône : Safari n'autorise les notifications que dans ce mode.
-          Les alertes arrivent quand l'app est ouverte ou juste après un passage en arrière-plan.
-        </p>
-      </article>
+      <!-- DIAGNO -->
+      <section data-tab="diagno" hidden>
+        <article class="card">
+          <h3>DIAGNOSTIC DES DONNÉES</h3>
+          <div id="diag" class="kv"></div>
+        </article>
+        <article class="card">
+          <h3>JOURNAL TECHNIQUE</h3>
+          <div id="logs" class="logs"></div>
+        </article>
+      </section>
 
-      <article class="card">
-        <h2>À propos</h2>
-        <p class="hint">
-          Lecture seule du flux public Deriv (<code>frxXAUUSD</code>). Aucun ordre, aucun identifiant,
-          aucun mot de passe. Les niveaux affichés sont des propositions à saisir manuellement.
-          Le score est une qualité de setup, jamais une probabilité de gain.
-        </p>
-      </article>
-    </section>
-  </main>
+      <!-- CFD -->
+      <section data-tab="cfd" hidden>
+        <article class="card">
+          <h3>INDICES VOLATILITY</h3>
+          <p class="muted small">
+            Profils non calibrés : aucun seuil n'est repris de GOLD, donc aucune analyse
+            directionnelle n'est publiée. Les bougies sont collectées et vérifiées, rien de plus.
+          </p>
+          <div id="cfd" class="kv"></div>
+        </article>
+      </section>
 
-  <nav>
-    <button data-target="dashboard" class="active">Tableau</button>
-    <button data-target="signals">Signaux</button>
-    <button data-target="journal">Journal</button>
-    <button data-target="settings">Réglages</button>
-  </nav>
+      <!-- RÉGLAGES -->
+      <section data-tab="reglages" hidden>
+        <article class="card">
+          <h3>RISQUE</h3>
+          <label class="field">
+            <span>Capital (USD)</span>
+            <input id="capital" type="number" inputmode="decimal" min="1" step="1" value="50" />
+          </label>
+          <label class="field">
+            <span>Risque par trade (%)</span>
+            <input id="risk" type="number" inputmode="decimal" min="0.1" max="5" step="0.1" value="0.5" />
+          </label>
+        </article>
+        <article class="card">
+          <h3>ALERTES</h3>
+          <label class="switch">
+            <span>Signaux confirmés</span>
+            <input id="alert-confirmed" type="checkbox" checked />
+          </label>
+          <label class="switch">
+            <span>Potentiels (plus fréquents)</span>
+            <input id="alert-potential" type="checkbox" />
+          </label>
+          <label class="switch">
+            <span>Annonce vocale</span>
+            <input id="alert-voice" type="checkbox" />
+          </label>
+          <div id="notif-state-2" class="kv"></div>
+        </article>
+        <article class="card">
+          <h3>À PROPOS</h3>
+          <p class="muted small">
+            Lecture seule du flux public Deriv (frxXAUUSD). Aucun ordre, aucun identifiant, aucun
+            mot de passe. Les niveaux affichés sont des propositions à saisir manuellement.
+            Le score est une qualité de setup, jamais une probabilité de gain.
+          </p>
+          <p class="muted tiny" id="version"></p>
+        </article>
+      </section>
+    </main>
 
-  <script type="module" src="js/app.js"></script>
-</body>
+    <nav>
+      <button data-go="accueil" class="active">Accueil</button>
+      <button data-go="graphique">Graphique</button>
+      <button data-go="signaux">Signaux</button>
+      <button data-go="scalp">Scalp</button>
+      <button data-go="journal">Journal</button>
+      <button data-go="diagno">Diagno</button>
+      <button data-go="cfd">CFD</button>
+      <button data-go="reglages">Réglages</button>
+    </nav>
+
+    <script type="module" src="js/app.js"></script>
+  </body>
 </html>

@@ -10,12 +10,13 @@ const GRANULARITY_M15 = 900;
 const CANDLE_COUNT = 1000;
 
 export class DerivClient {
-  constructor({ symbol = GOLD_SYMBOL, onStatus, onQuote, onCandles, onSymbol, onError, onLog } = {}) {
+  constructor({ symbol = GOLD_SYMBOL, onStatus, onQuote, onCandles, onSymbol, onSymbols, onError, onLog } = {}) {
     this.symbol = symbol;
     this.onStatus = onStatus || (() => {});
     this.onQuote = onQuote || (() => {});
     this.onCandles = onCandles || (() => {});
     this.onSymbol = onSymbol || (() => {});
+    this.onSymbols = onSymbols || (() => {});
     this.onError = onError || (() => {});
     this.onLog = onLog || (() => {});
     this.ws = null;
@@ -128,6 +129,7 @@ export class DerivClient {
           submarket: s.submarket,
           isOpen: s.exchange_is_open === 1,
         }));
+        this.onSymbols(symbols);
         const gold = symbols.find((s) => s.symbol === this.symbol) || symbols.find((s) => s.symbol?.includes('XAUUSD'));
         if (gold) this.onSymbol(gold);
         break;
