@@ -9,28 +9,13 @@
 
 import { MODES, STATE, analyze, prepareInputs, closedOnly } from './analysis.js';
 import { rsi } from './engine.js';
+import { SESSIONS, sessionOf } from './session.js';
 
 const M5 = 300;
 const M15 = 900;
 
-export const SESSIONS = {
-  ASIE: 'Asie',
-  LONDRES: 'Londres',
-  NEWYORK: 'New York',
-  FERME: 'Fermé',
-};
+export { SESSIONS, sessionOf };
 
-export function sessionOf(epochSeconds) {
-  const date = new Date(epochSeconds * 1000);
-  const day = date.getUTCDay();
-  const hour = date.getUTCHours();
-  if (day === 6) return SESSIONS.FERME;
-  if (day === 0 && hour < 22) return SESSIONS.FERME;
-  if (day === 5 && hour >= 21) return SESSIONS.FERME;
-  if (hour >= 22 || hour < 7) return SESSIONS.ASIE;
-  if (hour < 12) return SESSIONS.LONDRES;
-  return SESSIONS.NEWYORK;
-}
 
 /** Plus bas / plus hauts locaux, pour comparer deux sommets du prix. */
 function swings(candles, span = 2) {

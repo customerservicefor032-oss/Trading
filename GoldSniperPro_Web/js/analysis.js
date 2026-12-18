@@ -4,6 +4,7 @@
 
 import { adx, atr, ema, macd, planPosition, rsi } from './engine.js';
 import { smcReading } from './smc.js';
+import { SESSIONS, nyLabel, sessionOf } from './session.js';
 
 export const MODES = {
   M5_SCALPING: {
@@ -58,6 +59,7 @@ export const DEFAULT_ANALYSIS_SETTINGS = {
   tp3R: 2.0,
   entryZoneAtr: 0.15,
   smcGuard: true,
+  sessionMode: 'NY_ONLY',
   points: { ema: 20, structure: 20, rsi: 10, macd: 10, adx: 15, confirmation: 15, context: 10 },
 };
 
@@ -605,11 +607,18 @@ export function analyze({
       `aucune direction choisie par défaut.`
     : null;
 
+  const session = sessionOf(last.epochSeconds);
+  const sessionNote = settings.sessionMode === 'NY_ONLY' && session !== SESSIONS.NEWYORK
+    ? `Hors session New York (${nyLabel(last.epochSeconds)}, session ${session.toLowerCase()}) : ` +
+      `signaux suspendus. Seule la session New York est active.`
+    : null;
+
   let state = STATE.POTENTIEL;
   if (direction === NEUTRE) state = STATE.ATTENDRE;
   else if (dataBlocks.length) state = STATE.ATTENDRE;
   else if (conflictNote) state = STATE.ATTENDRE;
   else if (!technicalGates.length) state = STATE.CONFIRME;
+  if (sessionNote) state = STATE.ATTENDRE;
 
   if (tradeLevels == null) {
     executionNotes.push('Aucun niveau calculable : ATR indisponible.');
@@ -620,7 +629,13 @@ export function analyze({
     );
   }
 
-  const reasons = [...(conflictNote ? [conflictNote] : []), ...dataBlocks, ...technicalGates, ...executionNotes];
+  const reasons = [
+    ...(sessionNote ? [sessionNote] : []),
+    ...(conflictNote ? [conflictNote] : []),
+    ...dataBlocks,
+    ...technicalGates,
+    ...executionNotes,
+  ];
   if (!reasons.length && direction === NEUTRE) {
     reasons.push(
       `Aucune direction dominante : écart de preuves ${Math.round(Math.abs(buyScore - sellScore))} points ` +
@@ -652,6 +667,7 @@ export function analyze({
     executionBlocked: tradeLevels == null || tradeLevels.lots == null,
     priceAction: priceAction(entry, atrValue),
     smc,
+    session,
   };
 }
 

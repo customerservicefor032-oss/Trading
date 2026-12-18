@@ -8,6 +8,8 @@ export const M15_SECONDS = 900;
 export const MAX_QUOTE_AGE_SECONDS = 90;
 export const MAX_CANDLE_AGE_SECONDS = 900;
 
+import { isNewYorkSession, nyLabel } from './session.js';
+
 export const DEFAULT_SETTINGS = {
   emaFast: 9,
   emaMid: 21,
@@ -22,6 +24,7 @@ export const DEFAULT_SETTINGS = {
   m15EmaFast: 21,
   m15EmaSlow: 50,
   crossLookback: 2,
+  sessionMode: 'NY_ONLY',
   adxMin: 20.0,
   adxStrong: 35.0,
   rsiBuyMin: 52.0,
@@ -454,6 +457,13 @@ export function evaluate({ symbol, m5, m15, quote, now, settings = DEFAULT_SETTI
   const lastM15 = closedM15[closedM15.length - 1];
   if (now - (lastM15.epochSeconds + M15_SECONDS) > settings.maxCandleAgeSeconds) {
     return noSignal(["Bougies M15 périmées : la confirmation de tendance n'est plus à jour."], 'DONNEES_PERIMEES');
+  }
+
+  if (settings.sessionMode === 'NY_ONLY' && !isNewYorkSession(lastCandle.epochSeconds)) {
+    return noSignal(
+      [`Hors session New York (${nyLabel(lastCandle.epochSeconds)}) : signaux suspendus.`],
+      'HORS_SESSION',
+    );
   }
 
   const closes = closedM5.map((c) => c.close);

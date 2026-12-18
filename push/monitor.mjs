@@ -148,7 +148,7 @@ async function sendPush(subscriptions, signal) {
     body: levels
       ? `Entrée ${formatNumber(levels.entryLow)}–${formatNumber(levels.entryHigh)} · SL ${formatNumber(levels.stopLoss)} · TP1 ${formatNumber(levels.tp1)} · score ${signal.score}/100`
       : `Score ${signal.score}/100`,
-    tag: `gsp-${signal.mode.key}`,
+    tag: `gsp-${signal.mode.key}-${signal.direction}`,
     url: './',
   });
 
@@ -264,7 +264,8 @@ async function main() {
         (snapshot.reasons.length ? ` — ${snapshot.reasons[0]}` : ''),
     );
 
-    if (snapshot.state !== 'CONFIRMÉ') continue;
+    // Un signal confirmé sans plan complet n'est pas actionnable : on n'alerte pas.
+    if (snapshot.state !== 'CONFIRMÉ' || !snapshot.levels) continue;
 
     // Même règle que l'app : la session asiatique concentre les fausses cassures sur XAUUSD.
     if (sessionOf(snapshot.triggerCandleEpoch) === SESSIONS.ASIE) {

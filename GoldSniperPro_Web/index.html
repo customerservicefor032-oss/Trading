@@ -18,7 +18,7 @@
     <header class="topbar">
       <div>
         <h1>GOLD SNIPER PRO</h1>
-        <p>XAUUSD &nbsp;•&nbsp; Centre de trading &nbsp;•&nbsp; <span id="build">v28</span></p>
+        <p>XAUUSD &nbsp;•&nbsp; Centre de trading &nbsp;•&nbsp; <span id="build">v29.1</span></p>
       </div>
       <button id="voice" class="icon-btn" title="Annonce vocale" aria-label="Annonce vocale">🔊</button>
     </header>
@@ -197,9 +197,13 @@
             <input id="alert-confirmed" type="checkbox" checked />
           </label>
           <label class="switch">
-            <span>Potentiels (plus fréquents)</span>
+            <span>Potentiels à l'écran seulement</span>
             <input id="alert-potential" type="checkbox" />
           </label>
+          <p class="muted tiny" style="margin:2px 0 10px">
+            Seuls les signaux <strong>CONFIRMÉS</strong> déclenchent une notification BUY ou SELL.
+            Les attentes et les potentiels n'envoient rien.
+          </p>
           <label class="switch">
             <span>Annonce vocale</span>
             <input id="alert-voice" type="checkbox" />
@@ -212,10 +216,18 @@
             <span>Ignorer la session asiatique</span>
             <input id="session-filter" type="checkbox" checked />
           </label>
+          <div class="field-label">Session de trading</div>
+          <div class="segmented" id="session-mode" style="margin-bottom:10px">
+            <button data-session="NY_ONLY" class="active"><strong>NEW YORK</strong><small>8 h – 17 h, heure de New York</small></button>
+            <button data-session="ALL"><strong>TOUTES</strong><small>Comportement V28</small></button>
+          </div>
           <label class="switch">
             <span>Score minimum pour alerter</span>
             <input id="min-score" type="number" min="0" max="100" step="5" value="0" />
           </label>
+          <div class="row-buttons" style="margin-top:10px">
+            <button id="alert-test" class="ghost">TESTER UNE ALERTE BUY</button>
+          </div>
           <div id="notif-state-2" class="kv"></div>
         </article>
         <article class="card">
@@ -265,6 +277,6 @@
     </nav>
 
     <div id="toast" class="toast"></div>
-    <script type="module" src="js/app.js?v26"></script>
+    <script type="module" src="js/app.js?v=29"></script>
   </body>
 </html>

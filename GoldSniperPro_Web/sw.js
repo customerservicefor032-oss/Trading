@@ -2,7 +2,7 @@
    Les alertes déclenchées par l'app passent par registration.showNotification ;
    le gestionnaire `push` est prêt pour un envoi serveur (Web Push / VAPID). */
 
-const CACHE = 'gsp-v28';
+const CACHE = 'gsp-v29c';
 const ASSETS = [
   './',
   './index.html',
@@ -10,6 +10,8 @@ const ASSETS = [
   './js/app.js',
   './js/analysis.js',
   './js/smc.js',
+  './js/session.js',
+  './js/alerts.js',
   './js/push.js',
   './js/news.js',
   './js/stats.js',
@@ -45,7 +47,9 @@ self.addEventListener('fetch', (event) => {
         caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
         return response;
       })
-      .catch(() => caches.match(request).then((cached) => cached || caches.match('./index.html'))),
+      // ignoreSearch : index.html demande « js/app.js?v=29 », le cache garde « js/app.js ».
+      .catch(() => caches.match(request, { ignoreSearch: true })
+        .then((cached) => cached || caches.match('./index.html'))),
   );
 });
 

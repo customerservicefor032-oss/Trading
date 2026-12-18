@@ -2,12 +2,15 @@ import { DerivClient, GOLD_SYMBOL } from './deriv.js';
 import { DEFAULT_SETTINGS, ema, evaluate, fmt, planPosition } from './engine.js';
 import { blackoutAt, formatCountdown, upcomingEvents } from './news.js';
 import { divergenceFor, manageSignal, replay, sessionOf, SESSIONS } from './stats.js';
+import { nyLabel } from './session.js';
+import { buildAlert, shouldAlert } from './alerts.js';
 import {
   currentSubscription,
   subscribeToPush,
   SUBSCRIPTION_SECRET_URL,
 } from './push.js';
 import {
+  DEFAULT_ANALYSIS_SETTINGS,
   analyze,
   aggregate,
   formatNumber,
@@ -45,6 +48,7 @@ const state = {
     alertPotential: false,
     voice: false,
     sessionFilter: true,
+    sessionMode: 'NY_ONLY',
     minScore: 0,
     newsWindow: 30,
   },
@@ -262,6 +266,25 @@ function announce(text) {
   }
 }
 
+async function testAlert() {
+  const demo = {
+    direction: 'BUY',
+    state: 'CONFIRMÉ',
+    score: 78,
+    mode: { key: 'demo', label: 'M5 SCALP (test)' },
+    triggerCandleEpoch: now(),
+    levels: { entryLow: 3648.1, entryHigh: 3648.9, stopLoss: 3642.1, tp1: 3655.1 },
+  };
+  const alert = buildAlert(demo);
+  try {
+    await showNotification(`TEST · ${alert.title}`, alert.body, 'gsp-test');
+    toast('Notification de test envoyée.', 'ok');
+  } catch (error) {
+    toast(`Test impossible : ${error.message}`, 'bad');
+  }
+  announce(alert.voice);
+}
+
 function testVoice() {
   if (!('speechSynthesis' in window)) {
     toast('Ce navigateur ne fait pas de synthèse vocale.', 'bad');
@@ -272,7 +295,7 @@ function testVoice() {
   el('alert-voice').checked = true;
   el('voice').classList.add('on');
   unlockSpeech();
-  announce('Test de voix GoldSniperPro. Vente XAUUSD, potentiel, score 72 sur 100.');
+  announce('Test de voix GoldSniperPro. Achat confirmé. XAUUSD, M5. Entrée 3648. Stop 3642. Objectif 3655.');
   toast('Test vocal envoyé. Vérifie que le mode silencieux du téléphone est désactivé.', 'ok');
 }
 
@@ -292,49 +315,51 @@ function alertOn(snapshot) {
   if (state.lastAlertKey[snapshot.mode.key] === key) return;
   state.lastAlertKey[snapshot.mode.key] = key;
 
-  const confirmed = snapshot.state === 'CONFIRMÉ';
-  if (confirmed && !state.settings.alertConfirmed) return;
-  if (!confirmed && !state.settings.alertPotential) return;
-
-  const session = sessionOf(snapshot.triggerCandleEpoch);
-  const asianBlocked = state.settings.sessionFilter && session === SESSIONS.ASIE;
-  const scoreBlocked = snapshot.score < (state.settings.minScore || 0);
-  if (asianBlocked || scoreBlocked) {
+  const news = blackoutAt(now(), state.settings.newsWindow ?? 30);
+  if (!shouldAlert(snapshot, state.settings, { newsBlocked: Boolean(news) })) {
+    const session = sessionOf(snapshot.triggerCandleEpoch);
     state.lastSkipped = {
       at: now(),
-      reason: asianBlocked ? 'Session asiatique' : `Score ${snapshot.score} < ${state.settings.minScore}`,
+      reason: news
+        ? `Annonce ${news.label} : alerte retenue`
+        : snapshot.state !== 'CONFIRMÉ'
+          ? `${snapshot.state === 'ATTENDRE' ? 'Attente' : 'Potentiel non confirmé'} : ${snapshot.reasons[0] || 'configuration incomplète'}`
+          : state.settings.sessionMode === 'NY_ONLY' && session !== SESSIONS.NEWYORK
+            ? `Hors session New York (${session})`
+            : state.settings.sessionFilter && session === SESSIONS.ASIE
+              ? 'Session asiatique'
+              : `Score ${snapshot.score} < ${state.settings.minScore}`,
       title: `${snapshot.mode.label} · ${snapshot.direction}`,
     };
+    if (snapshot.state === 'POTENTIEL' && state.settings.alertPotential) {
+      toast(`${snapshot.direction} potentiel — non confirmé, aucune notification envoyée.`, 'info');
+    }
+    render();
     return;
   }
 
-  const levels = snapshot.levels;
-  const title = `${snapshot.mode.label} · ${snapshot.direction} ${snapshot.state}`;
-  const body = levels
-    ? `Entrée ${nf(levels.entryLow)}–${nf(levels.entryHigh)} · SL ${nf(levels.stopLoss)} · TP1 ${nf(levels.tp1)} · score ${snapshot.score}/100`
-    : `Score ${snapshot.score}/100 — ${snapshot.reasons[0] || ''}`;
-
+  const alert = buildAlert(snapshot);
   addJournal({
     at: now(),
     mode: snapshot.mode.label,
     direction: snapshot.direction,
     state: snapshot.state,
     score: snapshot.score,
-    entry: levels ? (levels.entryLow + levels.entryHigh) / 2 : null,
-    stop: levels?.stopLoss ?? null,
-    tp1: levels?.tp1 ?? null,
+    entry: snapshot.levels ? (snapshot.levels.entryLow + snapshot.levels.entryHigh) / 2 : null,
+    stop: snapshot.levels?.stopLoss ?? null,
+    tp1: snapshot.levels?.tp1 ?? null,
     trigger: snapshot.triggerCandleEpoch,
   });
 
-  state.lastAlert = { title, body, at: now(), direction: snapshot.direction };
+  state.lastAlert = { title: alert.title, body: alert.body, at: now(), direction: alert.direction };
   beep('signal');
-  toast(`${title} — ${body}`, snapshot.direction === 'BUY' ? 'ok' : 'bad');
+  toast(`${alert.title} — ${alert.body}`, alert.direction === 'BUY' ? 'ok' : 'bad');
   if (state.settings.notif) {
-    showNotification(title, body, `gsp-${snapshot.mode.key}`).catch((error) => {
+    showNotification(alert.title, alert.body, `gsp-${snapshot.mode.key}-${alert.direction}`).catch((error) => {
       state.notifError = error.message;
     });
   }
-  announce(`${snapshot.mode.label} ${snapshot.direction === 'BUY' ? 'achat' : 'vente'} ${snapshot.state.toLowerCase()}`);
+  announce(alert.voice);
   render();
 }
 
@@ -383,7 +408,7 @@ function recompute() {
     m15: state.m15,
     quote: state.quote,
     now: nowSeconds,
-    settings: DEFAULT_SETTINGS,
+    settings: { ...DEFAULT_SETTINGS, sessionMode: state.settings.sessionMode },
   });
 
   for (const modeKey of Object.keys(MODES)) {
@@ -399,6 +424,7 @@ function recompute() {
       quoteAgeSeconds: quoteAge,
       capitalUsd: state.settings.capital,
       riskPercent: state.settings.risk,
+      settings: { ...DEFAULT_ANALYSIS_SETTINGS, sessionMode: state.settings.sessionMode },
     });
     state.analysis[modeKey] = snapshot;
     alertOn(snapshot);
@@ -668,6 +694,7 @@ function renderScalp() {
     dirRows.push(row('Divergence RSI', divergence.toLowerCase(), 'warn'));
   }
   dirRows.push(row('Session', sessionOf(snapshot.triggerCandleEpoch)));
+  dirRows.push(row('Heure de New York', nyLabel(snapshot.triggerCandleEpoch)));
   dirRows.push(row('Bougie analysée', stamp(snapshot.triggerCandleEpoch)));
 
   const levels = snapshot.levels;
@@ -1338,6 +1365,7 @@ function wire() {
   el('notif-enable').addEventListener('click', enableNotifications);
   el('notif-test').addEventListener('click', testNotification);
   el('voice-test').addEventListener('click', testVoice);
+  el('alert-test')?.addEventListener('click', testAlert);
 
   for (const button of document.querySelectorAll('nav button')) {
     button.addEventListener('click', () => setTab(button.dataset.go));
@@ -1442,6 +1470,21 @@ function wire() {
     }
   });
 
+  el('session-mode').addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-session]');
+    if (!button) return;
+    state.settings.sessionMode = button.dataset.session;
+    for (const b of el('session-mode').children) b.classList.toggle('active', b === button);
+    persist(STORAGE.settings, state.settings);
+    toast(
+      button.dataset.session === 'NY_ONLY'
+        ? 'Session New York uniquement : 8 h – 17 h, heure de New York.'
+        : 'Toutes les sessions autorisées (comportement V28).',
+      'info',
+    );
+    recompute();
+  });
+
   el('session-filter').addEventListener('change', (event) => {
     state.settings.sessionFilter = event.target.checked;
     persist(STORAGE.settings, state.settings);
@@ -1483,6 +1526,9 @@ function boot() {
   el('alert-voice').checked = state.settings.voice;
   el('wake-lock').checked = Boolean(state.settings.wakeLock);
   el('session-filter').checked = state.settings.sessionFilter !== false;
+  for (const b of el('session-mode').children) {
+    b.classList.toggle('active', b.dataset.session === (state.settings.sessionMode || 'NY_ONLY'));
+  }
   el('min-score').value = state.settings.minScore || 0;
   el('voice').classList.toggle('on', state.settings.voice);
   el('version').textContent = `GoldSniperPro ${VERSION} — moteur identique à l'APK (mêmes seuils, mêmes refus).`;
