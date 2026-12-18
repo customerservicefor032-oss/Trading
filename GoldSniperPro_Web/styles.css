@@ -330,6 +330,33 @@ button.link {
 .direction.sell strong { color: var(--red); }
 .direction span { font-size: 11px; color: var(--muted); text-align: right; }
 
+#push-json {
+  width: 100%;
+  font-family: ui-monospace, monospace;
+  font-size: 10px;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #f8fafd;
+  color: var(--ink);
+  resize: vertical;
+}
+.button-link {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: #fff;
+  border: 1px solid var(--blue);
+  color: var(--blue);
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+  text-align: center;
+}
+
 /* --------------------------------------------------------------------- toast */
 
 .toast {

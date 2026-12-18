@@ -1,0 +1,60 @@
+name: Surveillance XAUUSD
+
+# Tourne toutes les 5 minutes, gratuitement, sur l'infrastructure GitHub.
+# Ce n'est pas l'app qui surveille : c'est ce robot. Il alerte donc même
+# téléphone verrouillé, app fermée.
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gsp-watch
+  cancel-in-progress: false
+
+jobs:
+  analyser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Installer les dépendances
+        run: npm install --prefix push --silent
+
+      - name: Restaurer l'abonnement push
+        run: |
+          if [ -n "$PUSH_SUBSCRIPTION" ]; then
+            printf '%s' "$PUSH_SUBSCRIPTION" > push/subscriptions.json
+            echo "Abonnement fourni par le secret."
+          elif [ -f push/subscriptions.json ]; then
+            echo "Abonnement lu depuis le dépôt."
+          else
+            echo "Aucun abonnement : les signaux seront détectés mais pas envoyés."
+          fi
+        env:
+          PUSH_SUBSCRIPTION: ${{ secrets.PUSH_SUBSCRIPTION }}
+
+      - name: Mémoire des alertes déjà envoyées
+        uses: actions/cache@v4
+        with:
+          path: push/state.json
+          key: gsp-state-${{ github.run_id }}
+          restore-keys: gsp-state-
+
+      - name: Analyser et notifier
+        run: node push/monitor.mjs
+        env:
+          VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+          VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
+          CAPITAL_USD: ${{ vars.CAPITAL_USD }}
+          RISK_PERCENT: ${{ vars.RISK_PERCENT }}

@@ -1,6 +1,11 @@
 import { DerivClient, GOLD_SYMBOL } from './deriv.js';
 import { DEFAULT_SETTINGS, ema, evaluate, fmt, planPosition } from './engine.js';
 import {
+  currentSubscription,
+  subscribeToPush,
+  SUBSCRIPTION_SECRET_URL,
+} from './push.js';
+import {
   analyze,
   aggregate,
   formatNumber,
@@ -961,8 +966,41 @@ function renderCfd() {
     : row('Indices', state.conn === 'CONNECTED' ? 'aucun indice volatility reçu' : 'flux inactif');
 }
 
+function renderPushState() {
+  const box = el('push-state');
+  if (!box) return;
+  const hasPush = 'PushManager' in window;
+  box.innerHTML = [
+    row('Ce navigateur', hasPush ? 'compatible' : 'incompatible', hasPush ? 'ok' : 'bad'),
+    row('Abonnement', state.pushSubscription ? 'enregistré sur cet appareil' : 'aucun', state.pushSubscription ? 'ok' : 'warn'),
+    row('Robot', 'toutes les 5 minutes (GitHub)', 'ok'),
+  ].join('');
+  el('push-subscribe').textContent = state.pushSubscription
+    ? 'RECOPIER L’ABONNEMENT'
+    : 'ACTIVER LES ALERTES 24/7';
+  if (state.pushSubscription) {
+    el('push-output').hidden = false;
+    el('push-json').value = JSON.stringify(state.pushSubscription);
+    el('push-link').href = SUBSCRIPTION_SECRET_URL;
+  }
+}
+
+async function enablePush() {
+  try {
+    const subscription = await subscribeToPush();
+    state.pushSubscription = subscription;
+    renderPushState();
+    toast('Abonnement créé. Copie le texte et colle-le dans le secret PUSH_SUBSCRIPTION.', 'ok');
+    log('Abonnement push créé.');
+  } catch (error) {
+    toast(error.message, 'bad');
+    log(`Abonnement push : ${error.message}`);
+  }
+}
+
 function render() {
   renderHeader();
+  if (state.tab === 'reglages') renderPushState();
   renderDecision();
   if (state.tab === 'signaux') renderSignals();
   if (state.tab === 'scalp') renderScalp();
@@ -1164,6 +1202,18 @@ function wire() {
     setWakeLock(event.target.checked);
   });
 
+  el('push-subscribe').addEventListener('click', enablePush);
+
+  el('push-copy').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(el('push-json').value);
+      toast('Abonnement copié. Colle-le dans le secret PUSH_SUBSCRIPTION.', 'ok');
+    } catch {
+      el('push-json').select();
+      toast('Sélectionne le texte et copie-le manuellement.', 'warn');
+    }
+  });
+
   el('journal-clear').addEventListener('click', () => {
     state.journal = [];
     persist(STORAGE.journal, state.journal);
@@ -1214,6 +1264,15 @@ function boot() {
     });
   }
   startWatch();
+  currentSubscription()
+    .then((subscription) => {
+      state.pushSubscription = subscription;
+      if (subscription) log('Abonnement push déjà présent sur cet appareil.');
+    })
+    .catch(() => {})
+    .finally(() => {
+      if (state.tab === 'reglages') renderPushState();
+    });
 }
 
 boot();

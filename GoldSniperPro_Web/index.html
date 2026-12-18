@@ -11,14 +11,14 @@
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
     <link rel="icon" href="icons/icon-192.png" />
-    <link rel="stylesheet" href="styles.css?v=19" />
+    <link rel="stylesheet" href="styles.css?v=20" />
     <title>GoldSniperPro</title>
   </head>
   <body>
     <header class="topbar">
       <div>
         <h1>GOLD SNIPER PRO</h1>
-        <p>XAUUSD &nbsp;•&nbsp; Centre de trading &nbsp;•&nbsp; <span id="build">v19</span></p>
+        <p>XAUUSD &nbsp;•&nbsp; Centre de trading &nbsp;•&nbsp; <span id="build">v20</span></p>
       </div>
       <button id="voice" class="icon-btn" title="Annonce vocale" aria-label="Annonce vocale">🔊</button>
     </header>
@@ -190,6 +190,29 @@
           <div id="notif-state-2" class="kv"></div>
         </article>
         <article class="card">
+          <h3>ALERTES 24/7 (GRATUIT)</h3>
+          <p class="muted small">
+            Un robot GitHub analyse le marché toutes les 5 minutes et t'envoie le signal,
+            même téléphone verrouillé et app fermée. Aucun serveur à payer.
+          </p>
+          <div id="push-state" class="kv"></div>
+          <div class="row-buttons">
+            <button id="push-subscribe" class="primary">ACTIVER LES ALERTES 24/7</button>
+          </div>
+          <div id="push-output" hidden>
+            <p class="muted tiny" style="margin:10px 0 4px">
+              1. Copie ce texte. 2. Ouvre les secrets du dépôt. 3. Crée un secret nommé
+              <strong>PUSH_SUBSCRIPTION</strong> et colle-le comme valeur.
+            </p>
+            <textarea id="push-json" readonly rows="5"></textarea>
+            <div class="row-buttons">
+              <button id="push-copy" class="ghost">COPIER</button>
+              <a id="push-link" class="button-link" target="_blank" rel="noreferrer">OUVRIR LES SECRETS</a>
+            </div>
+          </div>
+        </article>
+
+        <article class="card">
           <h3>À PROPOS</h3>
           <p class="muted small">
             Lecture seule du flux public Deriv (frxXAUUSD). Aucun ordre, aucun identifiant, aucun
@@ -213,6 +236,6 @@
     </nav>
 
     <div id="toast" class="toast"></div>
-    <script type="module" src="js/app.js?v=19"></script>
+    <script type="module" src="js/app.js?v=20"></script>
   </body>
 </html>
