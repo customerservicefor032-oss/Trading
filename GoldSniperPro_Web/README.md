@@ -37,6 +37,7 @@ Mise en place, une seule fois :
    - `VAPID_PRIVATE_KEY` : la clé privée fournie avec le projet ;
    - `PUSH_SUBSCRIPTION` : le texte copié à l'étape 2.
 4. Vérifier dans l'onglet Actions que le workflow « Surveillance XAUUSD » passe au vert.
+   Pour un envoi immédiat : Actions → Surveillance XAUUSD → Run workflow → cocher « test ».
 
 Le robot garde en mémoire les alertes déjà envoyées (cache Actions), donc pas de doublon.
 Limites connues : GitHub peut retarder une exécution de quelques minutes aux heures de pointe,
