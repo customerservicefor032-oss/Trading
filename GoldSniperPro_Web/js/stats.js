@@ -150,6 +150,7 @@ export function replay({
   capitalUsd = 50,
   riskPercent = 0.5,
   spreadUsd = 0.6,
+  settings = undefined,
 }) {
   const mode = MODES[modeKey];
   const step = mode.entrySeconds === M15 ? 3 : 1;
@@ -170,6 +171,7 @@ export function replay({
       quoteAgeSeconds: 0,
       capitalUsd,
       riskPercent,
+      settings,
     });
     if (snapshot.state !== STATE.CONFIRME || !snapshot.levels) continue;
 
@@ -235,5 +237,6 @@ export function summarize(trades) {
     maxDrawdownR: maxDrawdown,
     worstStreak,
     bySession,
+    trades,
   };
 }

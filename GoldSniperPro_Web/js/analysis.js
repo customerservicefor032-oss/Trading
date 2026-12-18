@@ -57,6 +57,7 @@ export const DEFAULT_ANALYSIS_SETTINGS = {
   tp2R: 1.5,
   tp3R: 2.0,
   entryZoneAtr: 0.15,
+  smcGuard: true,
   points: { ema: 20, structure: 20, rsi: 10, macd: 10, adx: 15, confirmation: 15, context: 10 },
 };
 
@@ -598,7 +599,7 @@ export function analyze({
   }
 
   const smc = smcReading({ candles: entry, atrValue, adxValue, direction, structure });
-  const conflictNote = smc.conflict
+  const conflictNote = smc.conflict && settings.smcGuard !== false
     ? `Conflit : le technique donne ${direction}, la lecture Smart Money donne ` +
       `${smc.bias.toLowerCase()} (${smc.opposing} modules contre). Attente imposée, ` +
       `aucune direction choisie par défaut.`
