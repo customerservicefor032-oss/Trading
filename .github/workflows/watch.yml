@@ -53,8 +53,10 @@ jobs:
       - name: Analyser et notifier
         run: node push/monitor.mjs
         env:
-          VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
+          # Clé publique et sujet : informations publiques, sans risque.
+          VAPID_PUBLIC_KEY: BDNJClzjYZqEPUhayoizTPIM0D9HHN8oRaat7HB0o1gCDZdFQIh1Bm1ShLj5dqDBEQK-mqU5z9PVthKx_45il3o
+          VAPID_SUBJECT: mailto:alertes@goldsniperpro.app
+          # Ces deux valeurs restent secrètes : Réglages → Secrets → Actions.
           VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
-          VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
           CAPITAL_USD: ${{ vars.CAPITAL_USD }}
           RISK_PERCENT: ${{ vars.RISK_PERCENT }}
