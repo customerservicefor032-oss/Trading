@@ -540,6 +540,12 @@ function renderDecision() {
     </article>`;
 }
 
+/** Capital nécessaire pour que le lot minimum respecte le risque choisi. */
+function minCapitalFor(riskPerUnit) {
+  const risk = state.settings.risk || 0.5;
+  return (riskPerUnit * 0.01 * 100) / risk;
+}
+
 function renderSignals() {
   const decision = state.decision;
   const box = el('signals');
@@ -586,6 +592,7 @@ function renderSignals() {
         <div class="row"><span>Risque par unité</span><span>${nf(risk)} USD</span></div>
         <div class="row"><span>Budget de risque</span><span>${nf(budget)} USD</span></div>
         <div class="row"><span>Volume théorique</span><span>${plan.lots ? `${nf(plan.lots)} lot` : 'refusé'}</span></div>
+        ${plan.lots ? '' : `<div class="row"><span>Capital minimum requis</span><span class="warn">${nf(minCapitalFor(risk), 0)} USD</span></div>`}
       </div>
       <p class="muted tiny" style="margin-top:8px">${plan.message}</p>
       <div class="row-buttons">
@@ -674,6 +681,7 @@ function renderScalp() {
         row('Risque par unité', `${nf(levels.riskPerUnit)} USD`),
         row('Budget de risque', `${nf(levels.riskBudgetUsd)} USD`),
         row('Volume théorique', levels.lots ? `${nf(levels.lots)} lot` : 'refusé'),
+        ...(levels.lots ? [] : [row('Capital minimum requis', `${nf(minCapitalFor(levels.riskPerUnit), 0)} USD`, 'warn')]),
       ].join('')
     : `<p class="muted small">Aucun niveau : aucune direction dominante.</p>`;
 

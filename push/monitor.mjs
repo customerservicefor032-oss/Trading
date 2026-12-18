@@ -8,6 +8,7 @@
 import { WebSocket } from 'ws';
 import webpush from 'web-push';
 import { analyze, prepareInputs } from '../GoldSniperPro_Web/js/analysis.js';
+import { SESSIONS, sessionOf } from '../GoldSniperPro_Web/js/stats.js';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 
 const SYMBOL = 'frxXAUUSD';
@@ -264,6 +265,12 @@ async function main() {
     );
 
     if (snapshot.state !== 'CONFIRMÉ') continue;
+
+    // Même règle que l'app : la session asiatique concentre les fausses cassures sur XAUUSD.
+    if (sessionOf(snapshot.triggerCandleEpoch) === SESSIONS.ASIE) {
+      console.log(`${modeKey} : confirmé mais session asiatique ignorée.`);
+      continue;
+    }
 
     if (newsWindow.length) {
       console.log(`${modeKey} : confirmé mais annonce USD en cours, alerte retenue.`);
