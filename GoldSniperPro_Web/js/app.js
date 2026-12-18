@@ -26,6 +26,7 @@ const state = {
   analysis: {},
   mode: 'M5_SCALPING',
   chartTf: 300,
+  chartView: { offset: 0, count: 90 },
   logs: [],
   journal: [],
   lastAlertKey: {},
@@ -42,6 +43,42 @@ const state = {
 const el = (id) => document.getElementById(id);
 const now = () => Math.floor(Date.now() / 1000);
 const nf = (value, digits = 2) => (value == null || Number.isNaN(value) ? '—' : Number(value).toFixed(digits).replace('.', ','));
+
+let toastTimer = null;
+function toast(message, kind = 'info') {
+  const box = el('toast');
+  if (!box) return;
+  box.textContent = message;
+  box.className = `toast show ${kind}`;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    box.className = 'toast';
+  }, 4200);
+}
+
+let audioContext = null;
+function beep(kind = 'signal') {
+  try {
+    audioContext = audioContext || new (window.AudioContext || window.webkitAudioContext)();
+    if (audioContext.state === 'suspended') audioContext.resume();
+    const tones = kind === 'signal' ? [880, 1180] : [660];
+    tones.forEach((frequency, index) => {
+      const oscillator = audioContext.createOscillator();
+      const gain = audioContext.createGain();
+      oscillator.type = 'sine';
+      oscillator.frequency.value = frequency;
+      gain.gain.setValueAtTime(0.0001, audioContext.currentTime + index * 0.18);
+      gain.gain.exponentialRampToValueAtTime(0.25, audioContext.currentTime + index * 0.18 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, audioContext.currentTime + index * 0.18 + 0.16);
+      oscillator.connect(gain).connect(audioContext.destination);
+      oscillator.start(audioContext.currentTime + index * 0.18);
+      oscillator.stop(audioContext.currentTime + index * 0.18 + 0.18);
+    });
+  } catch {
+    /* audio indisponible */
+  }
+  if (navigator.vibrate) navigator.vibrate([120, 60, 120]);
+}
 
 function log(message) {
   state.logs.unshift(`${new Date().toLocaleTimeString('fr-FR')} · ${message}`);
@@ -99,19 +136,33 @@ async function showNotification(title, body, tag = 'gsp') {
   if (blocker) throw new Error(blocker);
   if (ctx.permission !== 'granted') throw new Error('Autorisation non accordée : appuie sur ACTIVER.');
 
+  const options = {
+    body,
+    tag,
+    icon: 'icons/icon-192.png',
+    badge: 'icons/icon-192.png',
+    vibrate: [140, 70, 140],
+    data: { url: './' },
+  };
+
   if (ctx.hasSw) {
-    const registration = await navigator.serviceWorker.ready;
-    await registration.showNotification(title, {
-      body,
-      tag,
-      icon: 'icons/icon-192.png',
-      badge: 'icons/icon-192.png',
-      vibrate: [140, 70, 140],
-      data: { url: './' },
-    });
-    return;
+    const registration = await Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise((resolve) => setTimeout(() => resolve(null), 3000)),
+    ]);
+    if (registration) {
+      await registration.showNotification(title, options);
+      return;
+    }
+    log('Service worker inactif : repli sur le constructeur Notification.');
   }
-  new Notification(title, { body, icon: 'icons/icon-192.png' });
+  try {
+    new Notification(title, options);
+  } catch (error) {
+    throw new Error(
+      "Aucun canal de notification disponible. Recharge la page, puis réessaie depuis l'icône de l'écran d'accueil.",
+    );
+  }
 }
 
 async function ensurePermission() {
@@ -129,12 +180,15 @@ async function enableNotifications() {
     await ensurePermission();
     state.settings.notif = true;
     persist(STORAGE.settings, state.settings);
+    state.notifError = '';
     await showNotification('GoldSniperPro', 'Notifications activées.', 'gsp-on');
+    toast('Notifications activées.', 'ok');
     log('Notifications activées.');
   } catch (error) {
     state.settings.notif = false;
     persist(STORAGE.settings, state.settings);
     state.notifError = error.message;
+    toast(error.message, 'bad');
     log(`Notifications indisponibles : ${error.message}`);
   }
   render();
@@ -151,9 +205,13 @@ async function testNotification() {
       'gsp-test',
     );
     state.notifError = '';
+    beep('test');
+    toast('Notification de test envoyée. Si rien ne s’affiche, regarde la ligne « Raison » ci-dessous.', 'ok');
     log('Notification de test envoyée.');
   } catch (error) {
     state.notifError = error.message;
+    beep('test');
+    toast(error.message, 'bad');
     log(`Test de notification échoué : ${error.message}`);
   }
   render();
@@ -208,6 +266,9 @@ function alertOn(snapshot) {
     trigger: snapshot.triggerCandleEpoch,
   });
 
+  state.lastAlert = { title, body, at: now(), direction: snapshot.direction };
+  beep('signal');
+  toast(`${title} — ${body}`, snapshot.direction === 'BUY' ? 'ok' : 'bad');
   if (state.settings.notif) {
     showNotification(title, body, `gsp-${snapshot.mode.key}`).catch((error) => {
       state.notifError = error.message;
@@ -317,8 +378,9 @@ function renderHeader() {
     row('Service worker', ctx.hasSw ? 'disponible' : 'absent', ctx.hasSw ? 'ok' : 'bad'),
     row('Alertes', state.settings.notif ? 'actives' : 'inactives', state.settings.notif ? 'ok' : ''),
   ];
-  if (blocker) notifRows.push(`<p class="tiny warn" style="margin:8px 0 0">${blocker}</p>`);
-  if (state.notifError) notifRows.push(`<p class="tiny bad" style="margin:8px 0 0">${state.notifError}</p>`);
+  if (blocker) notifRows.push(row('Raison', blocker, 'warn'));
+  if (state.notifError) notifRows.push(row('Raison', state.notifError, 'bad'));
+  if (!blocker && !state.notifError) notifRows.push(row('Raison', 'aucun blocage détecté', 'ok'));
   el('notif-state').innerHTML = notifRows.join('');
   el('notif-state-2').innerHTML = notifRows.slice(0, 1).join('');
   el('notif-hint').textContent = ctx.isIOS && !ctx.standalone
@@ -356,13 +418,21 @@ function renderDecision() {
       </article>`;
     return;
   }
+  const scalp = state.analysis.M5_SCALPING;
+  const dirLine = scalp && scalp.direction !== 'NEUTRE'
+    ? `<div class="direction ${scalp.direction === 'BUY' ? 'buy' : 'sell'}" style="margin:10px 0 0">
+         <strong>${scalp.direction}</strong>
+         <span>Analyse M5 ${scalp.state.toLowerCase()} · score ${scalp.score}/100</span>
+       </div>`
+    : '';
   box.innerHTML = `
     <article class="card">
       <div class="card-head">
-        <h3>AUCUN SIGNAL</h3>
+        <h3>AUCUN SIGNAL M5</h3>
         <span class="badge warn">${decision.code || 'ATTENTE'}</span>
       </div>
       <ul class="reasons">${(decision.reasons || []).map((r) => `<li>${r}</li>`).join('')}</ul>
+      ${dirLine}
     </article>`;
 }
 
@@ -401,6 +471,9 @@ function renderSignals() {
         <div class="row"><span>Volume théorique</span><span>${plan.lots ? `${nf(plan.lots)} lot` : 'refusé'}</span></div>
       </div>
       <p class="muted tiny" style="margin-top:8px">${plan.message}</p>
+      <div class="row-buttons">
+        <button class="ghost" id="copy-levels">COPIER LES NIVEAUX</button>
+      </div>
       <ul class="reasons">${s.reasons.map((r) => `<li>${r}</li>`).join('')}</ul>
     </article>`;
 }
@@ -489,7 +562,17 @@ function renderScalp() {
     ? `<div class="levels">${snapshot.priceAction.map((e) => row(e.name, e.direction)).join('')}</div>`
     : '<p class="muted tiny">Aucune configuration de price action sur la dernière bougie.</p>';
 
+  const dirClass = snapshot.direction === 'BUY' ? 'buy' : snapshot.direction === 'SELL' ? 'sell' : '';
+  const dirText = snapshot.direction === 'NEUTRE' ? 'PAS DE DIRECTION' : snapshot.direction;
+  const dirNote = snapshot.direction === 'NEUTRE'
+    ? 'Écart de preuves insuffisant pour trancher.'
+    : `${snapshot.state} · score ${snapshot.score}/100`;
+
   box.innerHTML = `
+    <div class="direction ${dirClass}">
+      <strong>${dirText}</strong>
+      <span>${dirNote}</span>
+    </div>
     <article class="card">
       <div class="card-head">
         <h3>ANALYSE DIRECTIONNELLE ${snapshot.mode.entryLabel}</h3>
@@ -532,6 +615,17 @@ function chartCandles() {
   return aggregate(state.m15, 900, 3600);
 }
 
+/** Fenêtre visible : `offset` compte les bougies écartées de la droite. */
+function chartWindow(candles) {
+  const view = state.chartView;
+  const maxCount = Math.max(20, Math.min(400, candles.length));
+  view.count = Math.min(maxCount, Math.max(20, view.count));
+  view.offset = Math.min(Math.max(0, candles.length - view.count), Math.max(0, view.offset));
+  const end = candles.length - view.offset;
+  const start = Math.max(0, end - view.count);
+  return { visible: candles.slice(start, end), start, end };
+}
+
 function renderChart() {
   const candles = chartCandles();
   el('chart-title').textContent = `XAUUSD · ${state.chartTf === 300 ? 'M5' : state.chartTf === 900 ? 'M15' : 'H1'}`;
@@ -540,15 +634,20 @@ function renderChart() {
     el('chart-ohlc').innerHTML = row('Bougies', '0');
     return;
   }
-  drawCandles(canvas, candles.slice(-90));
+  const { visible, end } = chartWindow(candles);
+  drawCandles(canvas, visible);
 
-  const last = candles.at(-1);
+  const last = candles[end - 1];
+  const range = el('chart-range');
+  if (range) {
+    range.textContent = `${visible.length} bougies · ${state.chartView.offset === 0 ? 'à jour' : `il y a ${state.chartView.offset} bougie(s)`}`;
+  }
   el('chart-ohlc').innerHTML = [
     row('Ouverture', nf(last.open)),
     row('Plus haut', nf(last.high)),
     row('Plus bas', nf(last.low)),
     row('Clôture', nf(last.close)),
-    row('Bougies affichées', `${Math.min(90, candles.length)} / ${candles.length}`),
+    row('Bougies affichées', `${visible.length} / ${candles.length}`),
   ].join('');
 
   const closes = candles.map((c) => c.close);
@@ -562,6 +661,77 @@ function renderChart() {
     tile('ADX 14', nf(state.analysis[state.mode]?.adx)),
     tile('Bougies', `${candles.length}`),
   ].join('');
+}
+
+function wireChart() {
+  const canvas = el('chart');
+  if (!canvas) return;
+  const pointers = new Map();
+  let lastX = 0;
+  let lastDistance = 0;
+
+  const slot = () => canvas.clientWidth / Math.max(1, state.chartView.count);
+
+  canvas.addEventListener('pointerdown', (event) => {
+    canvas.setPointerCapture(event.pointerId);
+    pointers.set(event.pointerId, event.clientX);
+    lastX = event.clientX;
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      lastDistance = Math.abs(a - b);
+    }
+  });
+
+  canvas.addEventListener('pointermove', (event) => {
+    if (!pointers.has(event.pointerId)) return;
+    pointers.set(event.pointerId, event.clientX);
+
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      const distance = Math.abs(a - b);
+      if (lastDistance > 0 && Math.abs(distance - lastDistance) > 6) {
+        const factor = distance > lastDistance ? 0.85 : 1.18;
+        state.chartView.count = Math.round(state.chartView.count * factor);
+        lastDistance = distance;
+        renderChart();
+      }
+      return;
+    }
+
+    const dx = event.clientX - lastX;
+    const shift = Math.round(dx / slot());
+    if (shift !== 0) {
+      state.chartView.offset += shift;
+      lastX = event.clientX;
+      renderChart();
+    }
+  });
+
+  const release = (event) => {
+    pointers.delete(event.pointerId);
+    lastDistance = 0;
+  };
+  canvas.addEventListener('pointerup', release);
+  canvas.addEventListener('pointercancel', release);
+
+  canvas.addEventListener('wheel', (event) => {
+    event.preventDefault();
+    state.chartView.count = Math.round(state.chartView.count * (event.deltaY > 0 ? 1.15 : 0.87));
+    renderChart();
+  }, { passive: false });
+
+  el('zoom-in').addEventListener('click', () => {
+    state.chartView.count = Math.round(state.chartView.count * 0.75);
+    renderChart();
+  });
+  el('zoom-out').addEventListener('click', () => {
+    state.chartView.count = Math.round(state.chartView.count * 1.35);
+    renderChart();
+  });
+  el('chart-latest').addEventListener('click', () => {
+    state.chartView.offset = 0;
+    renderChart();
+  });
 }
 
 function tile(label, value) {
@@ -712,6 +882,26 @@ function setTab(tab) {
   render();
 }
 
+let wakeLock = null;
+
+async function setWakeLock(wanted) {
+  if (!('wakeLock' in navigator)) {
+    toast("Garder l'écran allumé n'est pas disponible sur ce navigateur.", 'bad');
+    return;
+  }
+  try {
+    if (wanted) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      toast('Écran maintenu allumé pendant la surveillance.', 'ok');
+    } else if (wakeLock) {
+      await wakeLock.release();
+      wakeLock = null;
+    }
+  } catch (error) {
+    toast(`Écran : ${error.message}`, 'bad');
+  }
+}
+
 /* ---------------------------------------------------------------------- client */
 
 let client = null;
@@ -785,6 +975,8 @@ function wire() {
     renderChart();
   });
 
+  wireChart();
+
   el('mode-select').addEventListener('click', (event) => {
     const button = event.target.closest('button[data-mode]');
     if (!button) return;
@@ -831,8 +1023,35 @@ function wire() {
     state.settings.voice = !state.settings.voice;
     persist(STORAGE.settings, state.settings);
     el('alert-voice').checked = state.settings.voice;
+  el('wake-lock').checked = Boolean(state.settings.wakeLock);
     el('voice').classList.toggle('on', state.settings.voice);
     if (state.settings.voice) announce('Annonce vocale activée.');
+  });
+
+  el('signals').addEventListener('click', async (event) => {
+    if (event.target.id !== 'copy-levels') return;
+    const signal = state.decision?.signal;
+    if (!signal) return;
+    const text = [
+      `XAUUSD ${signal.direction}`,
+      `Entrée ${nf(signal.levels.entry)}`,
+      `Stop ${nf(signal.levels.stopLoss)}`,
+      `TP1 ${nf(signal.levels.tp1)}`,
+      `TP2 ${nf(signal.levels.tp2)}`,
+      `TP3 ${nf(signal.levels.tp3)}`,
+    ].join(' · ');
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('Niveaux copiés dans le presse-papiers.', 'ok');
+    } catch {
+      toast('Copie refusée par le navigateur.', 'bad');
+    }
+  });
+
+  el('wake-lock').addEventListener('change', (event) => {
+    state.settings.wakeLock = event.target.checked;
+    persist(STORAGE.settings, state.settings);
+    setWakeLock(event.target.checked);
   });
 
   el('journal-clear').addEventListener('click', () => {
@@ -849,10 +1068,15 @@ function boot() {
   el('alert-confirmed').checked = state.settings.alertConfirmed;
   el('alert-potential').checked = state.settings.alertPotential;
   el('alert-voice').checked = state.settings.voice;
+  el('wake-lock').checked = Boolean(state.settings.wakeLock);
   el('voice').classList.toggle('on', state.settings.voice);
   el('version').textContent = `GoldSniperPro ${VERSION} — moteur identique à l'APK (mêmes seuils, mêmes refus).`;
   wire();
   render();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && state.settings.wakeLock) setWakeLock(true);
+  });
+
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('sw.js').catch((error) => log(`Service worker : ${error.message}`));
   }

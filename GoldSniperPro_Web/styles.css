@@ -217,7 +217,8 @@ button.link {
 
 /* ---------------------------------------------------------------- graphique */
 
-#chart { width: 100%; height: 240px; display: block; }
+#chart { width: 100%; height: 240px; display: block; touch-action: none; cursor: grab; }
+#chart:active { cursor: grabbing; }
 .legend { display: flex; gap: 14px; margin: 8px 0 0; font-size: 11px; color: var(--muted); }
 .key::before {
   content: "";
@@ -253,6 +254,77 @@ button.link {
   font-family: inherit;
 }
 .switch input { width: 20px; height: 20px; accent-color: var(--blue); }
+
+/* ------------------------------------------------------------------- graphique */
+
+.chart-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.chart-tools button {
+  width: 38px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--blue);
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.chart-tools #chart-latest {
+  width: auto;
+  padding: 0 12px;
+  font-size: 11px;
+}
+.chart-tools span { flex: 1; text-align: center; }
+
+/* ------------------------------------------------------------------ direction */
+
+.direction {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-radius: 14px;
+  padding: 12px 14px;
+  margin-bottom: 10px;
+  background: #eef2f8;
+}
+.direction.buy { background: rgba(21, 155, 105, 0.1); }
+.direction.sell { background: rgba(217, 74, 85, 0.1); }
+.direction strong { font-size: 22px; letter-spacing: 0.5px; }
+.direction.buy strong { color: var(--green); }
+.direction.sell strong { color: var(--red); }
+.direction span { font-size: 11px; color: var(--muted); text-align: right; }
+
+/* --------------------------------------------------------------------- toast */
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(80px + env(safe-area-inset-bottom));
+  transform: translate(-50%, 20px);
+  max-width: min(520px, 92vw);
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--navy);
+  color: #fff;
+  font-size: 12px;
+  line-height: 1.4;
+  box-shadow: 0 10px 30px rgba(7, 26, 51, 0.28);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  z-index: 50;
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+.toast.ok { background: #0f6b4c; }
+.toast.bad { background: #a5323c; }
 
 /* -------------------------------------------------------------------- journal */
 

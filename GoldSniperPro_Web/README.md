@@ -14,14 +14,20 @@ Aucune installation, aucun compte, aucune clé API : le flux public Deriv est lu
 
 | Onglet | Contenu |
 |---|---|
-| Accueil | Tableau de bord, prix, cotation, décision M5, capital et risque, état de la liaison, notifications |
-| Graphique | Chandeliers M5 / M15 / H1, EMA 9/21/50, OHLC, indicateurs |
-| Signaux | Signal M5 : entrée, stop, TP1–TP3, risque par unité, volume théorique |
+| Accueil | Tableau de bord, prix, cotation, décision M5 avec direction BUY/SELL, capital et risque, état de la liaison, notifications |
+| Graphique | Chandeliers M5 / M15 / H1 déplaçables (glisser) et zoomables (pincement, molette, boutons), EMA 9/21/50, OHLC, indicateurs |
+| Signaux | Signal M5 : entrée, stop, TP1–TP3, risque par unité, volume théorique, copie des niveaux |
 | Scalp | Analyse directionnelle complète : SCALPING M5 et M15, structure, score détaillé, niveaux, price action |
 | Journal | Signaux enregistrés avec état et score |
 | Diagno | Compteurs de bougies, âges, symboles, journal technique |
 | CFD | Indices Volatility et Boom découverts sur le flux (profils non calibrés : aucune analyse) |
-| Réglages | Capital, risque, alertes confirmées / potentielles, annonce vocale |
+| Réglages | Capital, risque, alertes confirmées / potentielles, annonce vocale, écran maintenu allumé |
+
+### Alertes
+
+Trois canaux, dans cet ordre : bandeau dans l'app avec le détail du signal, bip et vibration,
+puis notification système quand le navigateur l'autorise. Le bandeau et le son fonctionnent
+partout, y compris sur iPhone en Safari non installé.
 
 ## Ce que fait l'app
 
