@@ -453,3 +453,15 @@ APK : `app/build/outputs/apk/debug/app-debug.apk`
 - `PriceAction.detect()` mesure des figures **sans points de score** (barème figé à 100).
 - **Arithmétique à retenir** : à 50 USD / 1 %, un stop M5 de 1,2×ATR(0,78) coûte 1,09 USD au lot
   mini → RISQUE REFUSÉ. C'est attendu, pas un bug. Ne pas « corriger » en forçant 0,01 lot.
+
+## Restauration du 18/12/2026 — état vérifié
+- Projet reconstruit depuis l'historique de la conversation partagée (sandbox d'origine disparu) :
+  `196` fichiers Kotlin, `versionCode 40`, `versionName 3.0.4`.
+- Deux corrections manuelles après reconstruction :
+  `MarketWatchRuntime.kt` (import `com.goldsniper.pro.domain.ConnectionState` manquant) et
+  `SignalToNotificationTest.kt` (`lateinit var context`).
+- Fixtures `app/src/test/resources/deriv/*.json` re-capturées sur l'endpoint public le 18/12/2026
+  (95 symboles, 289 bougies M5/M15) : les constantes de `RealDerivPayloadTest` (epoch de capture,
+  prix, nombre de bougies) ont été mises à jour en conséquence.
+- Build : `gradle --no-daemon assembleDebug testDebugUnitTest` → `588 tests, 0 échec, 3 ignorés`.
+  JDK 21 + Android SDK 35 + Gradle 8.11.1 dans `/workspace/toolchain`.
