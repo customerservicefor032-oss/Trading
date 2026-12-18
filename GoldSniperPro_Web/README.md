@@ -23,6 +23,25 @@ Aucune installation, aucun compte, aucune clé API : le flux public Deriv est lu
 | CFD | Indices Volatility et Boom découverts sur le flux (profils non calibrés : aucune analyse) |
 | Réglages | Capital, risque, alertes confirmées / potentielles, annonce vocale, écran maintenu allumé |
 
+### Alertes 24/7 sans serveur
+
+Un robot GitHub Actions (`push/monitor.mjs`, planifié toutes les 5 minutes) exécute le même
+moteur que l'app, puis envoie un Web Push. Gratuit, aucune carte bancaire, aucun serveur à louer.
+Il fonctionne app fermée et téléphone verrouillé.
+
+Mise en place, une seule fois :
+
+1. Dans l'app, onglet Réglages, appuyer sur **ACTIVER LES ALERTES 24/7**.
+2. Copier le texte affiché.
+3. GitHub → Settings → Secrets and variables → Actions → New repository secret :
+   - `VAPID_PRIVATE_KEY` : la clé privée fournie avec le projet ;
+   - `PUSH_SUBSCRIPTION` : le texte copié à l'étape 2.
+4. Vérifier dans l'onglet Actions que le workflow « Surveillance XAUUSD » passe au vert.
+
+Le robot garde en mémoire les alertes déjà envoyées (cache Actions), donc pas de doublon.
+Limites connues : GitHub peut retarder une exécution de quelques minutes aux heures de pointe,
+et désactive les planifications d'un dépôt inactif depuis 60 jours.
+
 ### Graphique en direct
 
 Chaque tick Deriv met à jour la bougie en cours (M5 et M15) : mèche, plus haut, plus bas,
