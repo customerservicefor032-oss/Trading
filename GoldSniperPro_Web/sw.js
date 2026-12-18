@@ -1,0 +1,77 @@
+/* Service worker : coquille hors ligne + affichage des notifications.
+   Les alertes déclenchées par l'app passent par registration.showNotification ;
+   le gestionnaire `push` est prêt pour un envoi serveur (Web Push / VAPID). */
+
+const CACHE = 'gsp-v3';
+const ASSETS = [
+  './',
+  './index.html',
+  './styles.css',
+  './js/app.js',
+  './js/engine.js',
+  './js/deriv.js',
+  './manifest.webmanifest',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
+  './icons/apple-touch-icon.png',
+];
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(ASSETS)).then(() => self.skipWaiting()));
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key))),
+    ).then(() => self.clients.claim()),
+  );
+});
+
+/* Réseau d'abord : l'app se met à jour dès qu'elle est en ligne, et reste utilisable
+   hors ligne grâce au cache. Le cache seul servait des fichiers périmés après mise à jour. */
+self.addEventListener('fetch', (event) => {
+  const { request } = event;
+  if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return;
+  event.respondWith(
+    fetch(request)
+      .then((response) => {
+        const copy = response.clone();
+        caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
+        return response;
+      })
+      .catch(() => caches.match(request).then((cached) => cached || caches.match('./index.html'))),
+  );
+});
+
+self.addEventListener('push', (event) => {
+  let payload = { title: 'GoldSniperPro', body: 'Nouveau signal XAUUSD.' };
+  try {
+    if (event.data) payload = { ...payload, ...event.data.json() };
+  } catch {
+    if (event.data) payload.body = event.data.text();
+  }
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      tag: payload.tag || 'gsp',
+      icon: 'icons/icon-192.png',
+      badge: 'icons/icon-192.png',
+      vibrate: [120, 60, 120],
+      data: { url: payload.url || './' },
+    }),
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const target = event.notification.data?.url || './';
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+      for (const client of clients) {
+        if ('focus' in client) return client.focus();
+      }
+      return self.clients.openWindow(target);
+    }),
+  );
+});

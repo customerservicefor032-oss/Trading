@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>GoldSniperPro</title>
+  <meta name="theme-color" content="#0b1a33">
+  <meta name="description" content="Signaux XAUUSD M5/M15 sur le flux public Deriv — lecture seule, aucun ordre.">
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="GoldSniper">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot" id="statusPill" data-state="IDLE">HORS LIGNE</span>
+      <h1>GOLD SNIPER PRO</h1>
+      <p id="symbolLabel">XAUUSD · frxXAUUSD</p>
+    </div>
+    <div class="price-block">
+      <strong id="price">—</strong>
+      <span id="priceSub">en attente du flux</span>
+    </div>
+  </header>
+
+  <main>
+    <p id="error" class="error" hidden></p>
+
+    <section data-tab="dashboard">
+      <article class="card" id="decision">
+        <p class="muted">Connexion au flux Deriv en cours…</p>
+      </article>
+
+      <article class="card">
+        <h2>M5 · 60 dernières bougies</h2>
+        <canvas id="chart" height="150" aria-label="Graphique M5"></canvas>
+        <p class="legend"><span class="key ema9">EMA9</span><span class="key ema21">EMA21</span></p>
+      </article>
+
+      <article class="card">
+        <h2>Structure M5</h2>
+        <p id="trendText" class="trend">Analyse en attente des bougies.</p>
+        <div class="metrics" id="metrics"></div>
+      </article>
+    </section>
+
+    <section data-tab="signals" hidden>
+      <article class="card">
+        <div class="card-head">
+          <h2>Signaux</h2>
+          <button id="clearSignals" class="ghost">Vider</button>
+        </div>
+        <div id="signals"></div>
+      </article>
+    </section>
+
+    <section data-tab="journal" hidden>
+      <article class="card">
+        <h2>Journal</h2>
+        <ul id="journal" class="journal"></ul>
+      </article>
+    </section>
+
+    <section data-tab="settings" hidden>
+      <article class="card">
+        <h2>Réglages</h2>
+        <label class="field">
+          <span>Capital (USD)</span>
+          <input id="capital" type="number" min="1" step="1" inputmode="decimal">
+        </label>
+        <label class="field">
+          <span>Risque par trade (%)</span>
+          <input id="risk" type="number" min="0.1" max="5" step="0.1" inputmode="decimal">
+        </label>
+      </article>
+
+      <article class="card">
+        <h2>Notifications</h2>
+        <p>État : <strong id="notifState" class="off">Désactivées</strong></p>
+        <button id="enableNotifs" class="primary">Activer les notifications</button>
+        <button id="testNotif" class="ghost">Envoyer un test</button>
+        <p class="hint">
+          Sur iPhone, ajoutez d'abord l'app à l'écran d'accueil (Partager → Sur l'écran d'accueil),
+          puis ouvrez-la depuis cette icône : Safari n'autorise les notifications que dans ce mode.
+          Les alertes arrivent quand l'app est ouverte ou juste après un passage en arrière-plan.
+        </p>
+      </article>
+
+      <article class="card">
+        <h2>À propos</h2>
+        <p class="hint">
+          Lecture seule du flux public Deriv (<code>frxXAUUSD</code>). Aucun ordre, aucun identifiant,
+          aucun mot de passe. Les niveaux affichés sont des propositions à saisir manuellement.
+          Le score est une qualité de setup, jamais une probabilité de gain.
+        </p>
+      </article>
+    </section>
+  </main>
+
+  <nav>
+    <button data-target="dashboard" class="active">Tableau</button>
+    <button data-target="signals">Signaux</button>
+    <button data-target="journal">Journal</button>
+    <button data-target="settings">Réglages</button>
+  </nav>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
