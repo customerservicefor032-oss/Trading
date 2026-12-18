@@ -1124,6 +1124,44 @@ function renderNews() {
   ].join('');
 }
 
+/** Dernier passage du robot, lu sur l'API publique GitHub (aucune clé nécessaire). */
+async function refreshRobotState() {
+  if (Date.now() - (state.robotFetchedAt || 0) < 60000) return;
+  state.robotFetchedAt = Date.now();
+  try {
+    const response = await fetch(
+      'https://api.github.com/repos/customerservicefor032-oss/Trading/actions/workflows/watch.yml/runs?per_page=1',
+      { headers: { Accept: 'application/vnd.github+json' } },
+    );
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    const run = data.workflow_runs?.[0];
+    state.robot = run
+      ? {
+          at: Math.floor(new Date(run.created_at).getTime() / 1000),
+          status: run.status,
+          conclusion: run.conclusion,
+          event: run.event,
+        }
+      : null;
+  } catch (error) {
+    state.robotError = error.message;
+  }
+  renderPushState();
+}
+
+function robotLine() {
+  if (state.robotError && !state.robot) return row('Robot', `état illisible (${state.robotError})`, 'warn');
+  if (!state.robot) return row('Robot', 'aucun passage enregistré', 'bad');
+  const age = Math.max(0, now() - state.robot.at);
+  const minutes = Math.round(age / 60);
+  const when = age < 3600 ? `il y a ${minutes} min` : `il y a ${Math.round(age / 3600)} h`;
+  const mode = state.robot.event === 'schedule' ? 'automatique' : 'manuel';
+  if (state.robot.status !== 'completed') return row('Robot', `en cours (${mode})`, 'warn');
+  const ok = state.robot.conclusion === 'success';
+  return row('Robot', `${ok ? 'ok' : state.robot.conclusion} · ${when} · ${mode}`, ok ? 'ok' : 'bad');
+}
+
 function renderPushState() {
   const box = el('push-state');
   if (!box) return;
@@ -1131,7 +1169,7 @@ function renderPushState() {
   box.innerHTML = [
     row('Ce navigateur', hasPush ? 'compatible' : 'incompatible', hasPush ? 'ok' : 'bad'),
     row('Abonnement', state.pushSubscription ? 'enregistré sur cet appareil' : 'aucun', state.pushSubscription ? 'ok' : 'warn'),
-    row('Robot', 'toutes les 5 minutes (GitHub)', 'ok'),
+    robotLine(),
   ].join('');
   el('push-subscribe').textContent = state.pushSubscription
     ? 'RECOPIER L’ABONNEMENT'
@@ -1159,7 +1197,10 @@ async function enablePush() {
 function render() {
   renderHeader();
   renderNews();
-  if (state.tab === 'reglages') renderPushState();
+  if (state.tab === 'reglages') {
+    renderPushState();
+    refreshRobotState();
+  }
   renderDecision();
   if (state.tab === 'signaux') renderSignals();
   if (state.tab === 'scalp') renderScalp();
@@ -1460,7 +1501,10 @@ function boot() {
     })
     .catch(() => {})
     .finally(() => {
-      if (state.tab === 'reglages') renderPushState();
+      if (state.tab === 'reglages') {
+    renderPushState();
+    refreshRobotState();
+  }
     });
 }
 
