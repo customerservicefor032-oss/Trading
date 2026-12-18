@@ -109,6 +109,24 @@ export class DerivClient {
     this.reconnectTimer = setTimeout(() => this.connect(), delay);
   }
 
+  isOpen() {
+    return Boolean(this.ws && this.ws.readyState === 1);
+  }
+
+  /** Redemande l'historique : corrige les bougies manquées après une coupure. */
+  requestHistory() {
+    for (const granularity of [GRANULARITY_M5, GRANULARITY_M15]) {
+      this.send({
+        ticks_history: this.symbol,
+        granularity,
+        style: 'candles',
+        count: CANDLE_COUNT,
+        end: 'latest',
+        passthrough: { tf: granularity === GRANULARITY_M5 ? 'M5' : 'M15' },
+      });
+    }
+  }
+
   send(payload) {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     this.ws.send(JSON.stringify(payload));

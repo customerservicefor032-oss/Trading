@@ -100,6 +100,34 @@ section[hidden] { display: none; }
 .hero-price { margin-top: 12px; font-size: 34px; font-weight: 700; line-height: 1; }
 .hero-price small { font-size: 13px; font-weight: 500; margin-left: 6px; color: #b8d5f8; }
 .hero-quote { margin-top: 8px; font-size: 12px; color: #b8d5f8; }
+#price { transition: color 0.25s ease; }
+#price.up { color: #6ee7b7; }
+#price.down { color: #fca5a5; }
+.live {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 10px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(21, 155, 105, 0.22);
+  color: #7ff0c2;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  vertical-align: middle;
+}
+.live i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #2ee6a0;
+  animation: pulse 1.6s infinite;
+}
+@keyframes pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.7); }
+}
 
 .metrics { display: flex; gap: 10px; }
 .metric { flex: 1; }

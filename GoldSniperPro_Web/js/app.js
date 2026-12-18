@@ -315,6 +315,39 @@ function alertOn(snapshot) {
   render();
 }
 
+/* ------------------------------------------------------- bougie en direct */
+
+/** Met à jour la bougie en formation (ou en ouvre une) à partir d'un tick. */
+function applyTick(price, epochSeconds) {
+  if (!Number.isFinite(price) || !Number.isFinite(epochSeconds)) return false;
+  let opened = false;
+
+  for (const [list, seconds] of [[state.m5, 300], [state.m15, 900]]) {
+    const start = epochSeconds - (epochSeconds % seconds);
+    const last = list[list.length - 1];
+    if (last && last.epochSeconds === start) {
+      last.high = Math.max(last.high, price);
+      last.low = Math.min(last.low, price);
+      last.close = price;
+    } else if (!last || start > last.epochSeconds) {
+      list.push({ epochSeconds: start, open: price, high: price, low: price, close: price });
+      opened = true;
+    }
+  }
+  state.lastTickAt = Date.now();
+  return opened;
+}
+
+let chartTimer = null;
+function scheduleLiveRender() {
+  if (chartTimer) return;
+  chartTimer = setTimeout(() => {
+    chartTimer = null;
+    renderHeader();
+    if (state.tab === 'graphique') renderChart();
+  }, 350);
+}
+
 /* ------------------------------------------------------------------- calculs */
 
 function recompute() {
@@ -373,7 +406,18 @@ function row(label, value, cls = '') {
 
 function renderHeader() {
   const quote = state.quote;
-  el('price').textContent = quote ? nf(quote.price) : '—';
+  const priceEl = el('price');
+  if (quote) {
+    const previous = state.displayPrice;
+    priceEl.textContent = nf(quote.price);
+    if (previous != null && quote.price !== previous) {
+      priceEl.className = quote.price > previous ? 'up' : 'down';
+    }
+    state.displayPrice = quote.price;
+  } else {
+    priceEl.textContent = '—';
+  }
+  el('live').hidden = state.conn !== 'CONNECTED';
   el('quote-line').textContent = quote
     ? `bid ${nf(quote.bid)} · ask ${nf(quote.ask)} · spread ${nf(quote.spread)}`
     : 'en attente du flux Deriv';
@@ -672,14 +716,16 @@ function renderChart() {
     return;
   }
   const { visible, end } = chartWindow(candles);
-  drawCandles(canvas, visible);
+  drawCandles(canvas, visible, state.quote?.price ?? null);
 
   const last = candles[end - 1];
+  const forming = last && last.epochSeconds + (state.chartTf) > now();
   const range = el('chart-range');
   if (range) {
     range.textContent = `${visible.length} bougies · ${state.chartView.offset === 0 ? 'à jour' : `il y a ${state.chartView.offset} bougie(s)`}`;
   }
   el('chart-ohlc').innerHTML = [
+    row('Bougie', `${stamp(last.epochSeconds)}${forming ? ' · en cours' : ''}`, forming ? 'ok' : ''),
     row('Ouverture', nf(last.open)),
     row('Plus haut', nf(last.high)),
     row('Plus bas', nf(last.low)),
@@ -775,7 +821,7 @@ function tile(label, value) {
   return `<div class="tile"><span>${label}</span><strong>${value}</strong></div>`;
 }
 
-function drawCandles(canvas, candles) {
+function drawCandles(canvas, candles, livePrice = null) {
   const ratio = window.devicePixelRatio || 1;
   const width = canvas.clientWidth || 320;
   const height = 240;
@@ -843,6 +889,27 @@ function drawCandles(canvas, candles) {
   line(ema(closes, 9), '#4d9bf0');
   line(ema(closes, 21), '#e0a83c');
   line(ema(closes, 50), '#a45ad6');
+
+  if (livePrice != null && livePrice >= min && livePrice <= max) {
+    const py = y(livePrice);
+    ctx.save();
+    ctx.strokeStyle = '#1264c8';
+    ctx.setLineDash([4, 4]);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, py);
+    ctx.lineTo(width - 62, py);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#1264c8';
+    ctx.fillRect(width - 62, py - 9, 62, 18);
+    ctx.fillStyle = '#fff';
+    ctx.font = '600 10px -apple-system, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(livePrice.toFixed(2), width - 31, py);
+    ctx.restore();
+  }
 }
 
 function renderJournal() {
@@ -958,12 +1025,12 @@ function startWatch() {
     onQuote: (quote) => {
       state.quote = quote;
       state.quoteAt = Date.now();
-      if (pending) return;
-      pending = true;
-      setTimeout(() => {
-        pending = false;
+      const opened = applyTick(quote.price, quote.epochSeconds);
+      scheduleLiveRender();
+      if (opened || !state.lastAnalysisAt || Date.now() - state.lastAnalysisAt > 15000) {
+        state.lastAnalysisAt = Date.now();
         recompute();
-      }, 700);
+      }
     },
     onCandles: (tag, candles) => {
       if (tag === 'M5') state.m5 = candles;
@@ -977,12 +1044,17 @@ function startWatch() {
     onError: (message) => log(message),
   });
   client.start();
+  clearInterval(state.historyTimer);
+  state.historyTimer = setInterval(() => {
+    if (client) client.requestHistory();
+  }, 300000);
   log('Surveillance démarrée.');
   render();
 }
 
 function stopWatch() {
   state.watch = false;
+  clearInterval(state.historyTimer);
   if (client) {
     client.stop();
     client = null;
@@ -1115,7 +1187,21 @@ function boot() {
   document.addEventListener('keydown', unlockSpeech, { once: true });
 
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && state.settings.wakeLock) setWakeLock(true);
+    if (document.visibilityState !== 'visible') return;
+    if (state.settings.wakeLock) setWakeLock(true);
+    if (!state.watch) return;
+    // Au retour dans l'app : la socket a pu être coupée pendant la veille.
+    if (!client || !client.isOpen()) {
+      if (client) {
+        client.stop();
+        client = null;
+      }
+      startWatch();
+      log('Retour dans l’app : flux relancé.');
+    } else {
+      client.requestHistory();
+      log('Retour dans l’app : historique rafraîchi.');
+    }
   });
 
   if ('serviceWorker' in navigator) {

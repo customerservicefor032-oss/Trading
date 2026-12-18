@@ -23,6 +23,12 @@ Aucune installation, aucun compte, aucune clé API : le flux public Deriv est lu
 | CFD | Indices Volatility et Boom découverts sur le flux (profils non calibrés : aucune analyse) |
 | Réglages | Capital, risque, alertes confirmées / potentielles, annonce vocale, écran maintenu allumé |
 
+### Graphique en direct
+
+Chaque tick Deriv met à jour la bougie en cours (M5 et M15) : mèche, plus haut, plus bas,
+clôture, ligne de prix pointillée. L'historique est redemandé toutes les 5 minutes et à
+chaque retour dans l'app, pour rattraper les bougies manquées pendant une coupure.
+
 ### Voix
 
 L'annonce vocale utilise la synthèse du navigateur. iOS n'autorise la parole qu'après un geste :
