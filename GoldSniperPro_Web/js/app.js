@@ -1,6 +1,7 @@
 import { DerivClient, GOLD_SYMBOL } from './deriv.js';
 import { DEFAULT_SETTINGS, ema, evaluate, fmt, planPosition } from './engine.js';
 import { blackoutAt, formatCountdown, upcomingEvents } from './news.js';
+import { divergenceFor, manageSignal, replay, sessionOf, SESSIONS } from './stats.js';
 import {
   currentSubscription,
   subscribeToPush,
@@ -43,7 +44,11 @@ const state = {
     alertConfirmed: true,
     alertPotential: false,
     voice: false,
+    sessionFilter: true,
+    minScore: 0,
+    newsWindow: 30,
   },
+  stats: { mode: 'M5_SCALPING', result: null, running: false, at: null },
 };
 
 const el = (id) => document.getElementById(id);
@@ -290,6 +295,18 @@ function alertOn(snapshot) {
   const confirmed = snapshot.state === 'CONFIRMÉ';
   if (confirmed && !state.settings.alertConfirmed) return;
   if (!confirmed && !state.settings.alertPotential) return;
+
+  const session = sessionOf(snapshot.triggerCandleEpoch);
+  const asianBlocked = state.settings.sessionFilter && session === SESSIONS.ASIE;
+  const scoreBlocked = snapshot.score < (state.settings.minScore || 0);
+  if (asianBlocked || scoreBlocked) {
+    state.lastSkipped = {
+      at: now(),
+      reason: asianBlocked ? 'Session asiatique' : `Score ${snapshot.score} < ${state.settings.minScore}`,
+      title: `${snapshot.mode.label} · ${snapshot.direction}`,
+    };
+    return;
+  }
 
   const levels = snapshot.levels;
   const title = `${snapshot.mode.label} · ${snapshot.direction} ${snapshot.state}`;
@@ -638,6 +655,12 @@ function renderScalp() {
       snapshot.context.aligned ? 'ok' : 'warn',
     ));
   }
+  const entryCandles = snapshot.mode.entrySeconds === 900 ? state.m15 : state.m5;
+  const divergence = divergenceFor(entryCandles.filter((c) => c.epochSeconds + snapshot.mode.entrySeconds <= now()));
+  if (divergence) {
+    dirRows.push(row('Divergence RSI', divergence.toLowerCase(), 'warn'));
+  }
+  dirRows.push(row('Session', sessionOf(snapshot.triggerCandleEpoch)));
   dirRows.push(row('Bougie analysée', stamp(snapshot.triggerCandleEpoch)));
 
   const levels = snapshot.levels;
@@ -661,6 +684,28 @@ function renderScalp() {
   const priceAction = snapshot.priceAction.length
     ? `<div class="levels">${snapshot.priceAction.map((e) => row(e.name, e.direction)).join('')}</div>`
     : '<p class="muted tiny">Aucune configuration de price action sur la dernière bougie.</p>';
+
+  const managementHtml = (() => {
+    if (!levels || snapshot.state !== 'CONFIRMÉ') return '';
+    const sinceTrigger = entryCandles.filter((c) => c.epochSeconds > snapshot.triggerCandleEpoch);
+    const managed = manageSignal({ direction: snapshot.direction, levels }, sinceTrigger);
+    if (!managed) return '';
+    const status = managed.stopHit
+      ? ['Clôturé', managed.resultR > 0 ? `+${nf(managed.resultR, 1)} R (stop à l'entrée)` : `−1 R (stop initial)`, managed.resultR > 0 ? 'ok' : 'bad']
+      : managed.tp1Hit
+        ? ['En cours', `TP1 atteint · stop à l'entrée · ${nf(managed.progressR, 2)} R`, 'ok']
+        : ['En cours', `${nf(managed.progressR, 2)} R · stop initial`, 'warn'];
+    return `
+    <article class="card">
+      <h3>GESTION DE LA POSITION</h3>
+      <div class="levels">
+        ${row('État', status[0], status[2])}
+        ${row('Résultat', status[1], status[2])}
+        ${row('Stop à utiliser', nf(managed.tp1Hit ? (levels.entryLow + levels.entryHigh) / 2 : levels.stopLoss))}
+      </div>
+      <p class="muted tiny" style="margin-top:6px">Dès que le TP1 est touché, le stop passe à l'entrée : la perte devient impossible sur ce trade.</p>
+    </article>`;
+  })();
 
   const dirClass = snapshot.direction === 'BUY' ? 'buy' : snapshot.direction === 'SELL' ? 'sell' : '';
   const dirText = snapshot.direction === 'NEUTRE' ? 'PAS DE DIRECTION' : snapshot.direction;
@@ -695,6 +740,7 @@ function renderScalp() {
       <div class="levels">${levelsHtml}</div>
       ${levels?.message ? `<p class="muted tiny" style="margin-top:8px">${levels.message}</p>` : ''}
     </article>
+    ${managementHtml}
 
     <article class="card">
       <h3>DÉTAIL DU SCORE</h3>
@@ -931,6 +977,85 @@ function drawCandles(canvas, candles, livePrice = null) {
   }
 }
 
+function runStats() {
+  if (!state.m5.length) {
+    toast('Pas encore assez de bougies pour mesurer.', 'warn');
+    return;
+  }
+  state.stats.running = true;
+  renderStats();
+  setTimeout(() => {
+    try {
+      const mode = state.stats.mode;
+      state.stats.result = replay({
+        modeKey: mode,
+        m5: state.m5,
+        m15: state.m15,
+        limit: mode === 'M5_SCALPING' ? 200 : 300,
+        horizon: mode === 'M5_SCALPING' ? 12 : 8,
+        capitalUsd: state.settings.capital,
+        riskPercent: state.settings.risk,
+      });
+      state.stats.at = now();
+    } catch (error) {
+      state.stats.result = null;
+      toast(`Calcul impossible : ${error.message}`, 'bad');
+    } finally {
+      state.stats.running = false;
+      renderStats();
+    }
+  }, 30);
+}
+
+function renderStats() {
+  const box = el('stats');
+  if (!box) return;
+  if (state.stats.running) {
+    box.innerHTML = '<p class="muted small">Rejeu du moteur sur l\'historique…</p>';
+    return;
+  }
+  const r = state.stats.result;
+  if (!r) {
+    box.innerHTML =
+      '<p class="muted small">Rejoue le moteur sur les bougies déjà reçues et mesure ce que chaque signal confirmé aurait donné. Aucun ordre n\'est envoyé.</p>';
+    return;
+  }
+  if (!r.closed) {
+    box.innerHTML = [
+      row('Signaux détectés', `${r.signals}`),
+      row('Clôturés', '0'),
+      '<p class="muted small">Trop peu de signaux sur la période pour conclure quoi que ce soit. Reviens après quelques heures de flux.</p>',
+    ].join('');
+    return;
+  }
+  const sessions = Object.entries(r.bySession)
+    .map(([name, bucket]) =>
+      row(`${name}`, `${bucket.trades} trade(s) · ${bucket.wins} gagnant(s) · ${nf(bucket.totalR, 1)} R`),
+    )
+    .join('');
+  const verdict =
+    r.closed < 10
+      ? 'Échantillon trop petit : ne rien en conclure.'
+      : r.expectancyR <= 0
+        ? 'Espérance négative : sur cette période, suivre tous les signaux aurait perdu de l’argent.'
+        : r.expectancyR < 0.15
+          ? 'Espérance positive mais faible : à peine de quoi couvrir les erreurs d’exécution.'
+          : 'Espérance positive sur la période mesurée.';
+  box.innerHTML = [
+    row('Signaux détectés', `${r.signals}`),
+    row('Clôturés', `${r.closed} (${r.pending} en cours)`),
+    row('Gagnants / perdants', `${r.wins} / ${r.losses}`),
+    row('Taux de réussite', `${nf(r.winRate, 0)} %`, r.winRate >= 50 ? 'ok' : 'warn'),
+    row('Résultat total', `${nf(r.totalR, 2)} R`, r.totalR > 0 ? 'ok' : 'bad'),
+    row('Espérance par trade', `${nf(r.expectancyR, 2)} R`, r.expectancyR > 0 ? 'ok' : 'bad'),
+    row('Profit factor', Number.isFinite(r.profitFactor) ? nf(r.profitFactor, 2) : '∞'),
+    row('Pire série de pertes', `${r.worstStreak}`),
+    row('Drawdown max', `${nf(r.maxDrawdownR, 1)} R`, 'bad'),
+    sessions,
+    `<p class="muted small">${verdict} Mesure sur ${state.stats.at ? new Date(state.stats.at * 1000).toLocaleTimeString('fr-FR') : '—'}, hypothèse pessimiste : stop touché avant objectif quand les deux tombent dans la même bougie.</p>`,
+  ].join('');
+}
+
 function renderJournal() {
   const box = el('journal');
   if (!state.journal.length) {
@@ -1039,7 +1164,10 @@ function render() {
   if (state.tab === 'signaux') renderSignals();
   if (state.tab === 'scalp') renderScalp();
   if (state.tab === 'graphique') renderChart();
-  if (state.tab === 'journal') renderJournal();
+  if (state.tab === 'journal') {
+    renderJournal();
+    renderStats();
+  }
   if (state.tab === 'diagno') renderDiagno();
   if (state.tab === 'cfd') renderCfd();
 }
@@ -1248,6 +1376,31 @@ function wire() {
     }
   });
 
+  el('session-filter').addEventListener('change', (event) => {
+    state.settings.sessionFilter = event.target.checked;
+    persist(STORAGE.settings, state.settings);
+    toast(event.target.checked ? 'Signaux de la session asiatique ignorés.' : 'Session asiatique autorisée.', 'info');
+  });
+
+  el('min-score').addEventListener('input', (event) => {
+    const value = Number(event.target.value);
+    if (Number.isFinite(value) && value >= 0 && value <= 100) {
+      state.settings.minScore = value;
+      persist(STORAGE.settings, state.settings);
+    }
+  });
+
+  el('stats-run').addEventListener('click', runStats);
+  for (const button of document.querySelectorAll('[data-stats-mode]')) {
+    button.addEventListener('click', () => {
+      state.stats.mode = button.dataset.statsMode;
+      for (const other of document.querySelectorAll('[data-stats-mode]')) {
+        other.classList.toggle('active', other === button);
+      }
+      runStats();
+    });
+  }
+
   el('journal-clear').addEventListener('click', () => {
     state.journal = [];
     persist(STORAGE.journal, state.journal);
@@ -1263,6 +1416,8 @@ function boot() {
   el('alert-potential').checked = state.settings.alertPotential;
   el('alert-voice').checked = state.settings.voice;
   el('wake-lock').checked = Boolean(state.settings.wakeLock);
+  el('session-filter').checked = state.settings.sessionFilter !== false;
+  el('min-score').value = state.settings.minScore || 0;
   el('voice').classList.toggle('on', state.settings.voice);
   el('version').textContent = `GoldSniperPro ${VERSION} — moteur identique à l'APK (mêmes seuils, mêmes refus).`;
   wire();

@@ -11,14 +11,14 @@
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
     <link rel="icon" href="icons/icon-192.png" />
-    <link rel="stylesheet" href="styles.css?v=22" />
+    <link rel="stylesheet" href="styles.css?v=23" />
     <title>GoldSniperPro</title>
   </head>
   <body>
     <header class="topbar">
       <div>
         <h1>GOLD SNIPER PRO</h1>
-        <p>XAUUSD &nbsp;•&nbsp; Centre de trading &nbsp;•&nbsp; <span id="build">v22</span></p>
+        <p>XAUUSD &nbsp;•&nbsp; Centre de trading &nbsp;•&nbsp; <span id="build">v23</span></p>
       </div>
       <button id="voice" class="icon-btn" title="Annonce vocale" aria-label="Annonce vocale">🔊</button>
     </header>
@@ -134,6 +134,18 @@
       <section data-tab="journal" hidden>
         <div class="card">
           <div class="card-head">
+            <h3>STATISTIQUES</h3>
+            <button id="stats-run" class="link">Calculer</button>
+          </div>
+          <div class="segmented" style="margin-bottom:10px">
+            <button class="active" data-stats-mode="M5_SCALPING"><strong>M5</strong><small>SCALPING</small></button>
+            <button data-stats-mode="M15_SCALPING"><strong>M15</strong><small>SCALPING</small></button>
+          </div>
+          <div id="stats" class="kv"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
             <h3>JOURNAL</h3>
             <button id="journal-clear" class="link">Vider</button>
           </div>
@@ -196,6 +208,14 @@
             <span>Garder l'écran allumé</span>
             <input id="wake-lock" type="checkbox" />
           </label>
+          <label class="switch">
+            <span>Ignorer la session asiatique</span>
+            <input id="session-filter" type="checkbox" checked />
+          </label>
+          <label class="switch">
+            <span>Score minimum pour alerter</span>
+            <input id="min-score" type="number" min="0" max="100" step="5" value="0" />
+          </label>
           <div id="notif-state-2" class="kv"></div>
         </article>
         <article class="card">
@@ -245,6 +265,6 @@
     </nav>
 
     <div id="toast" class="toast"></div>
-    <script type="module" src="js/app.js?v=22"></script>
+    <script type="module" src="js/app.js?v=23"></script>
   </body>
 </html>
