@@ -8,8 +8,9 @@
 import { WebSocket } from 'ws';
 import webpush from 'web-push';
 import { analyze, prepareInputs } from '../GoldSniperPro_Web/js/analysis.js';
-import { SESSIONS, sessionOf } from '../GoldSniperPro_Web/js/stats.js';
+import { isNewYorkSession, nyDayKey } from '../GoldSniperPro_Web/js/session.js';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 
 const SYMBOL = 'frxXAUUSD';
 const ENDPOINT = 'wss://api.derivws.com/trading/v1/options/ws/public';
@@ -17,6 +18,9 @@ const STATE_FILE = new URL('./state.json', import.meta.url);
 const SUBSCRIPTIONS_FILE = new URL('./subscriptions.json', import.meta.url);
 
 const MODES = ['M5_SCALPING', 'M15_SCALPING'];
+const HORIZON_CANDLES = 12;
+const MAX_OPEN = 1;
+const MAX_DAILY_LOSSES = 2;
 
 /* ------------------------------------------------------------------ Deriv */
 
@@ -103,11 +107,13 @@ function fetchMarket(timeoutMs = 45000) {
 /* ------------------------------------------------------------------ état */
 
 function loadState() {
-  if (!existsSync(STATE_FILE)) return { alerted: {} };
+  const empty = { alerted: {}, open: {}, closed: [] };
+  if (!existsSync(STATE_FILE)) return empty;
   try {
-    return JSON.parse(readFileSync(STATE_FILE, 'utf8'));
+    const parsed = JSON.parse(readFileSync(STATE_FILE, 'utf8'));
+    return { ...empty, ...parsed, open: parsed.open || {}, closed: parsed.closed || [] };
   } catch {
-    return { alerted: {} };
+    return empty;
   }
 }
 
@@ -159,6 +165,67 @@ async function sendPush(subscriptions, signal) {
       sent += 1;
     } catch (error) {
       console.error(`Envoi refusé (${error.statusCode || '?'}) : ${error.body || error.message}`);
+    }
+  }
+  return sent;
+}
+
+/* --------------------------------------------------- suivi des signaux ouverts */
+
+/** Avance chaque signal ouvert sur les bougies clôturées : TP1, stop ou expiration. */
+function trackOpen(state, m5, nowSeconds) {
+  const events = [];
+  for (const [key, trade] of Object.entries(state.open)) {
+    for (const candle of m5) {
+      if (candle.epochSeconds <= trade.cursor || candle.epochSeconds + 300 > nowSeconds) continue;
+      trade.cursor = candle.epochSeconds;
+      trade.candles = (trade.candles || 0) + 1;
+      const buy = trade.direction === 'BUY';
+      if (buy ? candle.low <= trade.stop : candle.high >= trade.stop) {
+        trade.status = 'loss';
+        trade.closedAt = candle.epochSeconds;
+        break;
+      }
+      if (buy ? candle.high >= trade.tp1 : candle.low <= trade.tp1) {
+        trade.status = 'win';
+        trade.closedAt = candle.epochSeconds;
+        break;
+      }
+      if (trade.candles >= HORIZON_CANDLES) {
+        trade.status = 'timeout';
+        trade.closedAt = candle.epochSeconds;
+        break;
+      }
+    }
+    if (!trade.status || trade.status === 'open') continue;
+    events.push(trade);
+    delete state.open[key];
+    state.closed = [
+      { status: trade.status, at: trade.closedAt, mode: trade.mode, direction: trade.direction },
+      ...state.closed,
+    ].slice(0, 100);
+  }
+  return events;
+}
+
+async function sendEventPush(subscriptions, trade) {
+  const win = trade.status === 'win';
+  const loss = trade.status === 'loss';
+  const label = win ? 'TP1 touché' : loss ? 'Stop touché' : 'Expiré sans suite';
+  const result = win ? '+1,0 R' : loss ? '−1,0 R' : '0 R';
+  const payload = JSON.stringify({
+    title: `${label} · XAUUSD ${trade.mode} · ${result}`,
+    body: `Entrée ${formatNumber(trade.entry)} · SL ${formatNumber(trade.stop)} · TP1 ${formatNumber(trade.tp1)}`,
+    tag: `gsp-follow-${trade.mode}-${trade.direction}`,
+    url: './',
+  });
+  let sent = 0;
+  for (const subscription of subscriptions) {
+    try {
+      await webpush.sendNotification(subscription, payload, { TTL: 3600, urgency: 'high' });
+      sent += 1;
+    } catch (error) {
+      console.error(`Suivi refusé (${error.statusCode || '?'}) : ${error.body || error.message}`);
     }
   }
   return sent;
@@ -242,6 +309,32 @@ async function main() {
   }
 
   const state = loadState();
+  const subscriptions = loadSubscriptions();
+  const pushReady = subscriptions.length > 0 && configurePush();
+
+  const events = trackOpen(state, market.m5, now);
+  if (events.length) {
+    saveState(state);
+    for (const trade of events) {
+      console.log(`Suivi : ${trade.mode} ${trade.direction} → ${trade.status}.`);
+      if (pushReady) await sendEventPush(subscriptions, trade);
+    }
+  }
+
+  const today = nyDayKey(now);
+  const lossesToday = state.closed.filter((c) => c.status === 'loss' && nyDayKey(c.at) === today).length;
+  const openCount = Object.keys(state.open).length;
+  if (lossesToday >= MAX_DAILY_LOSSES) {
+    console.log(`${lossesToday} pertes aujourd'hui : alertes coupées jusqu'à demain.`);
+    saveState(state);
+    return;
+  }
+  if (openCount >= MAX_OPEN) {
+    console.log(`${openCount} position(s) en cours : pas de nouvelle alerte.`);
+    saveState(state);
+    return;
+  }
+
   const alerts = [];
 
   for (const modeKey of MODES) {
@@ -267,9 +360,9 @@ async function main() {
     // Un signal confirmé sans plan complet n'est pas actionnable : on n'alerte pas.
     if (snapshot.state !== 'CONFIRMÉ' || !snapshot.levels) continue;
 
-    // Même règle que l'app : la session asiatique concentre les fausses cassures sur XAUUSD.
-    if (sessionOf(snapshot.triggerCandleEpoch) === SESSIONS.ASIE) {
-      console.log(`${modeKey} : confirmé mais session asiatique ignorée.`);
+    // Même règle que l'app : signaux de la session de New York uniquement.
+    if (!isNewYorkSession(snapshot.triggerCandleEpoch)) {
+      console.log(`${modeKey} : confirmé hors session de New York, alerte ignorée.`);
       continue;
     }
 
@@ -284,6 +377,17 @@ async function main() {
       continue;
     }
     state.alerted[key] = new Date().toISOString();
+    const levels = snapshot.levels;
+    state.open[key] = {
+      mode: snapshot.mode.label,
+      direction: snapshot.direction,
+      entry: (levels.entryLow + levels.entryHigh) / 2,
+      stop: levels.stopLoss,
+      tp1: levels.tp1,
+      cursor: snapshot.triggerCandleEpoch,
+      candles: 0,
+      status: 'open',
+    };
     alerts.push({ snapshot, key });
   }
 
@@ -299,13 +403,8 @@ async function main() {
     return;
   }
 
-  const subscriptions = loadSubscriptions();
-  if (!subscriptions.length) {
-    console.log('Aucun abonnement enregistré : signal détecté mais personne à prévenir.');
-    return;
-  }
-  if (!configurePush()) {
-    console.log('Clés VAPID absentes : envoi impossible.');
+  if (!pushReady) {
+    console.log('Aucun abonnement ou clés VAPID absentes : signal détecté mais personne à prévenir.');
     return;
   }
 
@@ -315,7 +414,12 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(`Échec : ${error.message}`);
-  process.exitCode = 1;
-});
+const launchedDirectly = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (launchedDirectly) {
+  main().catch((error) => {
+    console.error(`Échec : ${error.message}`);
+    process.exitCode = 1;
+  });
+}
+
+export { trackOpen, loadState };

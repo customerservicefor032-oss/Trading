@@ -8,7 +8,7 @@ import { SESSIONS, nyLabel, sessionOf } from './session.js';
  * en session New York, hors annonce économique. WAIT / ATTENDRE et les
  * configurations potentielles ne produisent jamais de notification.
  */
-export function shouldAlert(snapshot, settings, { newsBlocked = false, dailyBlocked = false } = {}) {
+export function shouldAlert(snapshot, settings, { newsBlocked = false, dailyBlocked = false, slotsBlocked = false } = {}) {
   if (!snapshot) return false;
   if (snapshot.state !== 'CONFIRMÉ') return false;
   if (snapshot.direction !== 'BUY' && snapshot.direction !== 'SELL') return false;
@@ -16,6 +16,7 @@ export function shouldAlert(snapshot, settings, { newsBlocked = false, dailyBloc
   if (!settings.alertConfirmed) return false;
   if (newsBlocked) return false;
   if (dailyBlocked) return false;
+  if (slotsBlocked) return false;
 
   const session = sessionOf(snapshot.triggerCandleEpoch);
   if (settings.sessionMode === 'NY_ONLY' && session !== SESSIONS.NEWYORK) return false;

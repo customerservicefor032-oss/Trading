@@ -54,8 +54,11 @@ const state = {
     minScore: 0,
     newsWindow: 30,
     minStopUsd: 5,
+    slippageUsd: 0.2,
     dailyStop: true,
     dailyMaxLosses: 2,
+    maxOpenTrades: 1,
+    alertFollowUp: true,
   },
   stats: { mode: 'M5_SCALPING', result: null, running: false, at: null },
 };
@@ -97,7 +100,8 @@ function beep(kind = 'signal') {
   } catch {
     /* audio indisponible */
   }
-  if (navigator.vibrate) navigator.vibrate([120, 60, 120]);
+  // Sans interaction préalable, le navigateur bloque la vibration et log une erreur.
+  if (navigator.vibrate && navigator.userActivation?.hasBeenActive) navigator.vibrate([120, 60, 120]);
 }
 
 function log(message) {
@@ -360,18 +364,21 @@ function trackUpdate() {
         trade.status = 'loss';
         trade.closedAt = candle.epochSeconds;
         changed = true;
+        notifyOutcome(trade);
         break;
       }
       if (buy ? candle.high >= trade.tp1 : candle.low <= trade.tp1) {
         trade.status = 'win';
         trade.closedAt = candle.epochSeconds;
         changed = true;
+        notifyOutcome(trade);
         break;
       }
       if (trade.candles >= TRACK_HORIZON) {
         trade.status = 'timeout';
         trade.closedAt = candle.epochSeconds;
         changed = true;
+        notifyOutcome(trade);
         break;
       }
     }
@@ -385,9 +392,33 @@ function dailyLosses() {
   return state.tracking.filter((t) => t.status === 'loss' && t.closedAt && nyDayKey(t.closedAt) === today).length;
 }
 
+function openTrades() {
+  return state.tracking.filter((t) => t.status === 'open').length;
+}
+
 function dailyBlocked() {
   if (!state.settings.dailyStop) return false;
   return dailyLosses() >= (state.settings.dailyMaxLosses ?? 2);
+}
+
+/** Prévient quand le signal se termine : objectif, stop ou expiration. */
+function notifyOutcome(trade) {
+  if (!state.settings.alertFollowUp) return;
+  const win = trade.status === 'win';
+  const loss = trade.status === 'loss';
+  const label = win ? 'TP1 touché' : loss ? 'Stop touché' : 'Expiré sans suite';
+  const result = win ? '+1,0 R' : loss ? '−1,0 R' : '0 R';
+  const title = `${label} · XAUUSD ${trade.mode} · ${result}`;
+  const body = `Entrée ${nf(trade.entry)} · SL ${nf(trade.stop)} · TP1 ${nf(trade.tp1)} · ${nyLabel(trade.closedAt)}`;
+  toast(title, loss ? 'bad' : win ? 'ok' : 'info');
+  if (state.settings.notif) {
+    showNotification(title, body, `gsp-follow-${trade.id}`).catch(() => {});
+  }
+  if (state.settings.voice) {
+    announce(win ? 'Objectif un atteint.' : loss ? 'Stop touché.' : 'Signal expiré.');
+  }
+  if (loss) beep('alert');
+  else if (win) beep('signal');
 }
 
 function alertOn(snapshot) {
@@ -398,12 +429,22 @@ function alertOn(snapshot) {
 
   const news = blackoutAt(now(), state.settings.newsWindow ?? 30);
   const blocked = dailyBlocked();
-  if (!shouldAlert(snapshot, state.settings, { newsBlocked: Boolean(news), dailyBlocked: blocked })) {
+  const maxOpen = state.settings.maxOpenTrades ?? 1;
+  const slotsBlocked = openTrades() >= maxOpen;
+  if (
+    !shouldAlert(snapshot, state.settings, {
+      newsBlocked: Boolean(news),
+      dailyBlocked: blocked,
+      slotsBlocked,
+    })
+  ) {
     const session = sessionOf(snapshot.triggerCandleEpoch);
     state.lastSkipped = {
       at: now(),
       reason: blocked
         ? `Coupure : ${dailyLosses()} pertes aujourd'hui (limite ${state.settings.dailyMaxLosses})`
+        : slotsBlocked
+        ? `Position déjà en cours (${openTrades()}/${maxOpen})`
         : news
         ? `Annonce ${news.label} : alerte retenue`
         : snapshot.state !== 'CONFIRMÉ'
@@ -489,6 +530,7 @@ function analysisSettings() {
     ...DEFAULT_ANALYSIS_SETTINGS,
     sessionMode: state.settings.sessionMode,
     minStopUsd: state.settings.minStopUsd,
+    slippageUsd: state.settings.slippageUsd,
     smcGuard: state.settings.smcGuard,
   };
 }
@@ -1034,6 +1076,83 @@ function tile(label, value) {
   return `<div class="tile"><span>${label}</span><strong>${value}</strong></div>`;
 }
 
+const OVERLAY_COLORS = {
+  buy: '#00e08a',
+  sell: '#ff4d6a',
+  entry: '#4d9bf0',
+  stop: '#d94a55',
+  target: '#159b69',
+};
+
+/** Niveaux à tracer : le signal courant, sinon la dernière alerte du journal. */
+function overlaySignal() {
+  const live = state.decision?.signal;
+  if (live?.levels) return { levels: live.levels };
+  const last = state.journal.find((e) => e.trigger && e.entry != null && e.stop != null);
+  if (!last) return null;
+  return {
+    levels: {
+      entry: last.entry,
+      entryLow: last.entry,
+      entryHigh: last.entry,
+      stopLoss: last.stop,
+      tp1: last.tp1,
+    },
+  };
+}
+
+/** Flèches des signaux passés et lignes entrée / SL / TP du dernier signal. */
+function drawSignalOverlay(ctx, { candles, slot, y, width, min, max }) {
+  const indexOf = new Map(candles.map((c, i) => [c.epochSeconds, i]));
+
+  for (const alert of state.journal.slice(0, 15)) {
+    const i = indexOf.get(alert.trigger);
+    if (i == null) continue;
+    const candle = candles[i];
+    const buy = alert.direction === 'BUY';
+    const x = i * slot + slot / 2;
+    const tip = buy ? y(candle.low) + 2 : y(candle.high) - 2;
+    const base = buy ? y(candle.low) + 12 : y(candle.high) - 12;
+    ctx.fillStyle = buy ? OVERLAY_COLORS.buy : OVERLAY_COLORS.sell;
+    ctx.beginPath();
+    ctx.moveTo(x, tip);
+    ctx.lineTo(x - 5, base);
+    ctx.lineTo(x + 5, base);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  const signal = overlaySignal();
+  if (!signal?.levels) return;
+  const levels = signal.levels;
+  const lines = [
+    { price: levels.stopLoss, color: OVERLAY_COLORS.stop, label: 'SL' },
+    { price: levels.entry ?? (levels.entryLow + levels.entryHigh) / 2, color: OVERLAY_COLORS.entry, label: 'ENTRÉE', dash: [3, 3] },
+    { price: levels.tp1, color: OVERLAY_COLORS.target, label: 'TP1' },
+    { price: levels.tp2, color: OVERLAY_COLORS.target, label: 'TP2' },
+    { price: levels.tp3, color: OVERLAY_COLORS.target, label: 'TP3' },
+  ];
+  // Libellés à gauche : la pastille du prix live occupe le bord droit.
+  ctx.font = '600 9px -apple-system, system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'bottom';
+  for (const item of lines) {
+    if (item.price == null || item.price < min || item.price > max) continue;
+    const py = y(item.price);
+    ctx.save();
+    ctx.strokeStyle = item.color;
+    ctx.lineWidth = 1;
+    if (item.dash) ctx.setLineDash(item.dash);
+    ctx.beginPath();
+    ctx.moveTo(0, py);
+    ctx.lineTo(width, py);
+    ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = item.color;
+    ctx.fillText(`${item.label} ${item.price.toFixed(2)}`, 4, py - 2);
+  }
+}
+
 function drawCandles(canvas, candles, livePrice = null) {
   const ratio = window.devicePixelRatio || 1;
   const width = canvas.clientWidth || 320;
@@ -1102,6 +1221,7 @@ function drawCandles(canvas, candles, livePrice = null) {
   line(ema(closes, 9), '#4d9bf0');
   line(ema(closes, 21), '#e0a83c');
   line(ema(closes, 50), '#a45ad6');
+  drawSignalOverlay(ctx, { candles, slot, y, width, height, min, max });
 
   if (livePrice != null && livePrice >= min && livePrice <= max) {
     const py = y(livePrice);
@@ -1572,6 +1692,29 @@ function wire() {
     renderDaily();
   });
 
+  el('alert-follow').addEventListener('change', (event) => {
+    state.settings.alertFollowUp = event.target.checked;
+    persist(STORAGE.settings, state.settings);
+  });
+
+  el('max-open').addEventListener('input', (event) => {
+    const value = Math.round(Number(event.target.value));
+    if (Number.isFinite(value) && value >= 1 && value <= 5) {
+      state.settings.maxOpenTrades = value;
+      persist(STORAGE.settings, state.settings);
+      recompute();
+    }
+  });
+
+  el('slippage').addEventListener('input', (event) => {
+    const value = Number(event.target.value);
+    if (Number.isFinite(value) && value >= 0) {
+      state.settings.slippageUsd = value;
+      persist(STORAGE.settings, state.settings);
+      recompute();
+    }
+  });
+
   el('alert-potential').addEventListener('change', (event) => {
     state.settings.alertPotential = event.target.checked;
     persist(STORAGE.settings, state.settings);
@@ -1692,6 +1835,9 @@ function boot() {
   el('min-score').value = state.settings.minScore || 0;
   el('min-stop').value = state.settings.minStopUsd ?? 5;
   el('daily-stop').checked = state.settings.dailyStop !== false;
+  el('alert-follow').checked = state.settings.alertFollowUp !== false;
+  el('max-open').value = state.settings.maxOpenTrades ?? 1;
+  el('slippage').value = state.settings.slippageUsd ?? 0.2;
   el('voice').classList.toggle('on', state.settings.voice);
   el('version').textContent = `GoldSniperPro ${VERSION} — moteur identique à l'APK (mêmes seuils, mêmes refus).`;
   wire();

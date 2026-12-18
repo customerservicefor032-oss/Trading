@@ -59,6 +59,7 @@ export const DEFAULT_ANALYSIS_SETTINGS = {
   tp3R: 2.0,
   entryZoneAtr: 0.15,
   minStopUsd: 5,
+  slippageUsd: 0.2,
   smcGuard: true,
   sessionMode: 'NY_ONLY',
   points: { ema: 20, structure: 20, rsi: 10, macd: 10, adx: 15, confirmation: 15, context: 10 },
@@ -420,13 +421,16 @@ function factors({ buy, close, emaFast, emaMid, emaSlow, emaTrend, rsiValue, his
   return out;
 }
 
-function levels(direction, close, atrValue, mode, capitalUsd, riskPercent, settings) {
+function levels(direction, close, atrValue, mode, capitalUsd, riskPercent, settings, spreadUsd) {
   if (direction === NEUTRE) return null;
   const sign = direction === BUY ? 1 : -1;
   const stop = close - sign * mode.stopsAtr * atrValue;
   const risk = Math.abs(close - stop);
   if (risk <= 0) return null;
-  const plan = planPosition(capitalUsd, riskPercent, risk);
+  // Le volume se calcule sur un risque plus large que la seule distance au stop :
+  // demi-spread d'entrée et slippage estimé s'ajoutent au risque réel.
+  const sizingRisk = risk + Math.max(0, spreadUsd ?? 0) / 2 + Math.max(0, settings.slippageUsd ?? 0);
+  const plan = planPosition(capitalUsd, riskPercent, sizingRisk);
   return {
     direction,
     entryLow: close - sign * settings.entryZoneAtr * atrValue,
@@ -436,6 +440,7 @@ function levels(direction, close, atrValue, mode, capitalUsd, riskPercent, setti
     tp2: close + sign * settings.tp2R * risk,
     tp3: close + sign * settings.tp3R * risk,
     riskPerUnit: risk,
+    sizingRiskUsd: sizingRisk,
     rewardRisk1: settings.tp1R,
     rewardRisk2: settings.tp2R,
     rewardRisk3: settings.tp3R,
@@ -553,7 +558,7 @@ export function analyze({
 
   const usedFactors = direction === BUY ? buyFactors : direction === SELL ? sellFactors : [...buyFactors, ...sellFactors];
   const score = direction === NEUTRE ? Math.max(buyScore, sellScore) : direction === BUY ? buyScore : sellScore;
-  const tradeLevels = levels(direction, last.close, atrValue, mode, capitalUsd, riskPercent, settings);
+  const tradeLevels = levels(direction, last.close, atrValue, mode, capitalUsd, riskPercent, settings, spread);
 
   const dataBlocks = [];
   const technicalGates = [];
