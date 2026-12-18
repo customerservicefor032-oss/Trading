@@ -635,7 +635,11 @@ export function analyze({
   if (sessionNote) state = STATE.ATTENDRE;
 
   if (tradeLevels == null) {
-    executionNotes.push('Aucun niveau calculable : ATR indisponible.');
+    executionNotes.push(
+      direction === NEUTRE
+        ? 'Aucun niveau à proposer : direction indécise, aucune tendance nette.'
+        : 'Aucun niveau calculable : ATR indisponible.',
+    );
   } else if (tradeLevels.lots == null) {
     executionNotes.push(
       `Lot minimum 0,01 refusé : il risquerait $${num(tradeLevels.minLotRiskUsd)} pour un budget de ` +
