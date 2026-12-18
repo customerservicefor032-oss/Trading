@@ -1,0 +1,430 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 4,
+    "identityHash": "23125477a4ea5ddbe92cc673d9fc2603",
+    "entities": [
+      {
+        "tableName": "signals",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `symbol` TEXT NOT NULL, `direction` TEXT NOT NULL, `status` TEXT NOT NULL, `created_at` INTEGER NOT NULL, `trigger_candle` INTEGER NOT NULL, `entry` REAL NOT NULL, `stop_loss` REAL NOT NULL, `tp1` REAL NOT NULL, `tp2` REAL NOT NULL, `tp3` REAL NOT NULL, `score` INTEGER NOT NULL, `atr` REAL NOT NULL, `adx` REAL NOT NULL, `rsi` REAL NOT NULL, `spread` REAL NOT NULL, `expires_at` INTEGER NOT NULL, `tp1_hit` INTEGER NOT NULL, `tp2_hit` INTEGER NOT NULL, `tp3_hit` INTEGER NOT NULL, `stop_hit` INTEGER NOT NULL, `quote_source` TEXT NOT NULL DEFAULT 'Deriv Options - API publique', `status_updated_at` INTEGER NOT NULL DEFAULT 0, `result_r` REAL, `closed_at` INTEGER)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "symbol",
+            "columnName": "symbol",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "direction",
+            "columnName": "direction",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "status",
+            "columnName": "status",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "created_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "triggerCandle",
+            "columnName": "trigger_candle",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "entry",
+            "columnName": "entry",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "stopLoss",
+            "columnName": "stop_loss",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "tp1",
+            "columnName": "tp1",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "tp2",
+            "columnName": "tp2",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "tp3",
+            "columnName": "tp3",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "score",
+            "columnName": "score",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "atr",
+            "columnName": "atr",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "adx",
+            "columnName": "adx",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "rsi",
+            "columnName": "rsi",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "spread",
+            "columnName": "spread",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "expiresAt",
+            "columnName": "expires_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "tp1Hit",
+            "columnName": "tp1_hit",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "tp2Hit",
+            "columnName": "tp2_hit",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "tp3Hit",
+            "columnName": "tp3_hit",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "stopHit",
+            "columnName": "stop_hit",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "quoteSource",
+            "columnName": "quote_source",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'Deriv Options - API publique'"
+          },
+          {
+            "fieldPath": "statusUpdatedAt",
+            "columnName": "status_updated_at",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "resultR",
+            "columnName": "result_r",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "closedAt",
+            "columnName": "closed_at",
+            "affinity": "INTEGER",
+            "notNull": false
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_signals_created_at",
+            "unique": false,
+            "columnNames": [
+              "created_at"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_signals_created_at` ON `${TABLE_NAME}` (`created_at`)"
+          },
+          {
+            "name": "index_signals_status",
+            "unique": false,
+            "columnNames": [
+              "status"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_signals_status` ON `${TABLE_NAME}` (`status`)"
+          }
+        ],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "manual_trades",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `signal_id` INTEGER, `symbol` TEXT NOT NULL, `direction` TEXT NOT NULL, `entry_price` REAL NOT NULL, `stop_loss` REAL NOT NULL, `volume_lots` REAL NOT NULL, `closed_volume_lots` REAL NOT NULL DEFAULT 0, `opened_at` INTEGER NOT NULL, `exit_price` REAL, `closed_at` INTEGER, `result_r` REAL, `note` TEXT, FOREIGN KEY(`signal_id`) REFERENCES `signals`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL )",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "signalId",
+            "columnName": "signal_id",
+            "affinity": "INTEGER",
+            "notNull": false
+          },
+          {
+            "fieldPath": "symbol",
+            "columnName": "symbol",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "direction",
+            "columnName": "direction",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "entryPrice",
+            "columnName": "entry_price",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "stopLoss",
+            "columnName": "stop_loss",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "volumeLots",
+            "columnName": "volume_lots",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "closedVolumeLots",
+            "columnName": "closed_volume_lots",
+            "affinity": "REAL",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "openedAt",
+            "columnName": "opened_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "exitPrice",
+            "columnName": "exit_price",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "closedAt",
+            "columnName": "closed_at",
+            "affinity": "INTEGER",
+            "notNull": false
+          },
+          {
+            "fieldPath": "resultR",
+            "columnName": "result_r",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "note",
+            "columnName": "note",
+            "affinity": "TEXT",
+            "notNull": false
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_manual_trades_signal_id",
+            "unique": false,
+            "columnNames": [
+              "signal_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_manual_trades_signal_id` ON `${TABLE_NAME}` (`signal_id`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "signals",
+            "onDelete": "SET NULL",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "signal_id"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "spread_ticks",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `epoch_seconds` INTEGER NOT NULL, `received_at_ms` INTEGER NOT NULL, `bid` REAL NOT NULL, `ask` REAL NOT NULL, `spread` REAL NOT NULL, `mid` REAL NOT NULL, `atr_m5` REAL, `session_ny` TEXT NOT NULL, `quote_age_seconds` INTEGER NOT NULL, `ws_state` TEXT NOT NULL, `symbol` TEXT NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "epochSeconds",
+            "columnName": "epoch_seconds",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "receivedAtMillis",
+            "columnName": "received_at_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "bid",
+            "columnName": "bid",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ask",
+            "columnName": "ask",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "spread",
+            "columnName": "spread",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mid",
+            "columnName": "mid",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "atrM5",
+            "columnName": "atr_m5",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "sessionNy",
+            "columnName": "session_ny",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "quoteAgeSeconds",
+            "columnName": "quote_age_seconds",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "wsState",
+            "columnName": "ws_state",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "symbol",
+            "columnName": "symbol",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_spread_ticks_epoch_seconds_bid_ask",
+            "unique": true,
+            "columnNames": [
+              "epoch_seconds",
+              "bid",
+              "ask"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_spread_ticks_epoch_seconds_bid_ask` ON `${TABLE_NAME}` (`epoch_seconds`, `bid`, `ask`)"
+          },
+          {
+            "name": "index_spread_ticks_epoch_seconds",
+            "unique": false,
+            "columnNames": [
+              "epoch_seconds"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_spread_ticks_epoch_seconds` ON `${TABLE_NAME}` (`epoch_seconds`)"
+          },
+          {
+            "name": "index_spread_ticks_session_ny",
+            "unique": false,
+            "columnNames": [
+              "session_ny"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_spread_ticks_session_ny` ON `${TABLE_NAME}` (`session_ny`)"
+          }
+        ],
+        "foreignKeys": []
+      }
+    ],
+    "views": [],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '23125477a4ea5ddbe92cc673d9fc2603')"
+    ]
+  }
+}

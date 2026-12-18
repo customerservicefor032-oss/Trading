@@ -1,0 +1,3 @@
+# Windows uniquement : le paquet MetaTrader5 n'existe que pour Windows (Python 3.8 - 3.13).
+# Le reste de la bibliothèque standard Python suffit (csv, argparse, pathlib, datetime).
+MetaTrader5>=5.0.45

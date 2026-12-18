@@ -1,0 +1,7 @@
+*.apk
+*.zip
+dl/
+build/
+.gradle/
+.kotlin/
+local.properties

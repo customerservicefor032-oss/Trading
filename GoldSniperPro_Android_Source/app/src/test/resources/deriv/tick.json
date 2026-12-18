@@ -1,0 +1,1 @@
+{"echo_req": {"ticks": "frxXAUUSD", "subscribe": 1}, "msg_type": "tick", "subscription": {"id": "8685ffdb-d4bd-4c7c-a828-bea7c5a465b3"}, "tick": {"ask": 3674.71, "bid": 3673.9, "epoch": 1797572419, "id": "8685ffdb-d4bd-4c7c-a828-bea7c5a465b3", "pip_size": 2, "quote": 3674.31, "symbol": "frxXAUUSD"}}
