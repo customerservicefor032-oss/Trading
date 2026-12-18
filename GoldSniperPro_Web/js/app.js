@@ -543,7 +543,7 @@ function renderDecision() {
 /** Capital nécessaire pour que le lot minimum respecte le risque choisi. */
 function minCapitalFor(riskPerUnit) {
   const risk = state.settings.risk || 0.5;
-  return (riskPerUnit * 0.01 * 100) / risk;
+  return (riskPerUnit * 100) / risk;
 }
 
 function renderSignals() {
