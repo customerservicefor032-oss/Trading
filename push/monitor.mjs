@@ -165,9 +165,45 @@ async function sendPush(subscriptions, signal) {
 
 /* ------------------------------------------------------------------ main */
 
+async function sendTestPush(subscriptions) {
+  const payload = JSON.stringify({
+    title: 'XAUUSD SELL · test',
+    body: 'Si tu lis ceci, les alertes 24/7 fonctionnent, même écran verrouillé.',
+    tag: 'gsp-test',
+    url: './',
+  });
+  let sent = 0;
+  for (const subscription of subscriptions) {
+    try {
+      const response = await webpush.sendNotification(subscription, payload, { TTL: 900, urgency: 'high' });
+      console.log(`Test accepté par le service push (HTTP ${response.statusCode}).`);
+      sent += 1;
+    } catch (error) {
+      console.error(`Test refusé (${error.statusCode || '?'}) : ${error.body || error.message}`);
+    }
+  }
+  return sent;
+}
+
 async function main() {
   const now = Math.floor(Date.now() / 1000);
   console.log(`Analyse du ${new Date(now * 1000).toISOString()}`);
+
+  if (process.env.SEND_TEST === 'true') {
+    const subscriptions = loadSubscriptions();
+    console.log(`${subscriptions.length} abonnement(s) trouvé(s).`);
+    if (!subscriptions.length) {
+      console.log('Aucun abonnement : le secret PUSH_SUBSCRIPTION est absent ou vide.');
+      return;
+    }
+    if (!configurePush()) {
+      console.log('Clé privée VAPID absente : le secret VAPID_PRIVATE_KEY est manquant.');
+      return;
+    }
+    const sent = await sendTestPush(subscriptions);
+    console.log(sent ? `Test envoyé à ${sent} appareil(s).` : 'Aucun envoi réussi.');
+    return;
+  }
 
   const market = await fetchMarket();
   const quoteAge = now - market.quote.epochSeconds;

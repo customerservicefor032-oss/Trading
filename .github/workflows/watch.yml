@@ -8,6 +8,11 @@ on:
   schedule:
     - cron: '*/5 * * * *'
   workflow_dispatch:
+    inputs:
+      test:
+        description: 'Envoyer une notification de test'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -58,5 +63,6 @@ jobs:
           VAPID_SUBJECT: mailto:alertes@goldsniperpro.app
           # Ces deux valeurs restent secrètes : Réglages → Secrets → Actions.
           VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+          SEND_TEST: ${{ inputs.test }}
           CAPITAL_USD: ${{ vars.CAPITAL_USD }}
           RISK_PERCENT: ${{ vars.RISK_PERCENT }}
