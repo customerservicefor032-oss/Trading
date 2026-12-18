@@ -3,6 +3,7 @@
    Le score mesure la qualité d'une configuration, jamais une probabilité de gain. */
 
 import { adx, atr, ema, macd, planPosition, rsi } from './engine.js';
+import { smcReading } from './smc.js';
 
 export const MODES = {
   M5_SCALPING: {
@@ -596,9 +597,17 @@ export function analyze({
     }
   }
 
+  const smc = smcReading({ candles: entry, atrValue, adxValue, direction, structure });
+  const conflictNote = smc.conflict
+    ? `Conflit : le technique donne ${direction}, la lecture Smart Money donne ` +
+      `${smc.bias.toLowerCase()} (${smc.opposing} modules contre). Attente imposée, ` +
+      `aucune direction choisie par défaut.`
+    : null;
+
   let state = STATE.POTENTIEL;
   if (direction === NEUTRE) state = STATE.ATTENDRE;
   else if (dataBlocks.length) state = STATE.ATTENDRE;
+  else if (conflictNote) state = STATE.ATTENDRE;
   else if (!technicalGates.length) state = STATE.CONFIRME;
 
   if (tradeLevels == null) {
@@ -610,7 +619,7 @@ export function analyze({
     );
   }
 
-  const reasons = [...dataBlocks, ...technicalGates, ...executionNotes];
+  const reasons = [...(conflictNote ? [conflictNote] : []), ...dataBlocks, ...technicalGates, ...executionNotes];
   if (!reasons.length && direction === NEUTRE) {
     reasons.push(
       `Aucune direction dominante : écart de preuves ${Math.round(Math.abs(buyScore - sellScore))} points ` +
@@ -641,6 +650,7 @@ export function analyze({
     reasons,
     executionBlocked: tradeLevels == null || tradeLevels.lots == null,
     priceAction: priceAction(entry, atrValue),
+    smc,
   };
 }
 

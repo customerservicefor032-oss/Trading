@@ -715,6 +715,21 @@ function renderScalp() {
     </article>`;
   })();
 
+  const smc = snapshot.smc;
+  const smcTone = (status) => (status === 'CONFIRMÉ' ? 'ok' : status === 'CONTRAIRE' ? 'bad' : 'warn');
+  const smcHtml = smc
+    ? `<article class="card">
+      <h3>LECTURE SMART MONEY</h3>
+      <div class="kv">
+        ${row('Biais global', smc.bias === 'NEUTRE' ? 'neutre' : smc.bias.toLowerCase(), smc.bias === 'NEUTRE' ? 'warn' : '')}
+        ${row('Votes', `${smc.votes.bull} haussier · ${smc.votes.bear} baissier`)}
+        ${smc.modules.map((m) => row(m.label, `${m.status.toLowerCase()} · ${m.detail}`, smcTone(m.status))).join('')}
+      </div>
+      ${smc.conflict ? `<p class="small" style="margin-top:8px;color:#ffb020">Conflit : la structure et la liquidité contredisent les indicateurs. Aucune direction n'est retenue, attente imposée.</p>` : ''}
+      <p class="muted tiny" style="margin-top:6px">Ces modules ne notent pas le signal : ils le confirment ou le contredisent.</p>
+    </article>`
+    : '';
+
   const dirClass = snapshot.direction === 'BUY' ? 'buy' : snapshot.direction === 'SELL' ? 'sell' : '';
   const dirText = snapshot.direction === 'NEUTRE' ? 'PAS DE DIRECTION' : snapshot.direction;
   const dirNote = snapshot.direction === 'NEUTRE'
@@ -749,6 +764,8 @@ function renderScalp() {
       ${levels?.message ? `<p class="muted tiny" style="margin-top:8px">${levels.message}</p>` : ''}
     </article>
     ${managementHtml}
+
+    ${smcHtml}
 
     <article class="card">
       <h3>DÉTAIL DU SCORE</h3>
