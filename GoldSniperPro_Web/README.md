@@ -23,6 +23,12 @@ Aucune installation, aucun compte, aucune clé API : le flux public Deriv est lu
 | CFD | Indices Volatility et Boom découverts sur le flux (profils non calibrés : aucune analyse) |
 | Réglages | Capital, risque, alertes confirmées / potentielles, annonce vocale, écran maintenu allumé |
 
+### Voix
+
+L'annonce vocale utilise la synthèse du navigateur. iOS n'autorise la parole qu'après un geste :
+l'app débloque la voix au premier appui, et le bouton TESTER LA VOIX (carte Notifications)
+permet de vérifier immédiatement. Le mode silencieux du téléphone coupe le son.
+
 ### Alertes
 
 Trois canaux, dans cet ordre : bandeau dans l'app avec le détail du signal, bip et vibration,

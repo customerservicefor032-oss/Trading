@@ -217,15 +217,52 @@ async function testNotification() {
   render();
 }
 
-function announce(text) {
-  if (!state.settings.voice || !('speechSynthesis' in window)) return;
+let speechUnlocked = false;
+
+/** iOS n'autorise la parole qu'après un geste : on débloque au premier contact. */
+function unlockSpeech() {
+  if (speechUnlocked || !('speechSynthesis' in window)) return;
+  speechUnlocked = true;
   try {
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = 'fr-FR';
-    speechSynthesis.speak(utterance);
+    const warmup = new SpeechSynthesisUtterance(' ');
+    warmup.volume = 0;
+    speechSynthesis.speak(warmup);
+    speechSynthesis.resume();
   } catch {
     /* voix indisponible */
   }
+}
+
+function announce(text) {
+  if (!('speechSynthesis' in window)) return;
+  if (!state.settings.voice) return;
+  try {
+    speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = 'fr-FR';
+    utterance.rate = 1;
+    utterance.volume = 1;
+    const french = speechSynthesis.getVoices().find((voice) => (voice.lang || '').toLowerCase().startsWith('fr'));
+    if (french) utterance.voice = french;
+    speechSynthesis.speak(utterance);
+    setTimeout(() => speechSynthesis.resume(), 120);
+  } catch (error) {
+    log(`Voix : ${error.message}`);
+  }
+}
+
+function testVoice() {
+  if (!('speechSynthesis' in window)) {
+    toast('Ce navigateur ne fait pas de synthèse vocale.', 'bad');
+    return;
+  }
+  state.settings.voice = true;
+  persist(STORAGE.settings, state.settings);
+  el('alert-voice').checked = true;
+  el('voice').classList.add('on');
+  unlockSpeech();
+  announce('Test de voix GoldSniperPro. Vente XAUUSD, potentiel, score 72 sur 100.');
+  toast('Test vocal envoyé. Vérifie que le mode silencieux du téléphone est désactivé.', 'ok');
 }
 
 /* ---------------------------------------------------------------------- journal */
@@ -962,6 +999,7 @@ function wire() {
   el('stop').addEventListener('click', stopWatch);
   el('notif-enable').addEventListener('click', enableNotifications);
   el('notif-test').addEventListener('click', testNotification);
+  el('voice-test').addEventListener('click', testVoice);
 
   for (const button of document.querySelectorAll('nav button')) {
     button.addEventListener('click', () => setTab(button.dataset.go));
@@ -1073,12 +1111,21 @@ function boot() {
   el('version').textContent = `GoldSniperPro ${VERSION} — moteur identique à l'APK (mêmes seuils, mêmes refus).`;
   wire();
   render();
+  document.addEventListener('pointerdown', unlockSpeech, { once: true });
+  document.addEventListener('keydown', unlockSpeech, { once: true });
+
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && state.settings.wakeLock) setWakeLock(true);
   });
 
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js').catch((error) => log(`Service worker : ${error.message}`));
+    navigator.serviceWorker
+      .register('sw.js', { updateViaCache: 'none' })
+      .then((registration) => registration.update())
+      .catch((error) => log(`Service worker : ${error.message}`));
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      log('Nouvelle version active : recharge la page si un écran semble figé.');
+    });
   }
   startWatch();
 }

@@ -11,14 +11,14 @@
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
     <link rel="icon" href="icons/icon-192.png" />
-    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="styles.css?v=18" />
     <title>GoldSniperPro</title>
   </head>
   <body>
     <header class="topbar">
       <div>
         <h1>GOLD SNIPER PRO</h1>
-        <p>XAUUSD &nbsp;•&nbsp; Centre de trading</p>
+        <p>XAUUSD &nbsp;•&nbsp; Centre de trading &nbsp;•&nbsp; <span id="build">v18</span></p>
       </div>
       <button id="voice" class="icon-btn" title="Annonce vocale" aria-label="Annonce vocale">🔊</button>
     </header>
@@ -70,6 +70,9 @@
             <button id="notif-enable" class="primary">ACTIVER</button>
             <button id="notif-test" class="ghost">TESTER</button>
           </div>
+          <div class="row-buttons">
+            <button id="voice-test" class="ghost">TESTER LA VOIX</button>
+          </div>
           <p class="muted tiny" id="notif-hint"></p>
         </article>
       </section>
@@ -90,6 +93,7 @@
             <button id="zoom-in" aria-label="Zoomer">+</button>
             <button id="chart-latest">À jour</button>
           </div>
+          <p class="muted tiny" style="margin:6px 0 0">Glisse pour te déplacer dans le passé · pince ou molette pour zoomer</p>
           <p class="legend"><span class="key ema9">EMA9</span><span class="key ema21">EMA21</span><span class="key ema50">EMA50</span></p>
           <div id="chart-ohlc" class="kv"></div>
         </article>
@@ -209,6 +213,6 @@
     </nav>
 
     <div id="toast" class="toast"></div>
-    <script type="module" src="js/app.js"></script>
+    <script type="module" src="js/app.js?v=18"></script>
   </body>
 </html>
