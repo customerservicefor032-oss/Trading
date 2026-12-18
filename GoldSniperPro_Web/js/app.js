@@ -1,5 +1,6 @@
 import { DerivClient, GOLD_SYMBOL } from './deriv.js';
 import { DEFAULT_SETTINGS, ema, evaluate, fmt, planPosition } from './engine.js';
+import { blackoutAt, formatCountdown, upcomingEvents } from './news.js';
 import {
   currentSubscription,
   subscribeToPush,
@@ -545,6 +546,10 @@ function renderSignals() {
     return;
   }
   const s = decision.signal;
+  const activeNews = blackoutAt(Math.floor(Date.now() / 1000), state.settings.newsWindow ?? 30);
+  const newsWarning = activeNews
+    ? `<p class="tiny bad" style="margin:6px 0 0">Annonce ${activeNews.label} : entrée déconseillée, le spread peut doubler.</p>`
+    : '';
   const risk = Math.abs(s.levels.entry - s.levels.stopLoss);
   const plan = planPosition(state.settings.capital, state.settings.risk, risk);
   box.innerHTML = `
@@ -554,6 +559,7 @@ function renderSignals() {
         <span class="signal-score">${s.score}/100</span>
       </div>
       <p class="muted tiny">Bougie ${stamp(s.triggerCandleEpochSeconds)} · expire ${stamp(s.expiresAtEpochSeconds)}</p>
+      ${newsWarning}
       <div class="levels">
         <div class="row"><span>Entrée</span><span>${nf(s.levels.entry)}</span></div>
         <div class="row"><span>Stop Loss</span><span>${nf(s.levels.stopLoss)}</span></div>
@@ -974,6 +980,25 @@ function renderCfd() {
     : row('Indices', state.conn === 'CONNECTED' ? 'aucun indice volatility reçu' : 'flux inactif');
 }
 
+function renderNews() {
+  const box = el('news');
+  if (!box) return;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const events = upcomingEvents(nowSeconds, 2);
+  const active = blackoutAt(nowSeconds, state.settings.newsWindow ?? 30);
+  box.innerHTML = [
+    ...events.map((event) =>
+      row(
+        `${event.label}`,
+        `${stamp(event.epochSeconds)} · ${formatCountdown(event.epochSeconds - nowSeconds)}`,
+      ),
+    ),
+    active
+      ? row('Fenêtre sensible', 'active · entrées déconseillées', 'bad')
+      : row('Fenêtre sensible', 'aucune', 'ok'),
+  ].join('');
+}
+
 function renderPushState() {
   const box = el('push-state');
   if (!box) return;
@@ -1008,6 +1033,7 @@ async function enablePush() {
 
 function render() {
   renderHeader();
+  renderNews();
   if (state.tab === 'reglages') renderPushState();
   renderDecision();
   if (state.tab === 'signaux') renderSignals();

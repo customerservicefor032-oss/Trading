@@ -2,7 +2,7 @@
    Les alertes déclenchées par l'app passent par registration.showNotification ;
    le gestionnaire `push` est prêt pour un envoi serveur (Web Push / VAPID). */
 
-const CACHE = 'gsp-v21';
+const CACHE = 'gsp-v22';
 const ASSETS = [
   './',
   './index.html',
@@ -10,6 +10,7 @@ const ASSETS = [
   './js/app.js',
   './js/analysis.js',
   './js/push.js',
+  './js/news.js',
   './js/engine.js',
   './js/deriv.js',
   './manifest.webmanifest',
