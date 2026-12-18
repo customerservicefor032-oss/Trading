@@ -58,6 +58,7 @@ export const DEFAULT_ANALYSIS_SETTINGS = {
   tp2R: 1.5,
   tp3R: 2.0,
   entryZoneAtr: 0.15,
+  minStopUsd: 5,
   smcGuard: true,
   sessionMode: 'NY_ONLY',
   points: { ema: 20, structure: 20, rsi: 10, macd: 10, adx: 15, confirmation: 15, context: 10 },
@@ -597,6 +598,14 @@ export function analyze({
     }
     if (score < settings.confirmScore) {
       technicalGates.push(`Score ${Math.round(score)}/100 sous le seuil de confirmation ${settings.confirmScore}.`);
+    }
+    const minStop = settings.minStopUsd ?? 0;
+    if (tradeLevels && minStop > 0 && tradeLevels.riskPerUnit < minStop) {
+      const cost = spread == null ? null : (100 * spread) / tradeLevels.riskPerUnit;
+      technicalGates.push(
+        `Stop trop serré : ${num(tradeLevels.riskPerUnit)} USD pour un minimum de ${num(minStop)} USD` +
+          (cost == null ? '.' : `. Le spread en coûterait ${Math.round(cost)} % du risque.`),
+      );
     }
   }
 

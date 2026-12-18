@@ -1,8 +1,8 @@
 import { DerivClient, GOLD_SYMBOL } from './deriv.js';
 import { DEFAULT_SETTINGS, ema, evaluate, fmt, planPosition } from './engine.js';
 import { blackoutAt, formatCountdown, upcomingEvents } from './news.js';
-import { divergenceFor, manageSignal, replay, sessionOf, SESSIONS } from './stats.js';
-import { nyLabel } from './session.js';
+import { divergenceFor, manageSignal, replay } from './stats.js';
+import { SESSIONS, nyDayKey, nyLabel, sessionOf } from './session.js';
 import { buildAlert, shouldAlert } from './alerts.js';
 import {
   currentSubscription,
@@ -20,7 +20,7 @@ import {
 } from './analysis.js';
 
 const VERSION = '3.0.4 (web)';
-const STORAGE = { settings: 'gsp.settings.v2', journal: 'gsp.journal.v2' };
+const STORAGE = { settings: 'gsp.settings.v2', journal: 'gsp.journal.v2', tracking: 'gsp.tracking.v2' };
 
 const state = {
   tab: 'accueil',
@@ -39,7 +39,9 @@ const state = {
   chartView: { offset: 0, count: 90 },
   logs: [],
   journal: [],
+  tracking: [],
   lastAlertKey: {},
+  robotMutedDay: null,
   settings: {
     capital: 50,
     risk: 0.5,
@@ -51,6 +53,9 @@ const state = {
     sessionMode: 'NY_ONLY',
     minScore: 0,
     newsWindow: 30,
+    minStopUsd: 5,
+    dailyStop: true,
+    dailyMaxLosses: 2,
   },
   stats: { mode: 'M5_SCALPING', result: null, running: false, at: null },
 };
@@ -106,6 +111,8 @@ function load() {
     const saved = JSON.parse(localStorage.getItem(STORAGE.settings) || 'null');
     if (saved) state.settings = { ...state.settings, ...saved };
     state.journal = JSON.parse(localStorage.getItem(STORAGE.journal) || '[]');
+    state.tracking = JSON.parse(localStorage.getItem(STORAGE.tracking) || '[]');
+    state.robotMutedDay = JSON.parse(localStorage.getItem('gsp.robot.muted') || 'null');
   } catch {
     /* stockage indisponible */
   }
@@ -309,6 +316,80 @@ function addJournal(entry) {
 
 /* --------------------------------------------------------------------- alertes */
 
+/* --------------------------------------------------- suivi du résultat des alertes */
+
+const TRACK_HORIZON = 12;
+
+/** Enregistre une alerte pour mesurer ce qu'elle devient : TP1, stop ou expiration. */
+function trackStart(snapshot, alert) {
+  const levels = snapshot.levels;
+  const id = `${snapshot.mode.key}-${snapshot.triggerCandleEpoch}-${alert.direction}`;
+  if (state.tracking.some((t) => t.id === id)) return;
+  state.tracking.unshift({
+    id,
+    mode: snapshot.mode.label,
+    direction: alert.direction,
+    entry: (levels.entryLow + levels.entryHigh) / 2,
+    stop: levels.stopLoss,
+    tp1: levels.tp1,
+    at: now(),
+    trigger: snapshot.triggerCandleEpoch,
+    cursor: snapshot.triggerCandleEpoch,
+    candles: 0,
+    status: 'open',
+  });
+  state.tracking = state.tracking.slice(0, 60);
+  persist(STORAGE.tracking, state.tracking);
+}
+
+/** Avance le suivi sur les bougies clôturées depuis la dernière passe. */
+function trackUpdate() {
+  if (!state.tracking.length || !state.m5.length) return;
+  const closedBefore = now() - 300;
+  let changed = false;
+
+  for (const trade of state.tracking) {
+    if (trade.status !== 'open') continue;
+    for (const candle of state.m5) {
+      if (candle.epochSeconds <= trade.cursor || candle.epochSeconds > closedBefore) continue;
+      trade.cursor = candle.epochSeconds;
+      trade.candles += 1;
+      const buy = trade.direction === 'BUY';
+      // Stop prioritaire : si la bougie touche les deux, on retient la perte.
+      if (buy ? candle.low <= trade.stop : candle.high >= trade.stop) {
+        trade.status = 'loss';
+        trade.closedAt = candle.epochSeconds;
+        changed = true;
+        break;
+      }
+      if (buy ? candle.high >= trade.tp1 : candle.low <= trade.tp1) {
+        trade.status = 'win';
+        trade.closedAt = candle.epochSeconds;
+        changed = true;
+        break;
+      }
+      if (trade.candles >= TRACK_HORIZON) {
+        trade.status = 'timeout';
+        trade.closedAt = candle.epochSeconds;
+        changed = true;
+        break;
+      }
+    }
+  }
+  if (changed) persist(STORAGE.tracking, state.tracking);
+}
+
+/** Pertes du jour de trading courant, en heure de New York. */
+function dailyLosses() {
+  const today = nyDayKey(now());
+  return state.tracking.filter((t) => t.status === 'loss' && t.closedAt && nyDayKey(t.closedAt) === today).length;
+}
+
+function dailyBlocked() {
+  if (!state.settings.dailyStop) return false;
+  return dailyLosses() >= (state.settings.dailyMaxLosses ?? 2);
+}
+
 function alertOn(snapshot) {
   if (!snapshot || snapshot.direction === 'NEUTRE') return;
   const key = `${snapshot.mode.key}|${snapshot.state}|${snapshot.direction}|${snapshot.triggerCandleEpoch}`;
@@ -316,11 +397,14 @@ function alertOn(snapshot) {
   state.lastAlertKey[snapshot.mode.key] = key;
 
   const news = blackoutAt(now(), state.settings.newsWindow ?? 30);
-  if (!shouldAlert(snapshot, state.settings, { newsBlocked: Boolean(news) })) {
+  const blocked = dailyBlocked();
+  if (!shouldAlert(snapshot, state.settings, { newsBlocked: Boolean(news), dailyBlocked: blocked })) {
     const session = sessionOf(snapshot.triggerCandleEpoch);
     state.lastSkipped = {
       at: now(),
-      reason: news
+      reason: blocked
+        ? `Coupure : ${dailyLosses()} pertes aujourd'hui (limite ${state.settings.dailyMaxLosses})`
+        : news
         ? `Annonce ${news.label} : alerte retenue`
         : snapshot.state !== 'CONFIRMÉ'
           ? `${snapshot.state === 'ATTENDRE' ? 'Attente' : 'Potentiel non confirmé'} : ${snapshot.reasons[0] || 'configuration incomplète'}`
@@ -352,6 +436,7 @@ function alertOn(snapshot) {
   });
 
   state.lastAlert = { title: alert.title, body: alert.body, at: now(), direction: alert.direction };
+  trackStart(snapshot, alert);
   beep('signal');
   toast(`${alert.title} — ${alert.body}`, alert.direction === 'BUY' ? 'ok' : 'bad');
   if (state.settings.notif) {
@@ -398,6 +483,16 @@ function scheduleLiveRender() {
 
 /* ------------------------------------------------------------------- calculs */
 
+/** Réglages d'analyse effectifs : un seul endroit qui relie l'écran au moteur. */
+function analysisSettings() {
+  return {
+    ...DEFAULT_ANALYSIS_SETTINGS,
+    sessionMode: state.settings.sessionMode,
+    minStopUsd: state.settings.minStopUsd,
+    smcGuard: state.settings.smcGuard,
+  };
+}
+
 function recompute() {
   const nowSeconds = now();
   const quoteAge = state.quote ? nowSeconds - state.quote.epochSeconds : null;
@@ -424,11 +519,12 @@ function recompute() {
       quoteAgeSeconds: quoteAge,
       capitalUsd: state.settings.capital,
       riskPercent: state.settings.risk,
-      settings: { ...DEFAULT_ANALYSIS_SETTINGS, sessionMode: state.settings.sessionMode },
+      settings: analysisSettings(),
     });
     state.analysis[modeKey] = snapshot;
     alertOn(snapshot);
   }
+  trackUpdate();
   render();
 }
 
@@ -1108,6 +1204,23 @@ function renderStats() {
   ].join('');
 }
 
+function renderDaily() {
+  const box = el('daily-state');
+  if (!box) return;
+  const losses = dailyLosses();
+  const max = state.settings.dailyMaxLosses ?? 2;
+  const open = state.tracking.filter((t) => t.status === 'open').length;
+  const wins = state.tracking.filter((t) => t.status === 'win' && t.closedAt && nyDayKey(t.closedAt) === nyDayKey(now())).length;
+  box.innerHTML = [
+    row('Gains du jour', String(wins), wins ? 'ok' : ''),
+    row('Pertes du jour', `${losses} / ${max}`, losses >= max ? 'bad' : losses ? 'warn' : ''),
+    row('Alertes en cours', String(open), ''),
+    state.settings.dailyStop && losses >= max
+      ? row('Alertes', 'coupées jusqu’à demain 8 h NY', 'bad')
+      : row('Alertes', 'actives', 'ok'),
+  ].join('');
+}
+
 function renderJournal() {
   const box = el('journal');
   if (!state.journal.length) {
@@ -1118,12 +1231,22 @@ function renderJournal() {
     .map((entry) => {
       const time = new Date(entry.at * 1000).toLocaleString('fr-FR');
       const dir = entry.direction === 'BUY' ? 'buy' : 'sell';
+      const tracked = state.tracking.find((t) => t.trigger === entry.trigger && t.direction === entry.direction);
+      const outcome = !tracked
+        ? ''
+        : tracked.status === 'win'
+          ? ' · <strong>TP1 touché</strong>'
+          : tracked.status === 'loss'
+            ? ' · <strong>stop touché</strong>'
+            : tracked.status === 'timeout'
+              ? ' · expiré sans suite'
+              : ' · en cours';
       return `<div class="entry">
         <div class="entry-head">
           <span class="entry-dir ${dir}">${entry.direction} · ${entry.mode}</span>
           <span class="entry-time">${time}</span>
         </div>
-        <div class="entry-detail">${entry.state} · score ${entry.score}/100${entry.entry != null ? ` · entrée ${nf(entry.entry)} · SL ${nf(entry.stop)} · TP1 ${nf(entry.tp1)}` : ''}</div>
+        <div class="entry-detail">${entry.state} · score ${entry.score}/100${entry.entry != null ? ` · entrée ${nf(entry.entry)} · SL ${nf(entry.stop)} · TP1 ${nf(entry.tp1)}` : ''}${outcome}</div>
       </div>`;
     })
     .join('');
@@ -1199,7 +1322,27 @@ async function refreshRobotState() {
   } catch (error) {
     state.robotError = error.message;
   }
+  checkRobot();
   renderPushState();
+}
+
+/** Prévient une fois par jour si le robot 24/7 ne tourne plus pendant la session. */
+function checkRobot() {
+  if (!state.robot) return;
+  const ageMin = (now() - state.robot.at) / 60;
+  if (ageMin < 120 || sessionOf(now()) !== SESSIONS.NEWYORK) return;
+  const day = nyDayKey(now());
+  if (state.robotMutedDay === day) return;
+  state.robotMutedDay = day;
+  persist('gsp.robot.muted', day);
+  toast(`Robot 24/7 muet depuis ${Math.round(ageMin)} min : alerte écran verrouillé indisponible.`, 'bad');
+  if (state.settings.notif) {
+    showNotification(
+      'Robot 24/7 muet',
+      `Aucun passage depuis ${Math.round(ageMin)} minutes. Sans robot, aucune alerte quand le téléphone est verrouillé.`,
+      'gsp-robot-muet',
+    ).catch(() => {});
+  }
 }
 
 function robotLine() {
@@ -1209,6 +1352,7 @@ function robotLine() {
   const minutes = Math.round(age / 60);
   const when = age < 3600 ? `il y a ${minutes} min` : `il y a ${Math.round(age / 3600)} h`;
   const mode = state.robot.event === 'schedule' ? 'automatique' : 'manuel';
+  if (age > 7200) return row('Robot', `muet depuis ${Math.round(age / 3600)} h — vérifie GitHub Actions`, 'bad');
   if (state.robot.status !== 'completed') return row('Robot', `en cours (${mode})`, 'warn');
   const ok = state.robot.conclusion === 'success';
   return row('Robot', `${ok ? 'ok' : state.robot.conclusion} · ${when} · ${mode}`, ok ? 'ok' : 'bad');
@@ -1251,6 +1395,7 @@ function render() {
   renderNews();
   if (state.tab === 'reglages') {
     renderPushState();
+    renderDaily();
     refreshRobotState();
   }
   renderDecision();
@@ -1412,6 +1557,21 @@ function wire() {
     persist(STORAGE.settings, state.settings);
   });
 
+  el('min-stop').addEventListener('input', (event) => {
+    const value = Number(event.target.value);
+    if (Number.isFinite(value) && value >= 0) {
+      state.settings.minStopUsd = value;
+      persist(STORAGE.settings, state.settings);
+      recompute();
+    }
+  });
+
+  el('daily-stop').addEventListener('change', (event) => {
+    state.settings.dailyStop = event.target.checked;
+    persist(STORAGE.settings, state.settings);
+    renderDaily();
+  });
+
   el('alert-potential').addEventListener('change', (event) => {
     state.settings.alertPotential = event.target.checked;
     persist(STORAGE.settings, state.settings);
@@ -1530,6 +1690,8 @@ function boot() {
     b.classList.toggle('active', b.dataset.session === (state.settings.sessionMode || 'NY_ONLY'));
   }
   el('min-score').value = state.settings.minScore || 0;
+  el('min-stop').value = state.settings.minStopUsd ?? 5;
+  el('daily-stop').checked = state.settings.dailyStop !== false;
   el('voice').classList.toggle('on', state.settings.voice);
   el('version').textContent = `GoldSniperPro ${VERSION} — moteur identique à l'APK (mêmes seuils, mêmes refus).`;
   wire();
@@ -1574,6 +1736,7 @@ function boot() {
     .finally(() => {
       if (state.tab === 'reglages') {
     renderPushState();
+    renderDaily();
     refreshRobotState();
   }
     });

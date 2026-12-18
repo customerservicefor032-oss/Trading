@@ -33,6 +33,19 @@ function nyParts(epochSeconds) {
   };
 }
 
+let dayFormatter = null;
+
+/** Date civile de New York (AAAA-MM-JJ) : sert à découper la journée de trading. */
+export function nyDayKey(epochSeconds) {
+  dayFormatter ||= new Intl.DateTimeFormat('en-CA', {
+    timeZone: TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  return dayFormatter.format(new Date(epochSeconds * 1000));
+}
+
 /** Heure locale de New York, pour l'affichage et les tests. */
 export function nyClock(epochSeconds) {
   return nyParts(epochSeconds);

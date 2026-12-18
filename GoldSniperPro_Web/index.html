@@ -18,7 +18,7 @@
     <header class="topbar">
       <div>
         <h1>GOLD SNIPER PRO</h1>
-        <p>XAUUSD &nbsp;•&nbsp; Centre de trading &nbsp;•&nbsp; <span id="build">v29.1</span></p>
+        <p>XAUUSD &nbsp;•&nbsp; Centre de trading &nbsp;•&nbsp; <span id="build">v29.2</span></p>
       </div>
       <button id="voice" class="icon-btn" title="Annonce vocale" aria-label="Annonce vocale">🔊</button>
     </header>
@@ -225,10 +225,22 @@
             <span>Score minimum pour alerter</span>
             <input id="min-score" type="number" min="0" max="100" step="5" value="0" />
           </label>
+          <label class="switch">
+            <span>Stop minimum (USD)</span>
+            <input id="min-stop" type="number" min="0" max="20" step="0.5" value="5" />
+          </label>
+          <p class="muted tiny" style="margin:2px 0 10px">
+            Sous cette distance, le spread coûte trop cher par rapport au risque : le signal est refusé.
+          </p>
+          <label class="switch">
+            <span>Coupure après 2 pertes le même jour</span>
+            <input id="daily-stop" type="checkbox" checked />
+          </label>
           <div class="row-buttons" style="margin-top:10px">
             <button id="alert-test" class="ghost">TESTER UNE ALERTE BUY</button>
           </div>
           <div id="notif-state-2" class="kv"></div>
+          <div id="daily-state" class="kv" style="margin-top:10px"></div>
         </article>
         <article class="card">
           <h3>ALERTES 24/7 (GRATUIT)</h3>
@@ -277,6 +289,6 @@
     </nav>
 
     <div id="toast" class="toast"></div>
-    <script type="module" src="js/app.js?v=29"></script>
+    <script type="module" src="js/app.js?v=29.2"></script>
   </body>
 </html>

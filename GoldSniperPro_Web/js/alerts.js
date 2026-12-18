@@ -8,13 +8,14 @@ import { SESSIONS, nyLabel, sessionOf } from './session.js';
  * en session New York, hors annonce économique. WAIT / ATTENDRE et les
  * configurations potentielles ne produisent jamais de notification.
  */
-export function shouldAlert(snapshot, settings, { newsBlocked = false } = {}) {
+export function shouldAlert(snapshot, settings, { newsBlocked = false, dailyBlocked = false } = {}) {
   if (!snapshot) return false;
   if (snapshot.state !== 'CONFIRMÉ') return false;
   if (snapshot.direction !== 'BUY' && snapshot.direction !== 'SELL') return false;
   if (!snapshot.levels) return false;
   if (!settings.alertConfirmed) return false;
   if (newsBlocked) return false;
+  if (dailyBlocked) return false;
 
   const session = sessionOf(snapshot.triggerCandleEpoch);
   if (settings.sessionMode === 'NY_ONLY' && session !== SESSIONS.NEWYORK) return false;
@@ -36,14 +37,16 @@ export function buildAlert(snapshot) {
   const mode = snapshot.mode?.label || 'XAUUSD';
 
   const title = `${snapshot.direction} XAUUSD · ${mode} · ${score}/100`;
+  const lot = levels.lots ? ` · ${num(levels.lots)} lot` : '';
   const body =
     `Entrée ${num(entryLow)}–${num(entryHigh)} · SL ${num(levels.stopLoss)} · ` +
-    `TP1 ${num(levels.tp1)} · ${nyLabel(snapshot.triggerCandleEpoch)}`;
+    `TP1 ${num(levels.tp1)} · ${nyLabel(snapshot.triggerCandleEpoch)}${lot}`;
   const voice =
     `${buy ? 'Achat confirmé' : 'Vente confirmée'}. XAUUSD, ${mode}. ` +
     `Entrée ${num(entryLow)} à ${num(entryHigh)}. ` +
     `Stop ${num(levels.stopLoss)}. Objectif ${num(levels.tp1)}. ` +
-    `Score ${score} sur 100.`;
+    `Score ${score} sur 100.` +
+    (levels.lots ? ` Volume ${num(levels.lots)} lot.` : '');
 
   return { title, body, voice, direction: snapshot.direction };
 }
