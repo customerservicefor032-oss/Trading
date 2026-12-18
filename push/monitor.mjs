@@ -185,6 +185,28 @@ async function sendTestPush(subscriptions) {
   return sent;
 }
 
+/** Calendrier économique : les annonces USD à fort impact bloquent les alertes. */
+async function fetchHighImpactEvents(nowSeconds, windowMinutes = 30) {
+  const url = 'https://nfs.faireconomy.media/ff_calendar_thisweek.json';
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch(url, { signal: controller.signal, headers: { 'User-Agent': 'GoldSniperPro/1.0' } });
+    if (!response.ok) return [];
+    const events = await response.json();
+    const window = windowMinutes * 60;
+    return events
+      .filter((event) => event.country === 'USD' && event.impact === 'High')
+      .map((event) => ({ title: event.title, at: Math.floor(new Date(event.date).getTime() / 1000) }))
+      .filter((event) => Number.isFinite(event.at) && Math.abs(event.at - nowSeconds) <= window);
+  } catch (error) {
+    console.log(`Calendrier indisponible (${error.message}) : on continue sans filtre.`);
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function main() {
   const now = Math.floor(Date.now() / 1000);
   console.log(`Analyse du ${new Date(now * 1000).toISOString()}`);
@@ -213,6 +235,11 @@ async function main() {
       `cotation vieille de ${quoteAge} s`,
   );
 
+  const newsWindow = await fetchHighImpactEvents(now);
+  if (newsWindow.length) {
+    console.log(`Annonce USD à fort impact : ${newsWindow.map((e) => e.title).join(', ')} — alertes suspendues.`);
+  }
+
   const state = loadState();
   const alerts = [];
 
@@ -237,6 +264,11 @@ async function main() {
     );
 
     if (snapshot.state !== 'CONFIRMÉ') continue;
+
+    if (newsWindow.length) {
+      console.log(`${modeKey} : confirmé mais annonce USD en cours, alerte retenue.`);
+      continue;
+    }
 
     const key = `${modeKey}-${snapshot.triggerCandleEpoch}`;
     if (state.alerted[key]) {

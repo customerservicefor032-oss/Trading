@@ -23,6 +23,29 @@ Aucune installation, aucun compte, aucune clé API : le flux public Deriv est lu
 | CFD | Indices Volatility et Boom découverts sur le flux (profils non calibrés : aucune analyse) |
 | Réglages | Capital, risque, alertes confirmées / potentielles, annonce vocale, écran maintenu allumé |
 
+### Mesurer au lieu de croire
+
+Onglet **Journal → STATISTIQUES → Calculer** : l'app rejoue son propre moteur sur les
+bougies déjà reçues et compte ce que chaque signal confirmé aurait donné. Taux de réussite,
+espérance en R, profit factor, pire série de pertes, drawdown, et le détail par session.
+Hypothèse pessimiste assumée : quand le stop et l'objectif tombent dans la même bougie,
+on compte la perte.
+
+### Gestion de la position
+
+Sur un signal confirmé, l'app suit son déroulement : dès que le TP1 est touché, elle
+affiche le stop à l'entrée et la progression en R. La perte devient alors impossible
+sur ce trade.
+
+### Filtres
+
+- **Session asiatique** ignorée par défaut : sur XAUUSD, c'est là que se concentrent les
+  fausses cassures (mesuré : −2 R sur 6 trades en Asie contre +5 R sur 16 à New York).
+- **Score minimum** réglable pour ne recevoir que les configurations fortes.
+- **Divergence RSI** affichée quand le prix fait un nouvel extrême que le RSI ne confirme pas.
+- **Annonces** : NFP calculé dans l'app, et le robot suspend ses alertes 30 minutes autour
+  de toute annonce USD à fort impact (calendrier Forex Factory).
+
 ### Alertes 24/7 sans serveur
 
 Un robot GitHub Actions (`push/monitor.mjs`, planifié toutes les 5 minutes) exécute le même
