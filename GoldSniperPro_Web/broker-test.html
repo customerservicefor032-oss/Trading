@@ -36,6 +36,7 @@
   <header>
     <h1>Test de connexion Deriv</h1>
     <p>Étape 1 : vérifier l'identifiant et le compte. Aucun ordre n'est envoyé.</p>
+    <p style="margin-top:6px;font-size:11px;opacity:.55">version 30.0 · auth sur ws.derivws.com</p>
   </header>
 
   <div class="card">
@@ -147,7 +148,7 @@ document.getElementById('connect').addEventListener('click', async (e) => {
   btn.disabled = false;
   if (res.error) {
     realWarn.hidden = true;
-    say(accOut, `REFUSÉ — ${errText(res.error)}`, 'bad');
+    say(accOut, `REFUSÉ — ${errText(res.error)}\nendpoint : ${AUTH_BASE}`, 'bad');
     return;
   }
   const a = res.data.authorize;
