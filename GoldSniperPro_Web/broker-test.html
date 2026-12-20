@@ -65,7 +65,7 @@
 </div>
 
 <script type="module">
-const WS_BASE = 'wss://ws.derivws.com/websockets/v3';
+const WS_BASE = 'wss://api.derivws.com/trading/v1/options/ws/public';
 const appOut = document.getElementById('appOut');
 const accOut = document.getElementById('accOut');
 const appInput = document.getElementById('appId');
@@ -115,8 +115,13 @@ document.getElementById('testApp').addEventListener('click', async (e) => {
   const res = await request(appId, { ticks: 'frxXAUUSD', subscribe: 1 }, 'tick');
   btn.disabled = false;
   if (res.error) {
+    if (res.error.code === 'MarketIsClosed') {
+      say(appOut, `app_id VALIDE — le marché est fermé.\n${res.error.message}`, 'ok');
+      connectBtn.disabled = false;
+      return;
+    }
     const known = res.error.code === 'InvalidAppID' || res.error.code === 'InvalidApplication';
-    say(appOut, `ÉCHEC — ${errText(res.error)}\n${known ? "L'app_id est refusé par Deriv." : 'Vérifie l\'app_id et le réseau.'}`, 'bad');
+    say(appOut, `ÉCHEC — ${errText(res.error)}\n${known ? "L'app_id est refusé par Deriv." : 'Connexion impossible : vérifie le réseau.'}`, 'bad');
     return;
   }
   const price = res.data.tick?.quote;
