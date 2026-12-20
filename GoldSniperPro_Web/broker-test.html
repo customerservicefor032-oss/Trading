@@ -61,11 +61,18 @@
     <p class="note" style="color:#7a1c1c">Ce jeton donne accès à de l'argent réel. Le trading automatique reste bloqué. Utilise un jeton du compte <strong>démo</strong>.</p>
   </div>
 
+  <div class="card">
+    <h2>Diagnostic des points d'accès</h2>
+    <div class="out" id="diagOut">Sonde en cours…</div>
+    <p class="note" style="margin-top:10px">Envoie un faux jeton : « UnknownMethod » = endpoint sans authentification, « InvalidToken » = bon endpoint.</p>
+  </div>
+
   <a class="back" href="./">← Retour à l'application</a>
 </div>
 
 <script type="module">
 const WS_BASE = 'wss://api.derivws.com/trading/v1/options/ws/public';
+const AUTH_BASE = 'wss://ws.derivws.com/websockets/v3';
 const appOut = document.getElementById('appOut');
 const accOut = document.getElementById('accOut');
 const appInput = document.getElementById('appId');
@@ -77,7 +84,7 @@ const say = (el, text, cls = '') => { el.className = `out ${cls}`; el.textConten
 const errText = (e) => `${e.code || 'ERREUR'} — ${e.message || 'inconnue'}`;
 
 /** Ouvre une connexion et renvoie la première réponse du type attendu. */
-function request(appId, payload, expected, timeoutMs = 12000) {
+function request(appId, payload, expected, timeoutMs = 12000, base = WS_BASE) {
   return new Promise((resolve) => {
     let settled = false;
     let ws;
@@ -89,7 +96,7 @@ function request(appId, payload, expected, timeoutMs = 12000) {
     };
     const timer = setTimeout(() => finish({ error: { code: 'TIMEOUT', message: 'aucune réponse en 12 s' } }), timeoutMs);
     try {
-      ws = new WebSocket(`${WS_BASE}?app_id=${encodeURIComponent(appId)}`);
+      ws = new WebSocket(`${base}?app_id=${encodeURIComponent(appId)}`);
     } catch (e) {
       clearTimeout(timer);
       return finish({ error: { code: 'CONNEXION', message: e.message } });
@@ -136,7 +143,7 @@ document.getElementById('connect').addEventListener('click', async (e) => {
   const btn = e.currentTarget;
   btn.disabled = true;
   say(accOut, 'Autorisation…');
-  const res = await request(appId, { authorize: token }, 'authorize');
+  const res = await request(appId, { authorize: token }, 'authorize', 12000, AUTH_BASE);
   btn.disabled = false;
   if (res.error) {
     realWarn.hidden = true;
@@ -155,6 +162,39 @@ document.getElementById('connect').addEventListener('click', async (e) => {
   ].join('\n'), virtual ? 'ok' : 'warn');
   tokenInput.value = '';
 });
+
+// --- Sonde : quel endpoint accepte l'authentification ? ---
+const CANDIDATES = [
+  'wss://api.derivws.com/trading/v1/options/ws',
+  'wss://api.derivws.com/trading/v1/options/ws/authenticated',
+  'wss://api.derivws.com/trading/v1/options/ws/public',
+];
+const probe = (base, appId) => new Promise((resolve) => {
+  let ws, settled = false;
+  const done = (r) => { if (settled) return; settled = true; try { ws.close(); } catch {} resolve(r); };
+  const timer = setTimeout(() => done('DÉLAI'), 9000);
+  try { ws = new WebSocket(`${base}?app_id=${encodeURIComponent(appId)}`); } catch { clearTimeout(timer); return done('ERREUR'); }
+  ws.addEventListener('open', () => ws.send(JSON.stringify({ authorize: 'jeton_de_test_invalide' })));
+  ws.addEventListener('message', (ev) => {
+    let m; try { m = JSON.parse(ev.data); } catch { return; }
+    clearTimeout(timer);
+    if (m.error) return done(m.error.code);
+    if (m.msg_type === 'authorize') return done('AUTORISÉ (inattendu)');
+    done(m.msg_type || 'réponse inconnue');
+  });
+  ws.addEventListener('error', () => { clearTimeout(timer); done('RÉSEAU'); });
+});
+(async () => {
+  const out = document.getElementById('diagOut');
+  const appId = document.getElementById('appId').value.trim();
+  const lines = [];
+  for (const base of CANDIDATES) {
+    const code = await probe(base, appId);
+    const verdict = code === 'InvalidToken' || code === 'AuthorizationFailed' ? '✅ BON endpoint' : code === 'UnknownMethod' ? '❌ pas d\'auth' : '— ' + code;
+    lines.push(base.replace('wss://', '') + '\n    ' + verdict);
+  }
+  out.textContent = lines.join('\n');
+})();
 </script>
 </body>
 </html>
