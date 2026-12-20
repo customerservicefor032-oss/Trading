@@ -1,3 +1,4 @@
+import { trailingStop } from './trailing.js';
 import { DerivClient, GOLD_SYMBOL } from './deriv.js';
 import { DEFAULT_SETTINGS, ema, evaluate, fmt, planPosition } from './engine.js';
 import { blackoutAt, formatCountdown, upcomingEvents } from './news.js';
@@ -669,6 +670,14 @@ function renderDecision() {
   }
   if (decision.type === 'signal') {
     const s = decision.signal;
+  const trailingLevel = s.levels
+    ? trailingStop(s.mode === 'M5_SCALPING' ? state.m5 : state.m15, {
+      direction: s.direction,
+      stopLoss: s.levels.stopLoss,
+      triggerEpoch: s.triggerCandleEpochSeconds,
+      atrValue: s.atr,
+    })
+    : null;
     const plan = planPosition(state.settings.capital, state.settings.risk, Math.abs(s.levels.entry - s.levels.stopLoss));
     box.innerHTML = `
       <article class="signal-card ${s.direction === 'BUY' ? 'buy' : 'sell'}">
@@ -753,6 +762,8 @@ function renderSignals() {
         <div class="row"><span>TP1</span><span>${nf(s.levels.tp1)}</span></div>
         <div class="row"><span>TP2</span><span>${nf(s.levels.tp2)}</span></div>
         <div class="row"><span>TP3</span><span>${nf(s.levels.tp3)}</span></div>
+        ${trailingLevel === null ? '' : `<div class="row"><span>Stop suiveur (2 ATR)</span><span class="ok">${nf(trailingLevel)}</span></div>`}
+        ${trailingLevel === null ? '' : '<p class="tiny muted" style="margin:4px 0 0">Dès que le prix avance, remonte le stop à ce niveau. Ne le redescends jamais.</p>'}
         <div class="row"><span>Risque par unité</span><span>${nf(risk)} USD</span></div>
         <div class="row"><span>Budget de risque</span><span>${nf(budget)} USD</span></div>
         <div class="row"><span>Volume théorique</span><span>${plan.lots ? `${nf(plan.lots)} lot` : 'refusé'}</span></div>
@@ -836,6 +847,14 @@ function renderScalp() {
   dirRows.push(row('Bougie analysée', stamp(snapshot.triggerCandleEpoch)));
 
   const levels = snapshot.levels;
+  const trailingLevel = levels && snapshot.direction
+    ? trailingStop(entryCandles, {
+      direction: snapshot.direction,
+      stopLoss: levels.stopLoss,
+      triggerEpoch: snapshot.triggerCandleEpoch,
+      atrValue: snapshot.atr,
+    })
+    : null;
   const levelsHtml = levels
     ? [
         row("Zone d'entrée", `${nf(levels.entryLow)} – ${nf(levels.entryHigh)}`),
@@ -843,6 +862,7 @@ function renderScalp() {
         row(`TP1 (${levels.rewardRisk1}R)`, nf(levels.tp1)),
         row(`TP2 (${levels.rewardRisk2}R)`, nf(levels.tp2)),
         row(`TP3 (${levels.rewardRisk3}R)`, nf(levels.tp3)),
+        ...(trailingLevel === null ? [] : [row('Stop suiveur (2 ATR)', nf(trailingLevel), 'ok')]),
         row('Risque par unité', `${nf(levels.riskPerUnit)} USD`),
         row('Budget de risque', `${nf(levels.riskBudgetUsd)} USD`),
         row('Volume théorique', levels.lots ? `${nf(levels.lots)} lot` : 'refusé'),
