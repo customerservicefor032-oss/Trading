@@ -81,8 +81,10 @@ export function manageSignal(signal, candles) {
   let tp3Hit = false;
   let stopHit = false;
   let extreme = entry;
+  let barsUsed = 0;
 
-  for (const candle of candles) {
+  for (let k = 0; k < candles.length; k += 1) {
+    const candle = candles[k];
     const withTrend = sell ? candle.low : candle.high;
     extreme = sell ? Math.min(extreme, withTrend) : Math.max(extreme, withTrend);
 
@@ -94,6 +96,7 @@ export function manageSignal(signal, candles) {
 
     if (!tp1Hit && stopTouched) {
       stopHit = true;
+      barsUsed = k + 1;
       break;
     }
     if (tp1Touched) tp1Hit = true;
@@ -101,6 +104,7 @@ export function manageSignal(signal, candles) {
     if (tp3Touched) tp3Hit = true;
     if (tp1Hit && stopTouched) {
       stopHit = true;
+      barsUsed = k + 1;
       break;
     }
   }
@@ -118,6 +122,7 @@ export function manageSignal(signal, candles) {
     stopHit,
     resultR,
     stopAtEntry: tp1Hit && !stopHit,
+    barsUsed,
     extreme,
     progressR: Math.abs(extreme - entry) / risk,
   };
@@ -139,10 +144,13 @@ export function replay({
 }) {
   const mode = MODES[modeKey];
   const step = mode.entrySeconds === M15 ? 3 : 1;
+  const forwardCandles = horizon * step;
   const start = Math.max(60, m5.length - limit * step);
   const trades = [];
+  let busyUntil = -1;
 
-  for (let i = start; i < m5.length - horizon - 1; i += step) {
+  for (let i = start; i < m5.length - forwardCandles - 1; i += step) {
+    if (i < busyUntil) continue;
     const nowEpochSeconds = m5[i].epochSeconds + M5;
     const prepared = prepareInputs(modeKey, m5.slice(0, i + 1), m15, nowEpochSeconds);
     const snapshot = analyze({
@@ -160,12 +168,13 @@ export function replay({
     });
     if (snapshot.state !== STATE.CONFIRME || !snapshot.levels) continue;
 
-    const forward = m5.slice(i + 1, i + 1 + horizon);
+    const forward = m5.slice(i + 1, i + 1 + forwardCandles);
     const managed = manageSignal(
       { direction: snapshot.direction, levels: snapshot.levels },
       forward,
     );
     if (!managed) continue;
+    busyUntil = i + 1 + (managed.barsUsed || forwardCandles);
     trades.push({
       epochSeconds: m5[i].epochSeconds,
       direction: snapshot.direction,
