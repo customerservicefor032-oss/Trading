@@ -35,7 +35,7 @@ const state = {
   symbols: [],
   decision: null,
   analysis: {},
-  mode: 'M5_SCALPING',
+  mode: 'M15_SCALPING',
   chartTf: 300,
   chartView: { offset: 0, count: 90 },
   logs: [],
@@ -51,7 +51,7 @@ const state = {
     alertPotential: false,
     voice: false,
     sessionFilter: true,
-    sessionMode: 'NY_ONLY',
+    sessionMode: 'ALL',
     minScore: 0,
     newsWindow: 30,
     minStopUsd: 5,
@@ -61,7 +61,7 @@ const state = {
     maxOpenTrades: 1,
     alertFollowUp: true,
   },
-  stats: { mode: 'M5_SCALPING', result: null, running: false, at: null },
+  stats: { mode: 'M15_SCALPING', result: null, running: false, at: null },
 };
 
 const el = (id) => document.getElementById(id);
