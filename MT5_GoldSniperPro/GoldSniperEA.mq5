@@ -40,6 +40,7 @@ input double            InpRsiSellMax        = 48.0;
 input double            InpAdxMin            = 20.0;
 input double            InpAdxStrong         = 35.0;
 input int               InpDirectionMargin   = 15;
+input bool              InpConfirmStrict     = false;  // true = confirmation dans le sens du signal
 input int               InpConfirmScore      = 70;
 
 input group             "Spread"
@@ -844,7 +845,7 @@ string newsName = NewsBlockLabel();
      {
       d.gStructure = (d.dir > 0) ? ((s.bosUp || s.chochUp) && s.trendUp)
                                  : ((s.bosDown || s.chochDown) && s.trendDown);
-      d.gConfirm = (confirmDir != 0);          // PWA : porte = " alignee ", pas " identique "
+      d.gConfirm = InpConfirmStrict ? (confirmDir == d.dir) : (confirmDir != 0);
       d.gAdx = (adxV >= InpAdxMin);
       d.gScore = (d.score >= InpConfirmScore);
       d.gStop = (d.lv.ok && d.lv.risk >= InpMinStopUsd);
