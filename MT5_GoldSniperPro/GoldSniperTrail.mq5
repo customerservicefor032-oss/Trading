@@ -6,7 +6,7 @@
 //|  Graphique : 2e fenetre XAUUSD (1 seul EA par graphique)         |
 //+------------------------------------------------------------------+
 #property copyright "GoldSniperPro"
-#property version   "1.40"
+#property version   "1.50"
 
 enum ENUM_TRAIL_UNIT
   {
@@ -158,11 +158,14 @@ void DrawPanel()
          StringFormat("%d position(s) - fermeture %s", n,
                       InpHardClose ? "AUTO (profit)" : "BROKER"),
          (n > 0) ? C'255,170,60' : C'150,166,188', 9);
+   double pt   = SymbolInfoDouble(_Symbol, SYMBOL_POINT);
+   double gap  = (InpUnit == TRAIL_USD) ? InpUsdDist : InpAtrMult * AtrValue();
+   double mini = MathMax((double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL),
+                         (double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_FREEZE_LEVEL)) * pt;
+   double sprd = (double)SymbolInfoInteger(_Symbol, SYMBOL_SPREAD) * pt;
    Label("GSPTRAIL_D", 10, 62,
-         (InpUnit == TRAIL_USD)
-           ? StringFormat("Distance %.2f $ derriere le prix", InpUsdDist)
-           : StringFormat("Distance %.2f x ATR", InpAtrMult),
-         C'150,166,188', 8);
+         StringFormat("Ecart %.2f$ | mini broker %.2f$ | spread %.2f$", gap, mini, sprd),
+         (gap >= mini) ? C'150,166,188' : C'255,170,60', 8);
 
    int y = 80;
    int shown = 0;
@@ -339,9 +342,11 @@ void ManageAll()
       double want   = isBuy ? (bid - dist) : (ask + dist);
       double point  = SymbolInfoDouble(sym, SYMBOL_POINT);
       double stops  = (double)SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL) * point;
+      double freeze = (double)SymbolInfoInteger(sym, SYMBOL_TRADE_FREEZE_LEVEL) * point;
+      double minD   = MathMax(stops, freeze);
       // ecart trop petit pour le broker : on elargit juste assez
-      if(isBuy  && (bid - want) < stops) want = bid - stops - point;
-      if(!isBuy && (want - ask) < stops) want = ask + stops + point;
+      if(isBuy  && (bid - want) < minD) want = bid - minD - point;
+      if(!isBuy && (want - ask) < minD) want = ask + minD + point;
       // le niveau ne recule jamais sous l'entree : securite = profit seulement
       if(isBuy  && want < open) want = open;
       if(!isBuy && want > open) want = open;
