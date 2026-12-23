@@ -83,6 +83,46 @@ const BEA_EVENTS = [
   { iso: '2027-12-22T13:30:00+00:00', label: 'PIB US (GDP)' },
 ];
 
+/** CPI, PPI et ventes au detail 2027 (BLS + Census, heures Mada converties en UTC). */
+const US_EXTRA_EVENTS = [
+  { iso: '2027-01-13T13:30:00Z', label: 'CPI · inflation US' },
+  { iso: '2027-01-14T13:30:00Z', label: 'PPI · prix producteurs' },
+  { iso: '2027-01-15T13:30:00Z', label: 'Ventes au detail US' },
+  { iso: '2027-02-11T13:30:00Z', label: 'CPI · inflation US' },
+  { iso: '2027-02-12T13:30:00Z', label: 'PPI · prix producteurs' },
+  { iso: '2027-02-17T13:30:00Z', label: 'Ventes au detail US' },
+  { iso: '2027-03-10T13:30:00Z', label: 'CPI · inflation US' },
+  { iso: '2027-03-12T13:30:00Z', label: 'PPI · prix producteurs' },
+  { iso: '2027-03-16T12:30:00Z', label: 'Ventes au detail US' },
+  { iso: '2027-04-13T12:30:00Z', label: 'CPI · inflation US' },
+  { iso: '2027-04-14T12:30:00Z', label: 'PPI · prix producteurs' },
+  { iso: '2027-04-16T12:30:00Z', label: 'Ventes au detail US' },
+  { iso: '2027-05-12T12:30:00Z', label: 'CPI · inflation US' },
+  { iso: '2027-05-13T12:30:00Z', label: 'PPI · prix producteurs' },
+  { iso: '2027-05-14T12:30:00Z', label: 'Ventes au detail US' },
+  { iso: '2027-06-10T12:30:00Z', label: 'CPI · inflation US' },
+  { iso: '2027-06-11T12:30:00Z', label: 'PPI · prix producteurs' },
+  { iso: '2027-06-16T12:30:00Z', label: 'Ventes au detail US' },
+  { iso: '2027-07-14T12:30:00Z', label: 'CPI · inflation US' },
+  { iso: '2027-07-15T12:30:00Z', label: 'PPI · prix producteurs' },
+  { iso: '2027-07-16T12:30:00Z', label: 'Ventes au detail US' },
+  { iso: '2027-08-10T12:30:00Z', label: 'PPI · prix producteurs' },
+  { iso: '2027-08-11T12:30:00Z', label: 'CPI · inflation US' },
+  { iso: '2027-08-16T12:30:00Z', label: 'Ventes au detail US' },
+  { iso: '2027-09-10T12:30:00Z', label: 'PPI · prix producteurs' },
+  { iso: '2027-09-14T12:30:00Z', label: 'CPI · inflation US' },
+  { iso: '2027-09-16T12:30:00Z', label: 'Ventes au detail US' },
+  { iso: '2027-10-14T12:30:00Z', label: 'CPI · inflation US' },
+  { iso: '2027-10-15T12:30:00Z', label: 'PPI · prix producteurs' },
+  { iso: '2027-10-15T12:30:00Z', label: 'Ventes au detail US' },
+  { iso: '2027-11-10T13:30:00Z', label: 'CPI · inflation US' },
+  { iso: '2027-11-12T13:30:00Z', label: 'PPI · prix producteurs' },
+  { iso: '2027-11-16T13:30:00Z', label: 'Ventes au detail US' },
+  { iso: '2027-12-10T13:30:00Z', label: 'CPI · inflation US' },
+  { iso: '2027-12-15T13:30:00Z', label: 'PPI · prix producteurs' },
+  { iso: '2027-12-15T13:30:00Z', label: 'Ventes au detail US' },
+];
+
 export function upcomingEvents(fromEpochSeconds, count = 5) {
   const events = [];
   const from = new Date(fromEpochSeconds * 1000);
@@ -128,6 +168,14 @@ export function upcomingEvents(fromEpochSeconds, count = 5) {
     });
   }
 
+  for (const item of US_EXTRA_EVENTS) {
+    events.push({
+      key: `extra-${item.iso}`,
+      label: item.label,
+      epochSeconds: Math.floor(Date.parse(item.iso) / 1000),
+      impact: 'high',
+    });
+  }
   return events
     .filter((event) => event.epochSeconds > fromEpochSeconds)
     .sort((a, b) => a.epochSeconds - b.epochSeconds)
