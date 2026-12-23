@@ -581,7 +581,8 @@ bool IsUsDst(const datetime utc)
 int ServerUtcOffset()
   {
    if(InpServerGmtOffsetHours != 99) return InpServerGmtOffsetHours * 3600;
-   return (int)TimeGMTOffset();
+   // TimeGMTOffset() = fuseau du PC, pas du serveur : utiliser l'ecart reel
+   return (int)(TimeTradeServer() - TimeGMT());
   }
 
 // 0 = ferme, 1 = Asie, 2 = Londres, 3 = New York
