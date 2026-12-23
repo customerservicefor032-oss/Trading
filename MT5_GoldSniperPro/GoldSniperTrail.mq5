@@ -1,12 +1,12 @@
-//+------------------------------------------------------------------+
+﻿//+------------------------------------------------------------------+
 //|                                            GoldSniperTrail.mq5   |
-//|  Trailing stop automatique avec affichage sur le graphique       |
+//|  Trailing stop automatique AVEC fermeture reelle du trade        |
 //|                                                                  |
 //|  Dossier   : MQL5\Experts\     (PAS Indicators)                  |
 //|  Graphique : 2e fenetre XAUUSD (1 seul EA par graphique)         |
 //+------------------------------------------------------------------+
 #property copyright "GoldSniperPro"
-#property version   "1.10"
+#property version   "1.20"
 
 enum ENUM_TRAIL_UNIT
   {
@@ -21,20 +21,28 @@ input double          InpStartProfit = 1.0;         // Demarre a +X USD
 input double          InpStepUsd     = 0.20;        // Pas minimum
 input int             InpAtrPeriod   = 14;          // Periode ATR
 input bool            InpBreakEven   = true;        // Break-even d'abord
+input bool            InpHardClose   = true;        // Ferme au marche si depasse
 input long            InpMagic       = 0;           // 0 = toutes
 input bool            InpAllSymbols  = false;       // Toutes les paires
 input bool            InpShowPanel   = true;        // Panneau
 input bool            InpShowLines   = true;        // Lignes SL
 
+#define GSPT_MAXT 64
+
 int      hAtr     = INVALID_HANDLE;
 datetime lastDraw = 0;
+
+ulong  gTicket[GSPT_MAXT];
+double gLevel[GSPT_MAXT];
+bool   gUsed[GSPT_MAXT];
 
 //+------------------------------------------------------------------+
 int OnInit()
   {
    hAtr = iATR(_Symbol, PERIOD_M15, InpAtrPeriod);
+   ArrayInitialize(gUsed, false);
    Draw();
-   Print("GoldSniperTrail demarre sur ", _Symbol);
+   Print("GoldSniperTrail v1.20 demarre sur ", _Symbol);
    return INIT_SUCCEEDED;
   }
 
@@ -44,6 +52,44 @@ void OnDeinit(const int reason)
    if(hAtr != INVALID_HANDLE) IndicatorRelease(hAtr);
    ObjectsDeleteAll(0, "GSPTRAIL_");
    ChartRedraw();
+  }
+
+//+------------------------------------------------------------------+
+double LevelGet(const ulong t)
+  {
+   for(int i = 0; i < GSPT_MAXT; i++)
+      if(gUsed[i] && gTicket[i] == t) return gLevel[i];
+   return 0.0;
+  }
+
+//+------------------------------------------------------------------+
+void LevelSet(const ulong t, const double lvl)
+  {
+   for(int i = 0; i < GSPT_MAXT; i++)
+      if(gUsed[i] && gTicket[i] == t)
+        {
+         gLevel[i] = lvl;
+         return;
+        }
+   for(int i = 0; i < GSPT_MAXT; i++)
+      if(!gUsed[i])
+        {
+         gUsed[i]   = true;
+         gTicket[i] = t;
+         gLevel[i]  = lvl;
+         return;
+        }
+  }
+
+//+------------------------------------------------------------------+
+void LevelDel(const ulong t)
+  {
+   for(int i = 0; i < GSPT_MAXT; i++)
+      if(gUsed[i] && gTicket[i] == t)
+        {
+         gUsed[i] = false;
+         return;
+        }
   }
 
 //+------------------------------------------------------------------+
@@ -109,7 +155,8 @@ void DrawPanel()
          algoOk ? "ACTIF" : "ALGO TRADING DESACTIVE",
          algoOk ? C'70,200,110' : C'220,80,80', 9);
    Label("GSPTRAIL_N", 10, 44,
-         StringFormat("%d position(s) suivie(s)", n),
+         StringFormat("%d position(s) - fermeture %s", n,
+                      InpHardClose ? "AUTO" : "BROKER"),
          (n > 0) ? C'255,170,60' : C'150,166,188', 9);
 
    int y = 62;
@@ -122,8 +169,10 @@ void DrawPanel()
                   (long)PositionGetInteger(POSITION_MAGIC))) continue;
       double profit = PositionGetDouble(POSITION_PROFIT);
       double sl     = PositionGetDouble(POSITION_SL);
+      double lvl    = LevelGet(ticket);
       Label(StringFormat("GSPTRAIL_P%d", shown), 10, y,
-            StringFormat("#%I64u %+.2f$ SL %.2f", ticket, profit, sl),
+            StringFormat("#%I64u %+.2f$ SL %.2f%s", ticket, profit, sl,
+                         (lvl > 0) ? " *" : ""),
             (profit >= 0) ? C'70,200,110' : C'220,80,80', 8);
       y += 16;
       shown++;
@@ -142,23 +191,25 @@ void DrawLines()
       if(ticket == 0) continue;
       if(!Managed(PositionGetString(POSITION_SYMBOL),
                   (long)PositionGetInteger(POSITION_MAGIC))) continue;
-      double sl = PositionGetDouble(POSITION_SL);
-      if(sl <= 0) continue;
+      double sl   = PositionGetDouble(POSITION_SL);
+      double lvl  = LevelGet(ticket);
+      double show = (lvl > 0) ? lvl : sl;
+      if(show <= 0) continue;
       double profit = PositionGetDouble(POSITION_PROFIT);
       string name = "GSPTRAIL_SL_" + IntegerToString((long)ticket);
       if(ObjectFind(0, name) < 0)
         {
-         ObjectCreate(0, name, OBJ_HLINE, 0, 0, sl);
+         ObjectCreate(0, name, OBJ_HLINE, 0, 0, show);
          ObjectSetInteger(0, name, OBJPROP_STYLE, STYLE_DASHDOT);
          ObjectSetInteger(0, name, OBJPROP_WIDTH, 2);
          ObjectSetInteger(0, name, OBJPROP_SELECTABLE, false);
          ObjectSetInteger(0, name, OBJPROP_BACK, false);
         }
-      ObjectSetDouble(0, name, OBJPROP_PRICE, sl);
+      ObjectSetDouble(0, name, OBJPROP_PRICE, show);
       ObjectSetInteger(0, name, OBJPROP_COLOR,
                        (profit >= 0) ? C'255,170,60' : C'220,80,80');
       ObjectSetString(0, name, OBJPROP_TEXT,
-                      StringFormat("TRAIL %.2f %+.2f$", sl, profit));
+                      StringFormat("TRAIL %.2f %+.2f$", show, profit));
      }
 
    for(int k = ObjectsTotal(0, 0, OBJ_HLINE) - 1; k >= 0; k--)
@@ -179,7 +230,7 @@ void Draw()
   }
 
 //+------------------------------------------------------------------+
-void ModifyStop(const ulong ticket, const string sym, const double newSl, const double tp)
+bool ModifyStop(const ulong ticket, const string sym, const double newSl, const double tp)
   {
    MqlTradeRequest r;
    MqlTradeResult  rr;
@@ -192,9 +243,35 @@ void ModifyStop(const ulong ticket, const string sym, const double newSl, const 
    r.sl       = NormalizeDouble(newSl, dg);
    r.tp       = (tp > 0) ? NormalizeDouble(tp, dg) : 0.0;
    if(!OrderSend(r, rr))
-      PrintFormat("GoldSniperTrail : echec #%I64u retcode %d", ticket, rr.retcode);
+     {
+      PrintFormat("GoldSniperTrail : modif refusee #%I64u retcode %d", ticket, rr.retcode);
+      return false;
+     }
+   PrintFormat("GoldSniperTrail : #%I64u SL -> %.2f", ticket, r.sl);
+   return true;
+  }
+
+//+------------------------------------------------------------------+
+void CloseNow(const ulong ticket, const string sym, const double vol, const bool isBuy)
+  {
+   MqlTradeRequest r;
+   MqlTradeResult  rr;
+   ZeroMemory(r);
+   ZeroMemory(rr);
+   r.action       = TRADE_ACTION_DEAL;
+   r.symbol       = sym;
+   r.position     = ticket;
+   r.volume       = vol;
+   r.type         = isBuy ? ORDER_TYPE_SELL : ORDER_TYPE_BUY;
+   r.price        = isBuy ? SymbolInfoDouble(sym, SYMBOL_BID)
+                          : SymbolInfoDouble(sym, SYMBOL_ASK);
+   r.deviation    = 30;
+   r.comment      = "GoldSniperTrail close";
+   r.type_filling = ORDER_FILLING_IOC;
+   if(!OrderSend(r, rr))
+      PrintFormat("GoldSniperTrail : FERMETURE refusee #%I64u retcode %d", ticket, rr.retcode);
    else
-      PrintFormat("GoldSniperTrail : #%I64u SL -> %.2f", ticket, r.sl);
+      PrintFormat("GoldSniperTrail : #%I64u FERMEE a %.2f", ticket, r.price);
   }
 
 //+------------------------------------------------------------------+
@@ -211,15 +288,31 @@ void ManageAll()
       if(!Managed(sym, (long)PositionGetInteger(POSITION_MAGIC))) continue;
 
       double profit = PositionGetDouble(POSITION_PROFIT);
-      if(profit < InpStartProfit) continue;
+      bool   isBuy  = ((ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
+      double open   = PositionGetDouble(POSITION_PRICE_OPEN);
+      double sl     = PositionGetDouble(POSITION_SL);
+      double tp     = PositionGetDouble(POSITION_TP);
+      double vol    = PositionGetDouble(POSITION_VOLUME);
+      double bid    = SymbolInfoDouble(sym, SYMBOL_BID);
+      double ask    = SymbolInfoDouble(sym, SYMBOL_ASK);
+      if(bid <= 0 || ask <= 0 || vol <= 0) continue;
 
-      bool   isBuy = ((ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
-      double open  = PositionGetDouble(POSITION_PRICE_OPEN);
-      double sl    = PositionGetDouble(POSITION_SL);
-      double tp    = PositionGetDouble(POSITION_TP);
-      double bid   = SymbolInfoDouble(sym, SYMBOL_BID);
-      double ask   = SymbolInfoDouble(sym, SYMBOL_ASK);
-      if(bid <= 0 || ask <= 0) continue;
+      double lvl = LevelGet(ticket);
+
+      // 1. fermeture de securite si le niveau a ete traverse
+      if(InpHardClose && lvl > 0)
+        {
+         bool crossed = isBuy ? (bid <= lvl) : (ask >= lvl);
+         if(crossed)
+           {
+            CloseNow(ticket, sym, vol, isBuy);
+            LevelDel(ticket);
+            continue;
+           }
+        }
+
+      // 2. le trailing ne demarre qu'en profit
+      if(profit < InpStartProfit) continue;
 
       if(InpBreakEven)
         {
@@ -239,13 +332,27 @@ void ManageAll()
       if(dist <= 0) continue;
 
       double want   = isBuy ? (bid - dist) : (ask + dist);
-      bool   better = isBuy ? (want > sl + InpStepUsd) : (sl <= 0 || want < sl - InpStepUsd);
       double point  = SymbolInfoDouble(sym, SYMBOL_POINT);
       double stops  = (double)SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL) * point;
       bool   room   = isBuy ? ((bid - want) >= stops) : ((want - ask) >= stops);
+      bool   better = (lvl <= 0) || (isBuy ? (want > lvl + InpStepUsd)
+                                           : (want < lvl - InpStepUsd));
 
-      if(better && room) ModifyStop(ticket, sym, want, tp);
+      if(better && room)
+        {
+         LevelSet(ticket, want);
+         if(!ModifyStop(ticket, sym, want, tp) && InpHardClose)
+           {
+            // le broker refuse la modification : on ne laisse pas courir
+            CloseNow(ticket, sym, vol, isBuy);
+            LevelDel(ticket);
+           }
+        }
      }
+
+   // 3. purge des tickets fermes
+   for(int i = 0; i < GSPT_MAXT; i++)
+      if(gUsed[i] && !PositionSelectByTicket(gTicket[i])) gUsed[i] = false;
   }
 
 //+------------------------------------------------------------------+
