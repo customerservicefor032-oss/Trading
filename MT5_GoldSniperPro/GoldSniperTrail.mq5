@@ -6,7 +6,7 @@
 //|  Graphique : 2e fenetre XAUUSD (1 seul EA par graphique)         |
 //+------------------------------------------------------------------+
 #property copyright "GoldSniperPro"
-#property version   "1.30"
+#property version   "1.40"
 
 enum ENUM_TRAIL_UNIT
   {
@@ -16,9 +16,9 @@ enum ENUM_TRAIL_UNIT
 
 input ENUM_TRAIL_UNIT InpUnit        = TRAIL_USD;   // Unite de la distance
 input double          InpAtrMult     = 1.5;         // Distance en ATR (M15)
-input double          InpUsdDist     = 2.0;         // Distance en USD derriere le prix
-input double          InpStartProfit = 0.5;         // Demarre a +X USD
-input double          InpStepUsd     = 0.10;        // Pas minimum
+input double          InpUsdDist     = 0.50;        // Ecart en USD derriere le prix
+input double          InpStartProfit = 0.20;        // Demarre a +X USD
+input double          InpStepUsd     = 0.05;        // Pas minimum
 input int             InpAtrPeriod   = 14;          // Periode ATR
 input bool            InpBreakEven   = true;        // Break-even d'abord
 input bool            InpHardClose   = true;        // Ferme au marche si depasse
@@ -337,24 +337,21 @@ void ManageAll()
       if(dist <= 0) continue;
 
       double want   = isBuy ? (bid - dist) : (ask + dist);
-      // le niveau ne descend jamais sous l'entree : securite = profit seulement
-      if(isBuy  && want < open) want = open;
-      if(!isBuy && want > open) want = open;
       double point  = SymbolInfoDouble(sym, SYMBOL_POINT);
       double stops  = (double)SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL) * point;
-      bool   room   = isBuy ? ((bid - want) >= stops) : ((want - ask) >= stops);
-      bool   better = (lvl <= 0) || (isBuy ? (want > lvl + InpStepUsd)
-                                           : (want < lvl - InpStepUsd));
+      // ecart trop petit pour le broker : on elargit juste assez
+      if(isBuy  && (bid - want) < stops) want = bid - stops - point;
+      if(!isBuy && (want - ask) < stops) want = ask + stops + point;
+      // le niveau ne recule jamais sous l'entree : securite = profit seulement
+      if(isBuy  && want < open) want = open;
+      if(!isBuy && want > open) want = open;
 
-      if(better && room)
+      bool better = (lvl <= 0) || (isBuy ? (want > lvl + InpStepUsd)
+                                         : (want < lvl - InpStepUsd));
+      if(better)
         {
          LevelSet(ticket, want);
-         if(!ModifyStop(ticket, sym, want, tp) && InpHardClose && profit > 0)
-           {
-            // le broker refuse la modification : on ne laisse pas courir
-            CloseNow(ticket, sym, vol, isBuy);
-            LevelDel(ticket);
-           }
+         ModifyStop(ticket, sym, want, tp);
         }
      }
 
