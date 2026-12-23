@@ -6,7 +6,7 @@
 //|  Graphique : 2e fenetre XAUUSD (1 seul EA par graphique)         |
 //+------------------------------------------------------------------+
 #property copyright "GoldSniperPro"
-#property version   "1.70"
+#property version   "1.80"
 
 enum ENUM_TRAIL_UNIT
   {
@@ -17,7 +17,7 @@ enum ENUM_TRAIL_UNIT
 input ENUM_TRAIL_UNIT InpUnit        = TRAIL_USD;   // Unite de la distance
 input double          InpAtrMult     = 1.5;         // Distance en ATR (M15)
 input double          InpUsdDist     = 0.50;        // Ecart en USD derriere le prix
-input double          InpStartMoved  = 0.20;        // Demarre a +X de PRIX (pas de compte)
+input double          InpStartMoved  = 0.80;        // Demarre a +X de PRIX (pas de compte)
 input double          InpStepUsd     = 0.05;        // Pas minimum
 input int             InpAtrPeriod   = 14;          // Periode ATR
 input bool            InpBreakEven   = true;        // Break-even d'abord
