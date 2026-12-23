@@ -77,6 +77,9 @@ input double            InpMaxDailyLossUsd   = 20.0;    // 0 = illimite
 input double            InpPartialAtR        = 1.0;     // 0 = pas de TP partiel
 input double            InpPartialPct        = 50.0;    // % ferme au seuil
 input double            InpBreakevenAtR      = 1.0;     // 0 = pas de break-even
+input double            InpTrailStartR       = 0.0;     // 0 = trailing desactive
+input double            InpTrailAtr          = 1.5;     // distance en ATR
+input double            InpTrailStepUsd      = 0.30;    // pas minimum en USD
 input int               InpMagic             = 20261218;
 input int               InpSlippagePoints    = 30;
 
@@ -1106,7 +1109,7 @@ void DrawEaPanel()
 //+------------------------------------------------------------------+
 void ManagePositions()
   {
-   if(InpPartialAtR <= 0 && InpBreakevenAtR <= 0) return;
+   if(InpPartialAtR <= 0 && InpBreakevenAtR <= 0 && InpTrailStartR <= 0) return;
    double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
    double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
    if(ask <= 0 || bid <= 0) return;
@@ -1146,6 +1149,35 @@ void ManagePositions()
             r.tp       = tp;
             if(OrderSend(r, rr))
                PrintFormat("GoldSniperEA : break-even #%I64u a %.2f", ticket, open);
+           }
+        }
+
+      sl = PositionGetDouble(POSITION_SL);
+      tp = PositionGetDouble(POSITION_TP);
+      if(InpTrailStartR > 0 && InpTrailAtr > 0 && moved >= InpTrailStartR * risk)
+        {
+         double atrNow = Buf(hAtr, 1);
+         double stopsLvl = (double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL) * _Point;
+         if(atrNow > 0)
+           {
+            double dist = InpTrailAtr * atrNow;
+            double want = isBuy ? (bid - dist) : (ask + dist);
+            bool better = isBuy ? (want > sl + InpTrailStepUsd) : (sl <= 0 || want < sl - InpTrailStepUsd);
+            bool room   = isBuy ? ((bid - want) >= stopsLvl) : ((want - ask) >= stopsLvl);
+            if(better && room)
+              {
+               MqlTradeRequest tr;
+               MqlTradeResult  trr;
+               ZeroMemory(tr);
+               ZeroMemory(trr);
+               tr.action   = TRADE_ACTION_SLTP;
+               tr.symbol   = _Symbol;
+               tr.position = ticket;
+               tr.sl       = NormalizeDouble(want, _Digits);
+               tr.tp       = tp;
+               if(OrderSend(tr, trr))
+                  PrintFormat("GoldSniperEA : trailing SL %.2f (#%I64u)", want, ticket);
+              }
            }
         }
 
