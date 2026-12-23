@@ -6,7 +6,7 @@
 //|  Graphique : 2e fenetre XAUUSD (1 seul EA par graphique)         |
 //+------------------------------------------------------------------+
 #property copyright "GoldSniperPro"
-#property version   "1.20"
+#property version   "1.30"
 
 enum ENUM_TRAIL_UNIT
   {
@@ -14,11 +14,11 @@ enum ENUM_TRAIL_UNIT
    TRAIL_USD = 1    // Distance en USD
   };
 
-input ENUM_TRAIL_UNIT InpUnit        = TRAIL_ATR;   // Unite de la distance
+input ENUM_TRAIL_UNIT InpUnit        = TRAIL_USD;   // Unite de la distance
 input double          InpAtrMult     = 1.5;         // Distance en ATR (M15)
-input double          InpUsdDist     = 2.0;         // Distance en USD
-input double          InpStartProfit = 1.0;         // Demarre a +X USD
-input double          InpStepUsd     = 0.20;        // Pas minimum
+input double          InpUsdDist     = 2.0;         // Distance en USD derriere le prix
+input double          InpStartProfit = 0.5;         // Demarre a +X USD
+input double          InpStepUsd     = 0.10;        // Pas minimum
 input int             InpAtrPeriod   = 14;          // Periode ATR
 input bool            InpBreakEven   = true;        // Break-even d'abord
 input bool            InpHardClose   = true;        // Ferme au marche si depasse
@@ -158,8 +158,13 @@ void DrawPanel()
          StringFormat("%d position(s) - fermeture %s", n,
                       InpHardClose ? "AUTO (profit)" : "BROKER"),
          (n > 0) ? C'255,170,60' : C'150,166,188', 9);
+   Label("GSPTRAIL_D", 10, 62,
+         (InpUnit == TRAIL_USD)
+           ? StringFormat("Distance %.2f $ derriere le prix", InpUsdDist)
+           : StringFormat("Distance %.2f x ATR", InpAtrMult),
+         C'150,166,188', 8);
 
-   int y = 62;
+   int y = 80;
    int shown = 0;
    for(int i = PositionsTotal() - 1; i >= 0 && shown < 4; i--)
      {
