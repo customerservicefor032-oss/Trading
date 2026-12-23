@@ -6,7 +6,7 @@
 //|  Graphique : 2e fenetre XAUUSD (1 seul EA par graphique)         |
 //+------------------------------------------------------------------+
 #property copyright "GoldSniperPro"
-#property version   "1.91"
+#property version   "2.00"
 
 enum ENUM_TRAIL_UNIT
   {
@@ -27,6 +27,7 @@ input bool            InpAllSymbols  = false;       // Toutes les paires
 input bool            InpShowPanel   = true;        // Panneau
 input bool            InpShowLines   = true;        // Lignes SL
 input bool            InpVerbose     = true;        // Journal : pourquoi ca ne bouge pas
+input bool            InpTrailEnabled = true;        // Bouton : suivi actif au demarrage
 
 #define GSPT_MAXT 64
 
@@ -34,6 +35,7 @@ int      hAtr     = INVALID_HANDLE;
 datetime lastDraw = 0;
 
 datetime gLogTime = 0;
+bool     gTrailOn = true;
 ulong  gTicket[GSPT_MAXT];
 double gLevel[GSPT_MAXT];
 bool   gUsed[GSPT_MAXT];
@@ -43,6 +45,7 @@ int OnInit()
   {
    hAtr = iATR(_Symbol, PERIOD_M15, InpAtrPeriod);
    ArrayInitialize(gUsed, false);
+   gTrailOn = InpTrailEnabled;
    Draw();
    Print("GoldSniperTrail v1.20 demarre sur ", _Symbol);
    return INIT_SUCCEEDED;
@@ -184,7 +187,7 @@ void DrawPanel()
    int  n      = CountManaged();
 
    const int W = 340;
-   const int H = 240;
+   const int H = 300;
    const int Y = 30;
    int chartW = (int)ChartGetInteger(0, CHART_WIDTH_IN_PIXELS);
    int X = chartW - W - 20;
@@ -239,9 +242,30 @@ void DrawPanel()
    for(int k = shown; k < 4; k++)
       ObjectDelete(0, StringFormat("GSPTRAIL_P%d", k));
 
-   Pt("GSPTRAIL_FOOT", LX, Y + H - 22,
-      active ? "Suivi automatique du stop, en profit" : "Algo trading desactive",
-      active ? C'150,166,188' : C'220,80,80', 8);
+   Pt("GSPTRAIL_FOOT", LX, Y + H - 54,
+      !active ? "Algo trading desactive"
+              : (gTrailOn ? "Suivi actif - en profit seulement" : "Suivi SUSPENDU"),
+      !active ? C'220,80,80' : (gTrailOn ? C'150,166,188' : C'255,170,60'), 8);
+
+   string btn = "GSPTRAIL_BTN";
+   if(ObjectFind(0, btn) < 0)
+     {
+      ObjectCreate(0, btn, OBJ_BUTTON, 0, 0, 0);
+      ObjectSetInteger(0, btn, OBJPROP_CORNER, CORNER_LEFT_UPPER);
+      ObjectSetInteger(0, btn, OBJPROP_XSIZE, 130);
+      ObjectSetInteger(0, btn, OBJPROP_YSIZE, 24);
+      ObjectSetInteger(0, btn, OBJPROP_FONTSIZE, 9);
+      ObjectSetString(0, btn, OBJPROP_FONT, "Segoe UI");
+      ObjectSetInteger(0, btn, OBJPROP_BORDER_COLOR, C'56,88,134');
+      ObjectSetInteger(0, btn, OBJPROP_SELECTABLE, false);
+      ObjectSetInteger(0, btn, OBJPROP_HIDDEN, true);
+     }
+   ObjectSetInteger(0, btn, OBJPROP_XDISTANCE, LX);
+   ObjectSetInteger(0, btn, OBJPROP_YDISTANCE, Y + H - 34);
+   ObjectSetString(0, btn, OBJPROP_TEXT, gTrailOn ? "TRAIL ACTIF" : "TRAIL COUPE");
+   ObjectSetInteger(0, btn, OBJPROP_BGCOLOR, gTrailOn ? C'28,72,52' : C'90,32,32');
+   ObjectSetInteger(0, btn, OBJPROP_COLOR, clrWhite);
+   ObjectSetInteger(0, btn, OBJPROP_STATE, false);
   }
 
 //+------------------------------------------------------------------+
@@ -354,6 +378,7 @@ void Diag(const ulong ticket, const double moved, const double lvl, const string
 //+------------------------------------------------------------------+
 void ManageAll()
   {
+   if(!gTrailOn) return;
    double atrV = AtrValue();
 
    for(int i = PositionsTotal() - 1; i >= 0; i--)
@@ -439,6 +464,17 @@ void ManageAll()
    // 3. purge des tickets fermes
    for(int i = 0; i < GSPT_MAXT; i++)
       if(gUsed[i] && !PositionSelectByTicket(gTicket[i])) gUsed[i] = false;
+  }
+
+//+------------------------------------------------------------------+
+void OnChartEvent(const int id, const long &lparam, const double &dparam,
+                  const string &sparam)
+  {
+   if(id != CHARTEVENT_OBJECT_CLICK) return;
+   if(sparam != "GSPTRAIL_BTN") return;
+   gTrailOn = !gTrailOn;
+   PrintFormat("GoldSniperTrail : suivi %s", gTrailOn ? "ACTIVE" : "COUPE");
+   Draw();
   }
 
 //+------------------------------------------------------------------+
