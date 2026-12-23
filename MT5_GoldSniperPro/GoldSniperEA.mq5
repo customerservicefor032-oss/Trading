@@ -72,6 +72,7 @@ input group             "Execution"
 input double            InpLots              = 0.01;
 input bool              InpDemoOnly          = false;   // false = autorise le reel
 input int               InpMaxTradesPerDay   = 3;       // 0 = illimite
+input bool              InpShowPanel         = true;   // panneau visible au demarrage
 input double            InpMaxDailyLossUsd   = 20.0;    // 0 = illimite
 input double            InpPartialAtR        = 1.0;     // 0 = pas de TP partiel
 input double            InpPartialPct        = 50.0;    // % ferme au seuil
@@ -165,8 +166,35 @@ struct Decision
   };
 
 //+------------------------------------------------------------------+
+bool gPanelVisible = true;
+bool gPanelDrawn   = false;
+
+void UpdateToggleButton()
+  {
+   string name = "GSPEA_Toggle";
+   int chartW = (int)ChartGetInteger(0, CHART_WIDTH_IN_PIXELS);
+   if(ObjectFind(0, name) < 0)
+     {
+      ObjectCreate(0, name, OBJ_BUTTON, 0, 0, 0);
+      ObjectSetInteger(0, name, OBJPROP_CORNER, CORNER_RIGHT_UPPER);
+      ObjectSetInteger(0, name, OBJPROP_XSIZE, 108);
+      ObjectSetInteger(0, name, OBJPROP_YSIZE, 22);
+      ObjectSetInteger(0, name, OBJPROP_BGCOLOR, C'32,42,58');
+      ObjectSetInteger(0, name, OBJPROP_BORDER_COLOR, C'56,88,134');
+      ObjectSetInteger(0, name, OBJPROP_COLOR, clrWhite);
+      ObjectSetInteger(0, name, OBJPROP_FONTSIZE, 9);
+      ObjectSetInteger(0, name, OBJPROP_SELECTABLE, false);
+      ObjectSetInteger(0, name, OBJPROP_HIDDEN, true);
+      ObjectSetString(0, name, OBJPROP_FONT, "Segoe UI");
+     }
+   ObjectSetInteger(0, name, OBJPROP_XDISTANCE, chartW - 118);
+   ObjectSetInteger(0, name, OBJPROP_YDISTANCE, 4);
+   ObjectSetString(0, name, OBJPROP_TEXT, gPanelVisible ? "MASQUER EA" : "AFFICHER EA");
+  }
+
 int OnInit()
   {
+   gPanelVisible = InpShowPanel;
    if(InpMode == GS_M5)
      {
       tfEntry   = PERIOD_M5;
@@ -981,6 +1009,18 @@ bool FindPosition(int &dir, double &vol, double &openPrice, double &sl, double &
 
 void DrawEaPanel()
   {
+   UpdateToggleButton();
+   if(!gPanelVisible)
+     {
+      if(gPanelDrawn)
+        {
+         ObjectsDeleteAll(0, "GoldSniperEA_");
+         gPanelDrawn = false;
+         ChartRedraw();
+        }
+      return;
+     }
+   gPanelDrawn = true;
    const int W = 420;
    const int H = 330;
    const int Y = 30;
@@ -1263,3 +1303,14 @@ void OnTick()
    if(InpAlertPush) SendNotification(msg);
   }
 //+------------------------------------------------------------------+
+
+
+void OnChartEvent(const int id, const long &lparam, const double &dparam, const string &sparam)
+  {
+   if(id != CHARTEVENT_OBJECT_CLICK) return;
+   if(sparam != "GSPEA_Toggle") return;
+   gPanelVisible = !gPanelVisible;
+   ObjectSetInteger(0, sparam, OBJPROP_STATE, false);
+   DrawEaPanel();
+   ChartRedraw();
+  }
