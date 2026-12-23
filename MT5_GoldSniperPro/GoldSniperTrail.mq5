@@ -6,7 +6,7 @@
 //|  Graphique : 2e fenetre XAUUSD (1 seul EA par graphique)         |
 //+------------------------------------------------------------------+
 #property copyright "GoldSniperPro"
-#property version   "1.60"
+#property version   "1.70"
 
 enum ENUM_TRAIL_UNIT
   {
@@ -17,7 +17,7 @@ enum ENUM_TRAIL_UNIT
 input ENUM_TRAIL_UNIT InpUnit        = TRAIL_USD;   // Unite de la distance
 input double          InpAtrMult     = 1.5;         // Distance en ATR (M15)
 input double          InpUsdDist     = 0.50;        // Ecart en USD derriere le prix
-input double          InpStartProfit = 0.20;        // Demarre a +X USD
+input double          InpStartMoved  = 0.20;        // Demarre a +X de PRIX (pas de compte)
 input double          InpStepUsd     = 0.05;        // Pas minimum
 input int             InpAtrPeriod   = 14;          // Periode ATR
 input bool            InpBreakEven   = true;        // Break-even d'abord
@@ -169,7 +169,7 @@ void DrawPanel()
          StringFormat("Ecart %.2f$ | mini %.2f$ | spread %.2f$", gap, mini, sprd),
          (gap >= mini) ? C'150,166,188' : C'255,170,60', 8);
    Label("GSPTRAIL_E", 10, 78,
-         StringFormat("Seuil +%.2f$ | pas %.2f$", InpStartProfit, InpStepUsd),
+         StringFormat("Seuil +%.2f prix | pas %.2f$", InpStartMoved, InpStepUsd),
          C'150,166,188', 8);
 
    int y = 98;
@@ -288,13 +288,13 @@ void CloseNow(const ulong ticket, const string sym, const double vol, const bool
   }
 
 //+------------------------------------------------------------------+
-void Diag(const ulong ticket, const double profit, const double lvl, const string why)
+void Diag(const ulong ticket, const double moved, const double lvl, const string why)
   {
    if(!InpVerbose) return;
    if(TimeCurrent() - gLogTime < 10) return;
    gLogTime = TimeCurrent();
-   PrintFormat("GoldSniperTrail #%I64u profit %.2f niveau %.2f -> %s",
-               ticket, profit, lvl, why);
+   PrintFormat("GoldSniperTrail #%I64u deplacement %.2f niveau %.2f -> %s",
+               ticket, moved, lvl, why);
   }
 
 //+------------------------------------------------------------------+
@@ -310,7 +310,6 @@ void ManageAll()
       string sym = PositionGetString(POSITION_SYMBOL);
       if(!Managed(sym, (long)PositionGetInteger(POSITION_MAGIC))) continue;
 
-      double profit = PositionGetDouble(POSITION_PROFIT);
       bool   isBuy  = ((ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
       double open   = PositionGetDouble(POSITION_PRICE_OPEN);
       double sl     = PositionGetDouble(POSITION_SL);
@@ -320,10 +319,12 @@ void ManageAll()
       double ask    = SymbolInfoDouble(sym, SYMBOL_ASK);
       if(bid <= 0 || ask <= 0 || vol <= 0) continue;
 
-      double lvl = LevelGet(ticket);
+      // deplacement en PRIX : identique sur compte standard ou cent
+      double moved = isBuy ? (bid - open) : (open - ask);
+      double lvl   = LevelGet(ticket);
 
       // 1. fermeture de securite si le niveau a ete traverse
-      if(InpHardClose && lvl > 0 && profit > 0)
+      if(InpHardClose && lvl > 0 && moved > 0)
         {
          bool crossed = isBuy ? (bid <= lvl) : (ask >= lvl);
          if(crossed)
@@ -335,9 +336,9 @@ void ManageAll()
         }
 
       // 2. le trailing ne demarre qu'en profit
-      if(profit < InpStartProfit)
+      if(moved < InpStartMoved)
         {
-         Diag(ticket, profit, lvl, StringFormat("ATTENTE profit < seuil %.2f", InpStartProfit));
+         Diag(ticket, moved, lvl, StringFormat("ATTENTE deplacement %.2f < seuil %.2f", moved, InpStartMoved));
          continue;
         }
 
@@ -378,7 +379,7 @@ void ManageAll()
          ModifyStop(ticket, sym, want, tp);
         }
       else
-         Diag(ticket, profit, lvl, StringFormat("PAS DE GAIN want %.2f (mini %.2f)", want, minD));
+         Diag(ticket, moved, lvl, StringFormat("PAS DE GAIN want %.2f (mini %.2f)", want, minD));
      }
 
    // 3. purge des tickets fermes
