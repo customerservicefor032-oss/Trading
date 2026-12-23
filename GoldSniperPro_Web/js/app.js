@@ -1506,7 +1506,7 @@ function renderNews() {
   const box = el('news');
   if (!box) return;
   const nowSeconds = Math.floor(Date.now() / 1000);
-  const events = upcomingEvents(nowSeconds, 4);
+  const events = upcomingEvents(nowSeconds, 8);
   const active = blackoutAt(nowSeconds, state.settings.newsWindow ?? 30);
   box.innerHTML = [
     ...events.map((event) =>
