@@ -6,7 +6,7 @@
 //|  Graphique : 2e fenetre XAUUSD (1 seul EA par graphique)         |
 //+------------------------------------------------------------------+
 #property copyright "GoldSniperPro"
-#property version   "1.80"
+#property version   "1.91"
 
 enum ENUM_TRAIL_UNIT
   {
@@ -53,6 +53,7 @@ void OnDeinit(const int reason)
   {
    if(hAtr != INVALID_HANDLE) IndicatorRelease(hAtr);
    ObjectsDeleteAll(0, "GSPTRAIL_");
+   ObjectsDeleteAll(0, "GSLINE_");
    ChartRedraw();
   }
 
@@ -126,53 +127,98 @@ int CountManaged()
   }
 
 //+------------------------------------------------------------------+
-void Label(const string name, const int x, const int y, const string txt,
-           const color clr, const int size)
+//+------------------------------------------------------------------+
+void Pt(const string name, const int x, const int y, const string text,
+        const color clr, const int size)
   {
    if(ObjectFind(0, name) < 0)
      {
       ObjectCreate(0, name, OBJ_LABEL, 0, 0, 0);
       ObjectSetInteger(0, name, OBJPROP_CORNER, CORNER_LEFT_UPPER);
+      ObjectSetInteger(0, name, OBJPROP_ANCHOR, ANCHOR_LEFT_UPPER);
       ObjectSetInteger(0, name, OBJPROP_SELECTABLE, false);
       ObjectSetInteger(0, name, OBJPROP_HIDDEN, true);
+      ObjectSetInteger(0, name, OBJPROP_BACK, false);
       ObjectSetString(0, name, OBJPROP_FONT, "Segoe UI");
+      ObjectSetInteger(0, name, OBJPROP_FONTSIZE, size);
      }
    ObjectSetInteger(0, name, OBJPROP_XDISTANCE, x);
    ObjectSetInteger(0, name, OBJPROP_YDISTANCE, y);
-   ObjectSetInteger(0, name, OBJPROP_FONTSIZE, size);
    ObjectSetInteger(0, name, OBJPROP_COLOR, clr);
-   ObjectSetString(0, name, OBJPROP_TEXT, txt);
+   ObjectSetString(0, name, OBJPROP_TEXT, text);
+  }
+
+//+------------------------------------------------------------------+
+void Bg(const string name, const int x, const int y, const int w, const int h,
+        const color bg, const color border)
+  {
+   if(ObjectFind(0, name) < 0)
+     {
+      ObjectCreate(0, name, OBJ_RECTANGLE_LABEL, 0, 0, 0);
+      ObjectSetInteger(0, name, OBJPROP_CORNER, CORNER_LEFT_UPPER);
+      ObjectSetInteger(0, name, OBJPROP_SELECTABLE, false);
+      ObjectSetInteger(0, name, OBJPROP_HIDDEN, true);
+      ObjectSetInteger(0, name, OBJPROP_BACK, false);
+      ObjectSetInteger(0, name, OBJPROP_BORDER_TYPE, BORDER_FLAT);
+     }
+   ObjectSetInteger(0, name, OBJPROP_XDISTANCE, x);
+   ObjectSetInteger(0, name, OBJPROP_YDISTANCE, y);
+   ObjectSetInteger(0, name, OBJPROP_XSIZE, (long)w);
+   ObjectSetInteger(0, name, OBJPROP_YSIZE, (long)h);
+   ObjectSetInteger(0, name, OBJPROP_BGCOLOR, bg);
+   ObjectSetInteger(0, name, OBJPROP_COLOR, border);
   }
 
 //+------------------------------------------------------------------+
 void DrawPanel()
   {
-   if(!InpShowPanel) return;
-   bool algoOk = (TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) != 0) &&
-                 (MQLInfoInteger(MQL_TRADE_ALLOWED) != 0);
-   int n = CountManaged();
+   if(!InpShowPanel)
+     {
+      ObjectsDeleteAll(0, "GSPTRAIL_");
+      return;
+     }
+   bool termOk = (TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) != 0);
+   bool eaOk   = (MQLInfoInteger(MQL_TRADE_ALLOWED) != 0);
+   bool demo   = (AccountInfoInteger(ACCOUNT_TRADE_MODE) == ACCOUNT_TRADE_MODE_DEMO);
+   bool active = (termOk && eaOk);
+   int  n      = CountManaged();
 
-   Label("GSPTRAIL_T", 10, 8, "GOLDSNIPER TRAIL", clrWhite, 10);
-   Label("GSPTRAIL_S", 10, 26,
-         algoOk ? "ACTIF" : "ALGO TRADING DESACTIVE",
-         algoOk ? C'70,200,110' : C'220,80,80', 9);
-   Label("GSPTRAIL_N", 10, 44,
-         StringFormat("%d position(s) - fermeture %s", n,
-                      InpHardClose ? "AUTO (profit)" : "BROKER"),
-         (n > 0) ? C'255,170,60' : C'150,166,188', 9);
+   const int W = 340;
+   const int H = 240;
+   const int Y = 30;
+   int chartW = (int)ChartGetInteger(0, CHART_WIDTH_IN_PIXELS);
+   int X = chartW - W - 20;
+   if(X < 20) X = 20;
+   const int LX = X + 14;
+
+   Bg("GSPTRAIL_BG", X, Y, W, H, C'17,27,45', C'56,88,134');
+
+   Pt("GSPTRAIL_T", LX, Y + 14, "GOLD SNIPER TRAIL", clrWhite, 10);
+   Pt("GSPTRAIL_S", X + W - 104, Y + 14,
+      active ? (demo ? "ACTIF DEMO" : "ACTIF REEL") : "INACTIF",
+      active ? (demo ? C'70,200,110' : C'230,170,60') : C'220,80,80', 9);
+
+   Pt("GSPTRAIL_C", LX, Y + 42,
+      StringFormat("Compte : %s", demo ? "DEMO" : "REEL"),
+      demo ? C'70,200,110' : C'226,176,88', 9);
+
    double pt   = SymbolInfoDouble(_Symbol, SYMBOL_POINT);
    double gap  = (InpUnit == TRAIL_USD) ? InpUsdDist : InpAtrMult * AtrValue();
    double mini = MathMax((double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL),
                          (double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_FREEZE_LEVEL)) * pt;
    double sprd = (double)SymbolInfoInteger(_Symbol, SYMBOL_SPREAD) * pt;
-   Label("GSPTRAIL_D", 10, 62,
-         StringFormat("Ecart %.2f$ | mini %.2f$ | spread %.2f$", gap, mini, sprd),
-         (gap >= mini) ? C'150,166,188' : C'255,170,60', 8);
-   Label("GSPTRAIL_E", 10, 78,
-         StringFormat("Seuil +%.2f prix | pas %.2f$", InpStartMoved, InpStepUsd),
-         C'150,166,188', 8);
 
-   int y = 98;
+   Pt("GSPTRAIL_D", LX, Y + 64,
+      StringFormat("Ecart %.2f  |  mini %.2f  |  spread %.2f", gap, mini, sprd),
+      (gap >= mini) ? C'150,166,188' : C'255,170,60', 9);
+   Pt("GSPTRAIL_E", LX, Y + 84,
+      StringFormat("Seuil +%.2f  |  pas %.2f", InpStartMoved, InpStepUsd),
+      C'150,166,188', 9);
+   Pt("GSPTRAIL_F", LX, Y + 104,
+      StringFormat("%d position(s)  |  fermeture %s", n, InpHardClose ? "AUTO" : "BROKER"),
+      (n > 0) ? C'255,170,60' : C'150,166,188', 9);
+
+   int y = Y + 134;
    int shown = 0;
    for(int i = PositionsTotal() - 1; i >= 0 && shown < 4; i--)
      {
@@ -183,21 +229,29 @@ void DrawPanel()
       double profit = PositionGetDouble(POSITION_PROFIT);
       double sl     = PositionGetDouble(POSITION_SL);
       double lvl    = LevelGet(ticket);
-      Label(StringFormat("GSPTRAIL_P%d", shown), 10, y,
-            StringFormat("#%I64u %+.2f$ SL %.2f%s", ticket, profit, sl,
-                         (lvl > 0) ? " *" : ""),
-            (profit >= 0) ? C'70,200,110' : C'220,80,80', 8);
-      y += 16;
+      Pt(StringFormat("GSPTRAIL_P%d", shown), LX, y,
+         StringFormat("#%I64u  %+.2f  SL %.2f%s", ticket, profit, sl,
+                      (lvl > 0) ? "  suit" : ""),
+         (profit >= 0) ? C'70,200,110' : C'220,80,80', 9);
+      y += 20;
       shown++;
      }
    for(int k = shown; k < 4; k++)
       ObjectDelete(0, StringFormat("GSPTRAIL_P%d", k));
+
+   Pt("GSPTRAIL_FOOT", LX, Y + H - 22,
+      active ? "Suivi automatique du stop, en profit" : "Algo trading desactive",
+      active ? C'150,166,188' : C'220,80,80', 8);
   }
 
 //+------------------------------------------------------------------+
 void DrawLines()
   {
-   if(!InpShowLines) return;
+   if(!InpShowLines)
+     {
+      ObjectsDeleteAll(0, "GSLINE_");
+      return;
+     }
    for(int i = PositionsTotal() - 1; i >= 0; i--)
      {
       ulong ticket = PositionGetTicket(i);
@@ -209,7 +263,7 @@ void DrawLines()
       double show = (lvl > 0) ? lvl : sl;
       if(show <= 0) continue;
       double profit = PositionGetDouble(POSITION_PROFIT);
-      string name = "GSPTRAIL_SL_" + IntegerToString((long)ticket);
+      string name = "GSLINE_" + IntegerToString((long)ticket);
       if(ObjectFind(0, name) < 0)
         {
          ObjectCreate(0, name, OBJ_HLINE, 0, 0, show);
@@ -228,8 +282,8 @@ void DrawLines()
    for(int k = ObjectsTotal(0, 0, OBJ_HLINE) - 1; k >= 0; k--)
      {
       string nm = ObjectName(0, k, 0, OBJ_HLINE);
-      if(StringFind(nm, "GSPTRAIL_SL_") != 0) continue;
-      ulong tk = (ulong)StringToInteger(StringSubstr(nm, 12));
+      if(StringFind(nm, "GSLINE_") != 0) continue;
+      ulong tk = (ulong)StringToInteger(StringSubstr(nm, 7));
       if(!PositionSelectByTicket(tk)) ObjectDelete(0, nm);
      }
   }
