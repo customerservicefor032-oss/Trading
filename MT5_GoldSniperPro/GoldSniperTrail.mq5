@@ -6,7 +6,7 @@
 //|  Graphique : 2e fenetre XAUUSD (1 seul EA par graphique)         |
 //+------------------------------------------------------------------+
 #property copyright "GoldSniperPro"
-#property version   "1.50"
+#property version   "1.60"
 
 enum ENUM_TRAIL_UNIT
   {
@@ -26,12 +26,14 @@ input long            InpMagic       = 0;           // 0 = toutes
 input bool            InpAllSymbols  = false;       // Toutes les paires
 input bool            InpShowPanel   = true;        // Panneau
 input bool            InpShowLines   = true;        // Lignes SL
+input bool            InpVerbose     = true;        // Journal : pourquoi ca ne bouge pas
 
 #define GSPT_MAXT 64
 
 int      hAtr     = INVALID_HANDLE;
 datetime lastDraw = 0;
 
+datetime gLogTime = 0;
 ulong  gTicket[GSPT_MAXT];
 double gLevel[GSPT_MAXT];
 bool   gUsed[GSPT_MAXT];
@@ -164,10 +166,13 @@ void DrawPanel()
                          (double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_FREEZE_LEVEL)) * pt;
    double sprd = (double)SymbolInfoInteger(_Symbol, SYMBOL_SPREAD) * pt;
    Label("GSPTRAIL_D", 10, 62,
-         StringFormat("Ecart %.2f$ | mini broker %.2f$ | spread %.2f$", gap, mini, sprd),
+         StringFormat("Ecart %.2f$ | mini %.2f$ | spread %.2f$", gap, mini, sprd),
          (gap >= mini) ? C'150,166,188' : C'255,170,60', 8);
+   Label("GSPTRAIL_E", 10, 78,
+         StringFormat("Seuil +%.2f$ | pas %.2f$", InpStartProfit, InpStepUsd),
+         C'150,166,188', 8);
 
-   int y = 80;
+   int y = 98;
    int shown = 0;
    for(int i = PositionsTotal() - 1; i >= 0 && shown < 4; i--)
      {
@@ -283,6 +288,16 @@ void CloseNow(const ulong ticket, const string sym, const double vol, const bool
   }
 
 //+------------------------------------------------------------------+
+void Diag(const ulong ticket, const double profit, const double lvl, const string why)
+  {
+   if(!InpVerbose) return;
+   if(TimeCurrent() - gLogTime < 10) return;
+   gLogTime = TimeCurrent();
+   PrintFormat("GoldSniperTrail #%I64u profit %.2f niveau %.2f -> %s",
+               ticket, profit, lvl, why);
+  }
+
+//+------------------------------------------------------------------+
 void ManageAll()
   {
    double atrV = AtrValue();
@@ -320,7 +335,11 @@ void ManageAll()
         }
 
       // 2. le trailing ne demarre qu'en profit
-      if(profit < InpStartProfit) continue;
+      if(profit < InpStartProfit)
+        {
+         Diag(ticket, profit, lvl, StringFormat("ATTENTE profit < seuil %.2f", InpStartProfit));
+         continue;
+        }
 
       if(InpBreakEven)
         {
@@ -358,6 +377,8 @@ void ManageAll()
          LevelSet(ticket, want);
          ModifyStop(ticket, sym, want, tp);
         }
+      else
+         Diag(ticket, profit, lvl, StringFormat("PAS DE GAIN want %.2f (mini %.2f)", want, minD));
      }
 
    // 3. purge des tickets fermes
