@@ -156,7 +156,7 @@ void DrawPanel()
          algoOk ? C'70,200,110' : C'220,80,80', 9);
    Label("GSPTRAIL_N", 10, 44,
          StringFormat("%d position(s) - fermeture %s", n,
-                      InpHardClose ? "AUTO" : "BROKER"),
+                      InpHardClose ? "AUTO (profit)" : "BROKER"),
          (n > 0) ? C'255,170,60' : C'150,166,188', 9);
 
    int y = 62;
@@ -300,7 +300,7 @@ void ManageAll()
       double lvl = LevelGet(ticket);
 
       // 1. fermeture de securite si le niveau a ete traverse
-      if(InpHardClose && lvl > 0)
+      if(InpHardClose && lvl > 0 && profit > 0)
         {
          bool crossed = isBuy ? (bid <= lvl) : (ask >= lvl);
          if(crossed)
@@ -332,6 +332,9 @@ void ManageAll()
       if(dist <= 0) continue;
 
       double want   = isBuy ? (bid - dist) : (ask + dist);
+      // le niveau ne descend jamais sous l'entree : securite = profit seulement
+      if(isBuy  && want < open) want = open;
+      if(!isBuy && want > open) want = open;
       double point  = SymbolInfoDouble(sym, SYMBOL_POINT);
       double stops  = (double)SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL) * point;
       bool   room   = isBuy ? ((bid - want) >= stops) : ((want - ask) >= stops);
@@ -341,7 +344,7 @@ void ManageAll()
       if(better && room)
         {
          LevelSet(ticket, want);
-         if(!ModifyStop(ticket, sym, want, tp) && InpHardClose)
+         if(!ModifyStop(ticket, sym, want, tp) && InpHardClose && profit > 0)
            {
             // le broker refuse la modification : on ne laisse pas courir
             CloseNow(ticket, sym, vol, isBuy);
