@@ -419,3 +419,14 @@ nav button {
   cursor: pointer;
 }
 nav button.active { color: var(--blue); font-weight: 700; }
+
+/* Mode paysage : graphique large et haut */
+@media (orientation: landscape) and (min-width: 700px) {
+  main {
+    max-width: 1100px;
+  }
+  #chart {
+    height: 58vh;
+    min-height: 260px;
+  }
+}

@@ -1257,7 +1257,7 @@ function drawSignalOverlay(ctx, { candles, slot, y, width, min, max }) {
 function drawCandles(canvas, candles, livePrice = null) {
   const ratio = window.devicePixelRatio || 1;
   const width = canvas.clientWidth || 320;
-  const height = 240;
+  const height = canvas.clientHeight || 240;
   if (canvas.width !== width * ratio || canvas.height !== height * ratio) {
     canvas.width = width * ratio;
     canvas.height = height * ratio;
