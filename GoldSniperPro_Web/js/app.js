@@ -695,17 +695,20 @@ function renderDecision() {
       </article>`;
     return;
   }
-  const scalp = state.analysis.M5_SCALPING;
-  const dirLine = scalp && scalp.direction !== 'NEUTRE'
+  const scalp = state.analysis[state.mode] || state.analysis.M5_SCALPING;
+  const scalpLabel = (scalp && scalp.mode && scalp.mode.entryLabel) || 'M5';
+  const showDir = Boolean(scalp && scalp.direction !== 'NEUTRE' && scalp.state !== 'ATTENDRE');
+  const potential = Boolean(scalp && scalp.state === 'POTENTIEL');
+  const dirLine = showDir
     ? `<div class="direction ${scalp.direction === 'BUY' ? 'buy' : 'sell'}" style="margin:10px 0 0">
-         <strong>${scalp.direction}</strong>
-         <span>Analyse M5 ${scalp.state.toLowerCase()} · score ${scalp.score}/100</span>
+         <strong>${scalp.direction}${potential ? ' potentiel' : ''}</strong>
+         <span>${potential ? 'Non confirmé — ne pas entrer' : 'Confirmé'} · score ${scalp.score}/100</span>
        </div>`
     : '';
   box.innerHTML = `
     <article class="card">
       <div class="card-head">
-        <h3>AUCUN SIGNAL M5</h3>
+        <h3>AUCUN SIGNAL ${scalpLabel}</h3>
         <span class="badge warn">${decision.code || 'ATTENTE'}</span>
       </div>
       <ul class="reasons">${(decision.reasons || []).map((r) => `<li>${r}</li>`).join('')}</ul>
