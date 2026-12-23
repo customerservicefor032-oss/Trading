@@ -1,7 +1,7 @@
 import { trailingStop } from './trailing.js';
 import { DerivClient, GOLD_SYMBOL } from './deriv.js';
 import { DEFAULT_SETTINGS, ema, evaluate, fmt, planPosition } from './engine.js';
-import { blackoutAt, formatCountdown, upcomingEvents } from './news.js';
+import { blackoutAt, formatCountdown, stampMada, upcomingEvents } from './news.js';
 import { divergenceFor, manageSignal, replay } from './stats.js';
 import { SESSIONS, nyDayKey, nyLabel, sessionOf } from './session.js';
 import { buildAlert, shouldAlert } from './alerts.js';
@@ -1506,13 +1506,13 @@ function renderNews() {
   const box = el('news');
   if (!box) return;
   const nowSeconds = Math.floor(Date.now() / 1000);
-  const events = upcomingEvents(nowSeconds, 2);
+  const events = upcomingEvents(nowSeconds, 4);
   const active = blackoutAt(nowSeconds, state.settings.newsWindow ?? 30);
   box.innerHTML = [
     ...events.map((event) =>
       row(
         `${event.label}`,
-        `${stamp(event.epochSeconds)} · ${formatCountdown(event.epochSeconds - nowSeconds)}`,
+        `${stampMada(event.epochSeconds)} · ${formatCountdown(event.epochSeconds - nowSeconds)}`,
       ),
     ),
     active
