@@ -956,6 +956,22 @@ int OnCalculate(const int rates_total, const int prev_calculated,
       BosLine("GSPBOS_SWL_" + id, t1 - PeriodSeconds(tfEntry) * 20, d.swingLow,
               t2, d.swingLow, C'120,150,190', STYLE_DASHDOT, 1);
 
+   // alertes : les parametres InpAlert* existaient sans aucun appel
+   if(InpAlertPopup || InpAlertSound || InpAlertPush)
+     {
+      if(d.confirmed || InpAlertOnPotential)
+        {
+         string what = (d.chochUp || d.chochDown) ? "CHOCH" : "BOS";
+         string amsg = StringFormat("GoldSniperBOS - %s %s XAUUSD\nEntree %.2f - SL %.2f - TP %.2f\nScore %d%s",
+                                   (d.dir > 0 ? "BUY" : "SELL"), what,
+                                   d.lv.entry, d.lv.stop, d.lv.tp3,
+                                   (int)d.score, d.confirmed ? "" : " (potentiel)");
+         if(InpAlertPopup) Alert(amsg);
+         if(InpAlertSound) PlaySound(InpSoundFile);
+         if(InpAlertPush) SendNotification(amsg);
+        }
+     }
+
    ChartRedraw();
    return rates_total;
   }

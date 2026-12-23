@@ -83,6 +83,8 @@ input bool              InpAlertPopup        = true;
 input bool              InpAlertSound        = true;
 input bool              InpAlertPush         = false;
 input bool              InpAlertOnPotential  = false;
+input bool              InpNewsGuard         = true;   // silence autour des annonces USD
+input int               InpNewsWindowMin     = 30;     // minutes avant et apres
 input bool              InpVerbose           = false;   // ecrire l'etat dans le Journal   // alerte aussi sur POTENTIEL
 input string            InpSoundFile         = "alert.wav";
 
@@ -1176,6 +1178,33 @@ void DrawLiveSignal(const Decision &d)
   }
 
 //+------------------------------------------------------------------+
+string NewsBlockLabel()
+  {
+   static string   cached    = "";
+   static datetime scannedAt = 0;
+   if(!InpNewsGuard) return "";
+   datetime cnow = TimeCurrent();
+   if(cnow - scannedAt < 30) return cached;
+   scannedAt = cnow;
+   cached = "";
+   long win = (long)InpNewsWindowMin * 60;
+   MqlCalendarValue vals[];
+   int n = CalendarValueHistory(vals, cnow - win, cnow + win, NULL, "USD");
+   for(int i = 0; i < n; i++)
+     {
+      MqlCalendarEvent ev;
+      if(!CalendarEventById(vals[i].event_id, ev)) continue;
+      if(ev.importance != CALENDAR_IMPORTANCE_HIGH) continue;
+      long diff = (long)vals[i].time - (long)cnow;
+      if(diff > -win && diff < win)
+        {
+         cached = ev.name;
+         break;
+        }
+     }
+   return cached;
+  }
+
 int OnCalculate(const int rates_total,
                 const int prev_calculated,
                 const datetime &time[],
@@ -1257,6 +1286,12 @@ int OnCalculate(const int rates_total,
    if(d.confirmed && gateH4 && lastAlertBar != barTime)
      {
       lastAlertBar = barTime;
+      string newsName = NewsBlockLabel();
+      if(newsName != "")
+        {
+         PrintFormat("GoldSniperPro : alerte retenue, annonce USD %s (+/- %d min).", newsName, InpNewsWindowMin);
+         return rates_total;
+        }
       string h4n = (d.h4Trend > 0) ? "haussier" : ((d.h4Trend < 0) ? "baissier" : "neutre");
       string msg = StringFormat("GoldSniperPro - %s XAUUSD\nScore %d - entree %.2f - SL %.2f\nTP1 %.2f - TP2 %.2f\nH4 %s%s",
                                 d.dir > 0 ? "BUY" : "SELL", d.score,
