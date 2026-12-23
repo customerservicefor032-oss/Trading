@@ -53,6 +53,36 @@ const FOMC_DATES = [
   '2028-01-26',
 ];
 
+/** Dates officielles BEA (apps.bea.gov/API/signup/release_dates.json). */
+const BEA_EVENTS = [
+  { iso: '2026-12-23T13:30:00+00:00', label: 'Inflation PCE' },
+  { iso: '2026-12-23T13:30:00+00:00', label: 'PIB US (GDP)' },
+  { iso: '2027-01-28T13:30:00+00:00', label: 'Inflation PCE' },
+  { iso: '2027-01-28T13:30:00+00:00', label: 'PIB US (GDP)' },
+  { iso: '2027-02-25T13:30:00+00:00', label: 'Inflation PCE' },
+  { iso: '2027-02-25T13:30:00+00:00', label: 'PIB US (GDP)' },
+  { iso: '2027-03-31T12:30:00+00:00', label: 'Inflation PCE' },
+  { iso: '2027-03-31T12:30:00+00:00', label: 'PIB US (GDP)' },
+  { iso: '2027-04-29T12:30:00+00:00', label: 'Inflation PCE' },
+  { iso: '2027-04-29T12:30:00+00:00', label: 'PIB US (GDP)' },
+  { iso: '2027-05-27T12:30:00+00:00', label: 'Inflation PCE' },
+  { iso: '2027-05-27T12:30:00+00:00', label: 'PIB US (GDP)' },
+  { iso: '2027-06-25T12:30:00+00:00', label: 'Inflation PCE' },
+  { iso: '2027-06-25T12:30:00+00:00', label: 'PIB US (GDP)' },
+  { iso: '2027-07-29T12:30:00+00:00', label: 'Inflation PCE' },
+  { iso: '2027-07-29T12:30:00+00:00', label: 'PIB US (GDP)' },
+  { iso: '2027-08-25T12:30:00+00:00', label: 'Inflation PCE' },
+  { iso: '2027-08-25T12:30:00+00:00', label: 'PIB US (GDP)' },
+  { iso: '2027-09-30T12:30:00+00:00', label: 'Inflation PCE' },
+  { iso: '2027-09-30T12:30:00+00:00', label: 'PIB US (GDP)' },
+  { iso: '2027-10-28T12:30:00+00:00', label: 'Inflation PCE' },
+  { iso: '2027-10-28T12:30:00+00:00', label: 'PIB US (GDP)' },
+  { iso: '2027-11-24T13:30:00+00:00', label: 'Inflation PCE' },
+  { iso: '2027-11-24T13:30:00+00:00', label: 'PIB US (GDP)' },
+  { iso: '2027-12-22T13:30:00+00:00', label: 'Inflation PCE' },
+  { iso: '2027-12-22T13:30:00+00:00', label: 'PIB US (GDP)' },
+];
+
 export function upcomingEvents(fromEpochSeconds, count = 5) {
   const events = [];
   const from = new Date(fromEpochSeconds * 1000);
@@ -86,6 +116,15 @@ export function upcomingEvents(fromEpochSeconds, count = 5) {
       label: 'Chomage US (hebdo)',
       epochSeconds: etEpoch(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), 8, 30),
       impact: 'medium',
+    });
+  }
+
+  for (const item of BEA_EVENTS) {
+    events.push({
+      key: `bea-${item.iso}`,
+      label: item.label,
+      epochSeconds: Math.floor(Date.parse(item.iso) / 1000),
+      impact: 'high',
     });
   }
 
