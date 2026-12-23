@@ -1506,19 +1506,48 @@ function renderNews() {
   const box = el('news');
   if (!box) return;
   const nowSeconds = Math.floor(Date.now() / 1000);
-  const events = upcomingEvents(nowSeconds, 8);
+  const showAll = state.newsAll === true;
+  const events = upcomingEvents(nowSeconds, showAll ? 80 : 8);
   const active = blackoutAt(nowSeconds, state.settings.newsWindow ?? 30);
-  box.innerHTML = [
-    ...events.map((event) =>
-      row(
-        `${event.label}`,
-        `${stampMada(event.epochSeconds)} · ${formatCountdown(event.epochSeconds - nowSeconds)}`,
-      ),
+  const soon = blackoutAt(nowSeconds, 60);
+  const parts = events.map((event) =>
+    row(
+      `${event.label}`,
+      `${stampMada(event.epochSeconds)} · ${formatCountdown(event.epochSeconds - nowSeconds)}`,
     ),
+  );
+  parts.push(
     active
       ? row('Fenêtre sensible', 'active · entrées déconseillées', 'bad')
       : row('Fenêtre sensible', 'aucune', 'ok'),
-  ].join('');
+  );
+  if (soon && !active) {
+    parts.push(
+      row('Pré-alerte', `${soon.label} · ${formatCountdown(soon.epochSeconds - nowSeconds)}`, 'warn'),
+    );
+  }
+  parts.push(
+    `<p class="tiny" style="margin:8px 0 0"><button id="news-more" class="link">${
+      showAll ? 'Voir moins' : 'Voir tout'
+    }</button></p>`,
+  );
+  box.innerHTML = parts.join('');
+  const more = el('news-more');
+  if (more) {
+    more.onclick = () => {
+      state.newsAll = !showAll;
+      renderNews();
+    };
+  }
+}
+
+function checkPreAlert() {
+  const nowSeconds = now();
+  const soon = blackoutAt(nowSeconds, 60);
+  if (!soon || state.lastPreAlert === soon.key) return;
+  state.lastPreAlert = soon.key;
+  announce(`Annonce ${soon.label} dans ${formatCountdown(soon.epochSeconds - nowSeconds)}. Evitez d'entrer.`);
+  toast(`Annonce ${soon.label} dans moins d'une heure.`, 'warn');
 }
 
 /** Dernier passage du robot, lu sur l'API publique GitHub (aucune clé nécessaire). */
@@ -1615,6 +1644,7 @@ async function enablePush() {
 function render() {
   renderHeader();
   renderNews();
+  checkPreAlert();
   if (state.tab === 'reglages') {
     renderPushState();
     renderDaily();

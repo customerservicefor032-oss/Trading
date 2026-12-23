@@ -73,6 +73,9 @@ input double            InpLots              = 0.01;
 input bool              InpDemoOnly          = false;   // false = autorise le reel
 input int               InpMaxTradesPerDay   = 3;       // 0 = illimite
 input double            InpMaxDailyLossUsd   = 20.0;    // 0 = illimite
+input double            InpPartialAtR        = 1.0;     // 0 = pas de TP partiel
+input double            InpPartialPct        = 50.0;    // % ferme au seuil
+input double            InpBreakevenAtR      = 1.0;     // 0 = pas de break-even
 input int               InpMagic             = 20261218;
 input int               InpSlippagePoints    = 30;
 
@@ -1061,8 +1064,80 @@ void DrawEaPanel()
   }
 
 //+------------------------------------------------------------------+
+void ManagePositions()
+  {
+   if(InpPartialAtR <= 0 && InpBreakevenAtR <= 0) return;
+   double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
+   double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
+   if(ask <= 0 || bid <= 0) return;
+   double minVol = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
+
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+     {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0) continue;
+      if(PositionGetString(POSITION_SYMBOL) != _Symbol) continue;
+      if((int)PositionGetInteger(POSITION_MAGIC) != InpMagic) continue;
+
+      long   type  = PositionGetInteger(POSITION_TYPE);
+      double open  = PositionGetDouble(POSITION_PRICE_OPEN);
+      double sl    = PositionGetDouble(POSITION_SL);
+      double tp    = PositionGetDouble(POSITION_TP);
+      double vol   = PositionGetDouble(POSITION_VOLUME);
+      if(sl <= 0 || vol <= 0) continue;
+      double risk = MathAbs(open - sl);
+      if(risk <= 0) continue;
+      bool   isBuy = (type == POSITION_TYPE_BUY);
+      double moved = isBuy ? (bid - open) : (open - ask);
+
+      if(InpBreakevenAtR > 0 && moved >= InpBreakevenAtR * risk)
+        {
+         bool need = isBuy ? (sl < open) : (sl > open);
+         if(need)
+           {
+            MqlTradeRequest r;
+            MqlTradeResult  rr;
+            ZeroMemory(r);
+            ZeroMemory(rr);
+            r.action   = TRADE_ACTION_SLTP;
+            r.symbol   = _Symbol;
+            r.position = ticket;
+            r.sl       = open;
+            r.tp       = tp;
+            if(OrderSend(r, rr))
+               PrintFormat("GoldSniperEA : break-even #%I64u a %.2f", ticket, open);
+           }
+        }
+
+      if(InpPartialAtR > 0 && moved >= InpPartialAtR * risk && vol >= InpLots - 0.0001)
+        {
+         double closeVol = NormalizeDouble(InpLots * InpPartialPct / 100.0, 2);
+         if(closeVol >= minVol && closeVol < vol)
+           {
+            MqlTradeRequest r;
+            MqlTradeResult  rr;
+            ZeroMemory(r);
+            ZeroMemory(rr);
+            r.action       = TRADE_ACTION_DEAL;
+            r.symbol       = _Symbol;
+            r.position     = ticket;
+            r.volume       = closeVol;
+            r.type         = isBuy ? ORDER_TYPE_SELL : ORDER_TYPE_BUY;
+            r.price        = isBuy ? bid : ask;
+            r.deviation    = InpSlippagePoints;
+            r.magic        = InpMagic;
+            r.comment      = "GoldSniperEA partiel";
+            r.type_filling = ORDER_FILLING_IOC;
+            if(OrderSend(r, rr))
+               PrintFormat("GoldSniperEA : TP partiel %.2f lot #%I64u a %.2f", closeVol, ticket, r.price);
+           }
+        }
+     }
+  }
+
 void OnTick()
   {
+   ManagePositions();
    datetime nowTick = TimeCurrent();
    if(nowTick - lastPanelTime >= 1)
      {
