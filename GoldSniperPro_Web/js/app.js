@@ -1122,6 +1122,86 @@ function overlaySignal() {
 }
 
 /** Flèches des signaux passés et lignes entrée / SL / TP du dernier signal. */
+
+function atrSeries(candles, period = 14) {
+  const tr = candles.map((c, i) => (i === 0
+    ? c.high - c.low
+    : Math.max(c.high - c.low, Math.abs(c.high - candles[i - 1].close), Math.abs(c.low - candles[i - 1].close))));
+  const out = new Array(candles.length).fill(null);
+  let sum = 0;
+  for (let i = 0; i < tr.length; i++) {
+    if (i < period) {
+      sum += tr[i];
+      if (i === period - 1) out[i] = sum / period;
+    } else {
+      out[i] = (out[i - 1] * (period - 1) + tr[i]) / period;
+    }
+  }
+  return out;
+}
+
+function classifySpike(candle, atr) {
+  const range = candle.high - candle.low;
+  if (!atr || range < 1.2) return null;
+  const ratio = range / atr;
+  if (ratio < 2.5) return null;
+  const body = Math.abs(candle.close - candle.open) / Math.max(range, 1e-9);
+  const up = candle.close >= candle.open;
+  const closePos = (candle.close - candle.low) / Math.max(range, 1e-9);
+  const ext = up ? closePos : 1 - closePos;
+  const score = Math.round(
+    Math.min(35, ratio * 12) + Math.min(20, body * 20) + Math.min(15, ext * 15),
+  );
+  if (score < 45) return null;
+  const kind = ratio >= 4 ? 'NEWS' : body >= 0.6 && ext >= 0.6 ? 'BREAKOUT' : body <= 0.4 ? 'SWEEP' : 'MOVE';
+  const color = kind === 'NEWS' ? '#e6aa3c' : kind === 'SWEEP' ? '#96aac8' : up ? '#159b69' : '#d94a55';
+  return { up, kind, color, score, ratio };
+}
+
+function drawSpikes(ctx, { candles, slot, y }) {
+  const atr = atrSeries(candles);
+  for (let i = 20; i < candles.length; i++) {
+    const spike = classifySpike(candles[i], atr[i]);
+    if (!spike) continue;
+    const candle = candles[i];
+    const x = i * slot + slot / 2;
+    const tip = spike.up ? y(candle.low) + 2 : y(candle.high) - 2;
+    const base = spike.up ? tip + 9 : tip - 9;
+    ctx.fillStyle = spike.color;
+    ctx.beginPath();
+    ctx.moveTo(x, tip);
+    ctx.lineTo(x - 4, base);
+    ctx.lineTo(x + 4, base);
+    ctx.closePath();
+    ctx.fill();
+  }
+}
+
+function drawBosZones(ctx, { levels, direction, width, y }) {
+  if (!levels) return;
+  const entry = levels.entry ?? ((levels.entryLow ?? 0) + (levels.entryHigh ?? 0)) / 2;
+  if (!entry) return;
+  const ye = y(entry);
+  const buy = direction === 'BUY';
+
+  if (levels.stopLoss != null) {
+    const ys = y(levels.stopLoss);
+    ctx.fillStyle = 'rgba(217,74,85,0.10)';
+    ctx.fillRect(0, Math.min(ys, ye), width, Math.abs(ys - ye));
+  }
+  if (levels.tp3 != null) {
+    const yt = y(levels.tp3);
+    ctx.fillStyle = 'rgba(21,155,105,0.10)';
+    ctx.fillRect(0, Math.min(yt, ye), width, Math.abs(yt - ye));
+  }
+  if (levels.entryLow != null && levels.entryHigh != null) {
+    const z1 = y(levels.entryHigh);
+    const z2 = y(levels.entryLow);
+    ctx.fillStyle = buy ? 'rgba(21,155,105,0.30)' : 'rgba(217,74,85,0.30)';
+    ctx.fillRect(width * 0.5, Math.min(z1, z2), width * 0.5, Math.max(2, Math.abs(z1 - z2)));
+  }
+}
+
 function drawSignalOverlay(ctx, { candles, slot, y, width, min, max }) {
   const indexOf = new Map(candles.map((c, i) => [c.epochSeconds, i]));
 
@@ -1145,6 +1225,7 @@ function drawSignalOverlay(ctx, { candles, slot, y, width, min, max }) {
   const signal = overlaySignal();
   if (!signal?.levels) return;
   const levels = signal.levels;
+  drawBosZones(ctx, { levels, direction: signal.direction, width, y });
   const lines = [
     { price: levels.stopLoss, color: OVERLAY_COLORS.stop, label: 'SL' },
     { price: levels.entry ?? (levels.entryLow + levels.entryHigh) / 2, color: OVERLAY_COLORS.entry, label: 'ENTRÉE', dash: [3, 3] },
@@ -1241,6 +1322,7 @@ function drawCandles(canvas, candles, livePrice = null) {
   line(ema(closes, 9), '#4d9bf0');
   line(ema(closes, 21), '#e0a83c');
   line(ema(closes, 50), '#a45ad6');
+  drawSpikes(ctx, { candles, slot, y });
   drawSignalOverlay(ctx, { candles, slot, y, width, height, min, max });
 
   if (livePrice != null && livePrice >= min && livePrice <= max) {
