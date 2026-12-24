@@ -16,7 +16,8 @@
 enum ENUM_GS_MODE
   {
    GS_M5  = 0,   // M5_SCALPING (stop 1.2 ATR)
-   GS_M15 = 1    // M15_SCALPING (stop 1.5 ATR)
+   GS_M15 = 1,   // M15_SCALPING (stop 1.5 ATR)
+   GS_M1  = 2    // M1_SCALPING (stop 1.0 ATR) - a valider en testeur
   };
 
 //--- parametres
@@ -55,6 +56,7 @@ input int               InpLookback          = 120;
 input int               InpMinCandles        = 60;
 
 input group             "Niveaux"
+input double            InpStopsAtrM1        = 1.0;
 input double            InpStopsAtrM5        = 1.2;
 input double            InpStopsAtrM15       = 1.5;
 input double            InpTp1R              = 1.0;
@@ -180,7 +182,14 @@ struct Decision
 //+------------------------------------------------------------------+
 int OnInit()
   {
-   if(InpMode == GS_M5)
+   if(InpMode == GS_M1)
+     {
+      tfEntry   = PERIOD_M1;
+      tfConfirm = PERIOD_M5;
+      tfContext = PERIOD_H1;
+      stopsAtr  = InpStopsAtrM1;
+     }
+   else if(InpMode == GS_M5)
      {
       tfEntry   = PERIOD_M5;
       tfConfirm = PERIOD_M15;
