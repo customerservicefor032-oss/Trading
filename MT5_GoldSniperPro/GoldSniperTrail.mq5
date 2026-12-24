@@ -6,7 +6,7 @@
 //|  Graphique : 2e fenetre XAUUSD (1 seul EA par graphique)         |
 //+------------------------------------------------------------------+
 #property copyright "GoldSniperPro"
-#property version   "2.00"
+#property version   "2.01"
 
 enum ENUM_TRAIL_UNIT
   {
@@ -358,7 +358,7 @@ void CloseNow(const ulong ticket, const string sym, const double vol, const bool
                           : SymbolInfoDouble(sym, SYMBOL_ASK);
    r.deviation    = 30;
    r.comment      = "GoldSniperTrail close";
-   r.type_filling = ORDER_FILLING_IOC;
+   r.type_filling = FillingMode(_Symbol);
    if(!OrderSend(r, rr))
       PrintFormat("GoldSniperTrail : FERMETURE refusee #%I64u retcode %d", ticket, rr.retcode);
    else
@@ -475,6 +475,15 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam,
    gTrailOn = !gTrailOn;
    PrintFormat("GoldSniperTrail : suivi %s", gTrailOn ? "ACTIVE" : "COUPE");
    Draw();
+  }
+
+//+------------------------------------------------------------------+
+ENUM_ORDER_TYPE_FILLING FillingMode(const string sym)
+  {
+   uint f = (uint)SymbolInfoInteger(sym, SYMBOL_FILLING_MODE);
+   if((f & SYMBOL_FILLING_FOK) != 0) return ORDER_FILLING_FOK;
+   if((f & SYMBOL_FILLING_IOC) != 0) return ORDER_FILLING_IOC;
+   return ORDER_FILLING_RETURN;
   }
 
 //+------------------------------------------------------------------+

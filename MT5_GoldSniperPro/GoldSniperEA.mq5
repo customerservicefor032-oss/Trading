@@ -1201,7 +1201,7 @@ void ManagePositions()
             r.deviation    = InpSlippagePoints;
             r.magic        = InpMagic;
             r.comment      = "GoldSniperEA partiel";
-            r.type_filling = ORDER_FILLING_IOC;
+            r.type_filling = FillingMode(_Symbol);
             if(OrderSend(r, rr))
                PrintFormat("GoldSniperEA : TP partiel %.2f lot #%I64u a %.2f", closeVol, ticket, r.price);
            }
@@ -1209,6 +1209,16 @@ void ManagePositions()
      }
   }
 
+//+------------------------------------------------------------------+
+ENUM_ORDER_TYPE_FILLING FillingMode(const string sym)
+  {
+   uint f = (uint)SymbolInfoInteger(sym, SYMBOL_FILLING_MODE);
+   if((f & SYMBOL_FILLING_FOK) != 0) return ORDER_FILLING_FOK;
+   if((f & SYMBOL_FILLING_IOC) != 0) return ORDER_FILLING_IOC;
+   return ORDER_FILLING_RETURN;
+  }
+
+//+------------------------------------------------------------------+
 void OnTick()
   {
    ManagePositions();
@@ -1327,7 +1337,7 @@ void OnTick()
    req.deviation    = InpSlippagePoints;
    req.magic        = InpMagic;
    req.comment      = "GoldSniperEA";
-   req.type_filling = ORDER_FILLING_IOC;
+   req.type_filling = FillingMode(_Symbol);
 
    if(!OrderSend(req, res))
      {
