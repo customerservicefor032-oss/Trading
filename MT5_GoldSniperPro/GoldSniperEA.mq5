@@ -1232,11 +1232,20 @@ void OnTick()
          Print("GoldSniperEA : compte REEL detecte. Execution refusee (InpDemoOnly=true).");
          warned = true;
         }
+      gBlock = "Compte reel refuse (InpDemoOnly)";
       return;
      }
 
-   if(!TerminalInfoInteger(TERMINAL_TRADE_ALLOWED)) return;
-   if(!MQLInfoInteger(MQL_TRADE_ALLOWED)) return;
+   if(!TerminalInfoInteger(TERMINAL_TRADE_ALLOWED))
+     {
+      gBlock = "Algo Trading desactive dans le terminal";
+      return;
+     }
+   if(!MQLInfoInteger(MQL_TRADE_ALLOWED))
+     {
+      gBlock = "EA non autorise a trader";
+      return;
+     }
    gBlock = "";
    if(HasOpenPosition())
      {
@@ -1282,7 +1291,11 @@ void OnTick()
       gLastSignalTime = barTime;
      }
 
-   if(!d.confirmed || !d.lv.ok || d.dir == 0) return;
+   if(!d.confirmed || !d.lv.ok || d.dir == 0)
+     {
+      if(d.dir != 0 && !d.lv.ok) gBlock = "Niveaux indisponibles (ATR trop faible)";
+      return;
+     }
 
    double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
    double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
