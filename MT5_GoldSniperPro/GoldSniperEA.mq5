@@ -75,6 +75,7 @@ input bool              InpDemoOnly          = false;   // false = autorise le r
 input int               InpMaxTradesPerDay   = 3;       // 0 = illimite
 input bool              InpShowPanel         = true;   // panneau visible au demarrage
 input double            InpMaxDailyLossUsd   = 20.0;    // 0 = illimite
+input bool              InpCloseOnDailyLoss = true;    // ferme les positions si la perte du jour est atteinte
 input double            InpPartialAtR        = 1.0;     // 0 = pas de TP partiel
 input double            InpPartialPct        = 50.0;    // % ferme au seuil
 input double            InpBreakevenAtR      = 1.0;     // 0 = pas de break-even
@@ -1109,8 +1110,54 @@ void DrawEaPanel()
   }
 
 //+------------------------------------------------------------------+
+void CloseAllManaged(const string why)
+  {
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+     {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0) continue;
+      if(PositionGetString(POSITION_SYMBOL) != _Symbol) continue;
+      if((int)PositionGetInteger(POSITION_MAGIC) != InpMagic) continue;
+      double vol = PositionGetDouble(POSITION_VOLUME);
+      if(vol <= 0) continue;
+      bool isBuy = ((ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
+      MqlTradeRequest r; MqlTradeResult rr;
+      ZeroMemory(r); ZeroMemory(rr);
+      r.action       = TRADE_ACTION_DEAL;
+      r.position     = ticket;
+      r.symbol       = _Symbol;
+      r.volume       = vol;
+      r.type         = isBuy ? ORDER_TYPE_SELL : ORDER_TYPE_BUY;
+      r.price        = isBuy ? SymbolInfoDouble(_Symbol, SYMBOL_BID)
+                             : SymbolInfoDouble(_Symbol, SYMBOL_ASK);
+      r.deviation    = InpSlippagePoints;
+      r.magic        = InpMagic;
+      r.comment      = "GoldSniperEA stop jour";
+      r.type_filling = FillingMode(_Symbol);
+      if(OrderSend(r, rr))
+         PrintFormat("GoldSniperEA : #%I64u fermee (%s)", ticket, why);
+      else
+         PrintFormat("GoldSniperEA : fermeture #%I64u refusee - retcode %d", ticket, rr.retcode);
+     }
+  }
+
+//+------------------------------------------------------------------+
 void ManagePositions()
   {
+   if(InpCloseOnDailyLoss && InpMaxDailyLossUsd > 0 &&
+      DailyRealized() <= -InpMaxDailyLossUsd)
+     {
+      static datetime warnedDay = 0;
+      if(warnedDay != DayStart())
+        {
+         warnedDay = DayStart();
+         PrintFormat("GoldSniperEA : perte du jour atteinte (%.2f) - positions fermees, arret jusqu'a demain.",
+                     DailyRealized());
+        }
+      CloseAllManaged("perte journaliere atteinte");
+      return;
+     }
+
    if(InpPartialAtR <= 0 && InpBreakevenAtR <= 0 && InpTrailStartR <= 0) return;
    double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
    double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
