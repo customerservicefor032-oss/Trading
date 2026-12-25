@@ -252,6 +252,19 @@ performance n'est publié, ni win rate, ni profit factor, ni expectancy.
 7. Tests : glisser SMC_Tests sur un graphique, lire le journal
 ```
 
+### Position des panneaux
+
+Chaque panneau a son propre paramètre `InpPanelCorner` :
+
+| Composant | Valeur par défaut |
+|---|---|
+| Indicateur | `SMC_TOP_LEFT` (haut gauche) |
+| EA | `SMC_BOTTOM_LEFT` (bas gauche) |
+
+Quatre choix : `SMC_TOP_LEFT`, `SMC_TOP_RIGHT`, `SMC_BOTTOM_LEFT`,
+`SMC_BOTTOM_RIGHT`. Les coordonnées sont recalculées à chaque rafraîchissement,
+donc le panneau suit le redimensionnement de la fenêtre.
+
 ---
 
 ## 9. Verdict

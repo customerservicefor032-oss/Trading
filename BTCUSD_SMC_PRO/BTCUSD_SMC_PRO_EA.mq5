@@ -67,6 +67,7 @@ input double            InpTrailDistR     = 0.5;    // Distance du trailing en R
 
 input group             "Affichage"
 input bool              InpShowPanel      = true;
+input ENUM_SMC_CORNER   InpPanelCorner    = SMC_BOTTOM_LEFT;  // Position du panneau
 
 //--- handles
 int hEma50  = INVALID_HANDLE;
@@ -694,10 +695,9 @@ void Panel()
   {
    if(!InpShowPanel) { ObjectsDeleteAll(0, "SMC_EA_"); return; }
 
-   const int W = 380, H = 340, Y = 30;
-   int cw = (int)ChartGetInteger(0, CHART_WIDTH_IN_PIXELS);
-   int X = cw - W - 20;
-   if(X < 20) X = 20;
+   const int W = 380, H = 340;
+   int X = 0, Y = 0;
+   SMC_CornerXY(InpPanelCorner, W, H, X, Y);
    int LX = X + 14;
 
    string bg = "SMC_EA_BG";

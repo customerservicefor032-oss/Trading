@@ -69,6 +69,7 @@ input double            InpTp2R           = 2.0;    // TP2 en R
 input group             "Affichage"
 input bool              InpShowPanel      = true;   // Panneau visible
 input int               InpMaxSpreadPts   = 0;      // Plafond spread affiche (0 = ignore)
+input ENUM_SMC_CORNER   InpPanelCorner    = SMC_TOP_LEFT;  // Position du panneau
 
 input group             "Alertes"
 input bool              InpAlertPopup     = true;   // Fenetre d'alerte
@@ -383,7 +384,7 @@ int OnCalculate(const int rates_total, const int prev_calculated,
      }
 
    //--- panneau
-   SMC_PanelDraw(InpShowPanel, InpMaxSpreadPts, _Symbol, "M5", gFilters, gBreak, gOb, gFvg,
+   SMC_PanelDraw(InpShowPanel, InpPanelCorner, InpMaxSpreadPts, _Symbol, "M5", gFilters, gBreak, gOb, gFvg,
                  gSweepOk, gCandleOk, gCond, gReason);
 
    return rates_total;

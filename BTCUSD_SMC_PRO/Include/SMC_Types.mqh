@@ -69,6 +69,15 @@ struct SMC_Filters
    int    bias;           // +1 haussier, -1 baissier, 0 neutre
   };
 
+//--- position du panneau a l'ecran
+enum ENUM_SMC_CORNER
+  {
+   SMC_TOP_LEFT     = 0,   // En haut a gauche
+   SMC_TOP_RIGHT    = 1,   // En haut a droite
+   SMC_BOTTOM_LEFT  = 2,   // En bas a gauche
+   SMC_BOTTOM_RIGHT = 3    // En bas a droite
+  };
+
 //--- regles d'application, regroupees pour eviter les longues signatures
 struct SMC_Rules
   {
@@ -100,6 +109,27 @@ struct SMC_Conditions
    double tp2;
    double rr;
   };
+
+//+------------------------------------------------------------------+
+//| Coordonnees en pixels d'un panneau selon le coin choisi          |
+//| Les objets restent ancres en haut a gauche : on calcule X et Y.  |
+//+------------------------------------------------------------------+
+void SMC_CornerXY(const int corner, const int w, const int h, int &x, int &y)
+  {
+   int cw = (int)ChartGetInteger(0, CHART_WIDTH_IN_PIXELS);
+   int ch = (int)ChartGetInteger(0, CHART_HEIGHT_IN_PIXELS);
+   if(cw < w + 40) cw = w + 40;
+   if(ch < h + 40) ch = h + 40;
+
+   if(corner == SMC_TOP_RIGHT || corner == SMC_BOTTOM_RIGHT) x = cw - w - 20;
+   else                                                       x = 20;
+
+   if(corner == SMC_BOTTOM_LEFT || corner == SMC_BOTTOM_RIGHT) y = ch - h - 20;
+   else                                                        y = 30;
+
+   if(x < 0) x = 0;
+   if(y < 0) y = 0;
+  }
 
 //+------------------------------------------------------------------+
 //| Remet une zone a zero                                            |

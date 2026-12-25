@@ -86,6 +86,7 @@ void SMC_Row(const string key, const int x, const int y,
 //| Dessine le panneau complet                                       |
 //+------------------------------------------------------------------+
 void SMC_PanelDraw(const bool show,
+                   const int corner,
                    const int maxSpreadPts,
                    const string symbol, const string tf,
                    const SMC_Filters &f,
@@ -103,10 +104,8 @@ void SMC_PanelDraw(const bool show,
 
    const int W = 380;
    const int H = 420;
-   const int Y = 30;
-   int chartW = (int)ChartGetInteger(0, CHART_WIDTH_IN_PIXELS);
-   int X = chartW - W - 20;
-   if(X < 20) X = 20;
+   int X = 0, Y = 0;
+   SMC_CornerXY(corner, W, H, X, Y);
    const int LX = X + 14;
    int y = Y + 14;
 
