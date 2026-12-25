@@ -479,7 +479,10 @@ export function analyze({
     structure,
     confirmation,
     context: contextReading,
-    triggerCandleEpoch: last.epochSeconds,
+    /* La bougie declencheuse est celle du moteur (M5), pas la derniere bougie
+       du mode : sans ca, M5 et M15 n'ont pas la meme cle et le meme signal
+       serait journalise deux fois. */
+    triggerCandleEpoch: signal ? signal.triggerCandleEpochSeconds : last.epochSeconds,
     analyzedAtEpoch: nowEpochSeconds,
     reasons,
     executionBlocked: !signal,

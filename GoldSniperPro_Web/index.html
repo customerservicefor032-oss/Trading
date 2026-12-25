@@ -142,20 +142,41 @@
       <section data-tab="journal" hidden>
         <div class="card">
           <div class="card-head">
-            <h3>STATISTIQUES</h3>
+            <h3>REJEU — BACKTEST SUR L'HISTORIQUE CHARGÉ</h3>
             <button id="stats-run" class="link">Calculer</button>
           </div>
           <div class="segmented" style="margin-bottom:10px">
             <button class="active" data-stats-mode="M5_SCALPING"><strong>M5</strong><small>SCALPING</small></button>
             <button data-stats-mode="M15_SCALPING"><strong>M15</strong><small>SCALPING</small></button>
           </div>
+          <p class="muted tiny">Rejeu du moteur sur les bougies déjà reçues. Ce n'est pas le journal en avant : aucun signal n'est suivi en direct ici.</p>
           <div id="stats" class="kv"></div>
         </div>
 
         <div class="card">
           <div class="card-head">
+            <h3>JOURNAL EN AVANT</h3>
+          </div>
+          <p class="muted tiny">Chaque signal confirmé est enregistré, alertable ou non. Les trades inconnus (trou de bougies) sont exclus des statistiques.</p>
+          <div id="journal-stats" class="kv"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>REFUS PAR MOTIF</h3>
+          </div>
+          <p class="muted tiny">Un comptage par bougie M5 clôturée, sur tous les refus du moteur.</p>
+          <div id="journal-counters" class="kv"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
             <h3>JOURNAL</h3>
-            <button id="journal-clear" class="link">Vider</button>
+            <span>
+              <button id="journal-csv" class="link">CSV</button>
+              <button id="journal-json" class="link">JSON</button>
+              <button id="journal-clear" class="link">Vider</button>
+            </span>
           </div>
           <div id="journal"></div>
         </div>

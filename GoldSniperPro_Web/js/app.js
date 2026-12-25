@@ -2,7 +2,7 @@ import { trailingStop } from './trailing.js';
 import { DerivClient, GOLD_SYMBOL } from './deriv.js';
 import { DEFAULT_SETTINGS, REFUSAL_LABELS, ema, evaluate, fmt } from './engine.js';
 import { blackoutAt, formatCountdown, stampMada, upcomingEvents } from './news.js';
-import { divergenceFor, manageSignal, replay } from './stats.js';
+import { BREAKEVEN, TRACK_HORIZON, divergenceFor, manageSignal, replay, resolveTrade, summarizeTracking } from './stats.js';
 import { SESSIONS, nyDayKey, nyLabel, sessionOf } from './session.js';
 import { buildAlert, shouldAlert } from './alerts.js';
 import {
@@ -21,7 +21,12 @@ import {
 } from './analysis.js';
 
 const VERSION = '3.0.4 (web)';
-const STORAGE = { settings: 'gsp.settings.v2', journal: 'gsp.journal.v2', tracking: 'gsp.tracking.v2' };
+const STORAGE = {
+  settings: 'gsp.settings.v2',
+  journal: 'gsp.journal.v2',
+  tracking: 'gsp.tracking.v2',
+  counters: 'gsp.counters.v2',
+};
 
 const state = {
   tab: 'accueil',
@@ -41,7 +46,9 @@ const state = {
   logs: [],
   journal: [],
   tracking: [],
-  lastAlertKey: {},
+  lastAlertKey: null,
+  counters: { lastCandle: null, byCode: {}, scoreBuckets: {} },
+  quotaWarned: false,
   robotMutedDay: null,
   settings: {
     capital: 200,
@@ -117,6 +124,8 @@ function load() {
     if (saved) state.settings = { ...state.settings, ...saved };
     state.journal = JSON.parse(localStorage.getItem(STORAGE.journal) || '[]');
     state.tracking = JSON.parse(localStorage.getItem(STORAGE.tracking) || '[]');
+    const counters = JSON.parse(localStorage.getItem(STORAGE.counters) || 'null');
+    if (counters) state.counters = { lastCandle: null, byCode: {}, scoreBuckets: {}, ...counters };
     state.robotMutedDay = JSON.parse(localStorage.getItem('gsp.robot.muted') || 'null');
   } catch {
     /* stockage indisponible */
@@ -126,8 +135,13 @@ function load() {
 function persist(key, value) {
   try {
     localStorage.setItem(key, JSON.stringify(value));
+    return true;
   } catch {
-    /* quota ou navigation privée */
+    if (!state.quotaWarned) {
+      state.quotaWarned = true;
+      toast("Stockage local plein : le journal n'est plus enregistré. Exporte puis vide-le.", 'bad');
+    }
+    return false;
   }
 }
 
@@ -313,76 +327,132 @@ function testVoice() {
 
 /* ---------------------------------------------------------------------- journal */
 
-function addJournal(entry) {
-  state.journal.unshift(entry);
-  state.journal = state.journal.slice(0, 200);
-  persist(STORAGE.journal, state.journal);
+/** Construit l'entrée de journal d'un signal confirmé, alertable ou non. */
+function buildJournalEntry(snapshot, eligible, rejectReason) {
+  const levels = snapshot.levels;
+  const sizing = (levels && levels.sizing) || null;
+  return {
+    /* Anti-doublon : sens + bougie déclencheuse. Le mode n'entre plus dans la
+       clé : depuis le moteur unique, les deux modes donnent le même signal. */
+    id: `${snapshot.direction}|${snapshot.triggerCandleEpoch}`,
+    at: now(),
+    trigger: snapshot.triggerCandleEpoch,
+    mode: snapshot.mode.label,
+    direction: snapshot.direction,
+    state: snapshot.state,
+    score: snapshot.score,
+    factors: (snapshot.factors || []).map((f) => ({ label: f.label, points: f.points, maxPoints: f.maxPoints })),
+    /* Prix d'entrée du signal : c'est celui qui sert réellement au SL et aux TP. */
+    entry: levels ? levels.entry : null,
+    stop: levels ? levels.stopLoss : null,
+    tp1: levels ? levels.tp1 : null,
+    tp2: levels ? levels.tp2 : null,
+    tp3: levels ? levels.tp3 : null,
+    adx: snapshot.adx ?? null,
+    rsi: snapshot.rsi ?? null,
+    atr: snapshot.atr ?? null,
+    spread: snapshot.spread ?? null,
+    lot: sizing ? sizing.lots : null,
+    riskUsd: sizing ? sizing.riskUsedReal : null,
+    riskPct: sizing ? sizing.riskPct : null,
+    capital: sizing ? sizing.capitalDisplay : null,
+    capitalReal: sizing ? sizing.capitalReal : null,
+    unit: sizing ? sizing.unit : null,
+    accountType: sizing ? sizing.accountType : null,
+    contractSize: sizing ? sizing.tailleContrat : null,
+    alertEligible: eligible,
+    alertRejectReason: rejectReason,
+  };
 }
 
-/* --------------------------------------------------------------------- alertes */
+function addJournal(entry) {
+  const index = state.journal.findIndex((e) => e.id === entry.id);
+  if (index >= 0) state.journal[index] = { ...state.journal[index], ...entry };
+  else {
+    state.journal.unshift(entry);
+    state.journal = state.journal.slice(0, 300);
+  }
+  persist(STORAGE.journal, state.journal);
+  return entry;
+}
 
 /* --------------------------------------------------- suivi du résultat des alertes */
 
-const TRACK_HORIZON = 12;
-
-/** Enregistre une alerte pour mesurer ce qu'elle devient : TP1, stop ou expiration. */
-function trackStart(snapshot, alert) {
-  const levels = snapshot.levels;
-  const id = `${snapshot.mode.key}-${snapshot.triggerCandleEpoch}-${alert.direction}`;
-  if (state.tracking.some((t) => t.id === id)) return;
+/** Enregistre un signal pour mesurer ce qu'il devient, alertable ou non. */
+function trackStart(entry) {
+  if (state.tracking.some((t) => t.id === entry.id)) return;
   state.tracking.unshift({
-    id,
-    mode: snapshot.mode.label,
-    direction: alert.direction,
-    entry: (levels.entryLow + levels.entryHigh) / 2,
-    stop: levels.stopLoss,
-    tp1: levels.tp1,
-    at: now(),
-    trigger: snapshot.triggerCandleEpoch,
-    cursor: snapshot.triggerCandleEpoch,
-    candles: 0,
+    ...entry,
     status: 'open',
+    resultR1: null,
+    resultR2: null,
+    resultR3: null,
+    resultRManaged: null,
+    mfeR: null,
+    maeR: null,
+    bars: 0,
+    exitAt: null,
+    exitPrice: null,
+    gapDetected: false,
   });
-  state.tracking = state.tracking.slice(0, 60);
+  state.tracking = state.tracking.slice(0, 300);
   persist(STORAGE.tracking, state.tracking);
 }
 
-/** Avance le suivi sur les bougies clôturées depuis la dernière passe. */
+/** Recalcule le résultat des trades encore ouverts sur les bougies clôturées. */
 function trackUpdate() {
   if (!state.tracking.length || !state.m5.length) return;
   const closedBefore = now() - 300;
+  const closed = state.m5.filter((c) => c.epochSeconds <= closedBefore);
+  if (!closed.length) return;
+  const oldest = closed[0].epochSeconds;
   let changed = false;
 
   for (const trade of state.tracking) {
     if (trade.status !== 'open') continue;
-    for (const candle of state.m5) {
-      if (candle.epochSeconds <= trade.cursor || candle.epochSeconds > closedBefore) continue;
-      trade.cursor = candle.epochSeconds;
-      trade.candles += 1;
-      const buy = trade.direction === 'BUY';
-      // Stop prioritaire : si la bougie touche les deux, on retient la perte.
-      if (buy ? candle.low <= trade.stop : candle.high >= trade.stop) {
-        trade.status = 'loss';
-        trade.closedAt = candle.epochSeconds;
-        changed = true;
-        notifyOutcome(trade);
-        break;
-      }
-      if (buy ? candle.high >= trade.tp1 : candle.low <= trade.tp1) {
-        trade.status = 'win';
-        trade.closedAt = candle.epochSeconds;
-        changed = true;
-        notifyOutcome(trade);
-        break;
-      }
-      if (trade.candles >= TRACK_HORIZON) {
-        trade.status = 'timeout';
-        trade.closedAt = candle.epochSeconds;
-        changed = true;
-        notifyOutcome(trade);
-        break;
-      }
+
+    /* Les bougies qui suivent le déclencheur sont sorties du buffer : le
+       résultat est inconnu, jamais compté comme gagnant ou perdant. */
+    if (trade.trigger + 300 < oldest) {
+      trade.status = 'unknown';
+      trade.gapDetected = true;
+      changed = true;
+      continue;
     }
+
+    const forward = closed.filter((c) => c.epochSeconds > trade.trigger);
+    if (!forward.length) continue;
+
+    const outcome = resolveTrade(trade, forward, TRACK_HORIZON);
+    if (!outcome) continue;
+
+    /* Trou de données alors que le marché était ouvert : on ne sait pas ce qui
+       s'est passé, le trade ne compte ni comme gagnant ni comme perdant. */
+    if (outcome.status === 'unknown') {
+      trade.status = 'unknown';
+      trade.gapDetected = true;
+      changed = true;
+      continue;
+    }
+
+    trade.status = outcome.status;
+    trade.resultR1 = outcome.resultR1;
+    trade.resultR2 = outcome.resultR2;
+    trade.resultR3 = outcome.resultR3;
+    trade.resultRManaged = outcome.resultRManaged;
+    trade.mfeR = outcome.mfeR;
+    trade.maeR = outcome.maeR;
+    trade.bars = outcome.bars;
+    trade.exitAt = outcome.exitAt;
+    trade.exitPrice = outcome.exitPrice;
+    trade.tp1Hit = outcome.tp1Hit;
+    trade.tp2Hit = outcome.tp2Hit;
+    trade.tp3Hit = outcome.tp3Hit;
+    trade.stopHit = outcome.stopHit;
+    trade.stopAtEntry = outcome.stopAtEntry;
+    trade.crossedClosure = Boolean(outcome.crossedClosure);
+    changed = true;
+    if (outcome.status !== 'open') notifyOutcome(trade);
   }
   if (changed) persist(STORAGE.tracking, state.tracking);
 }
@@ -390,11 +460,15 @@ function trackUpdate() {
 /** Pertes du jour de trading courant, en heure de New York. */
 function dailyLosses() {
   const today = nyDayKey(now());
-  return state.tracking.filter((t) => t.status === 'loss' && t.closedAt && nyDayKey(t.closedAt) === today).length;
+  return state.tracking.filter(
+    (t) => t.alertEligible !== false && t.status === 'loss' && t.exitAt && nyDayKey(t.exitAt) === today,
+  ).length;
 }
 
 function openTrades() {
-  return state.tracking.filter((t) => t.status === 'open').length;
+  /* Seules les alertes réellement envoyées occupent un slot : un signal
+     journalisé mais non alertable ne doit pas bloquer le suivant. */
+  return state.tracking.filter((t) => t.alertEligible !== false && t.status === 'open').length;
 }
 
 function dailyBlocked() {
@@ -405,12 +479,14 @@ function dailyBlocked() {
 /** Prévient quand le signal se termine : objectif, stop ou expiration. */
 function notifyOutcome(trade) {
   if (!state.settings.alertFollowUp) return;
+  if (trade.alertEligible === false) return;
   const win = trade.status === 'win';
   const loss = trade.status === 'loss';
-  const label = win ? 'TP1 touché' : loss ? 'Stop touché' : 'Expiré sans suite';
-  const result = win ? '+1,0 R' : loss ? '−1,0 R' : '0 R';
+  const label = win ? (trade.tp3Hit ? 'TP3 touché' : trade.tp2Hit ? 'TP2 touché' : 'TP1 touché') : loss ? 'Stop touché' : 'Expiré sans suite';
+  const r = trade.resultRManaged ?? 0;
+  const result = `${r > 0 ? '+' : ''}${nf(r, 2)} R`;
   const title = `${label} · XAUUSD ${trade.mode} · ${result}`;
-  const body = `Entrée ${nf(trade.entry)} · SL ${nf(trade.stop)} · TP1 ${nf(trade.tp1)} · ${nyLabel(trade.closedAt)}`;
+  const body = `Entrée ${nf(trade.entry)} · SL ${nf(trade.stop)} · TP1 ${nf(trade.tp1)} · ${nyLabel(trade.exitAt)}`;
   toast(title, loss ? 'bad' : win ? 'ok' : 'info');
   if (state.settings.notif) {
     showNotification(title, body, `gsp-follow-${trade.id}`).catch(() => {});
@@ -424,70 +500,77 @@ function notifyOutcome(trade) {
 
 function alertOn(snapshot) {
   if (!snapshot || snapshot.direction === 'NEUTRE') return;
-  const key = `${snapshot.mode.key}|${snapshot.state}|${snapshot.direction}|${snapshot.triggerCandleEpoch}`;
-  if (state.lastAlertKey[snapshot.mode.key] === key) return;
-  state.lastAlertKey[snapshot.mode.key] = key;
 
-  const news = blackoutAt(now(), state.settings.newsWindow ?? 30);
-  const blocked = dailyBlocked();
-  const maxOpen = state.settings.maxOpenTrades ?? 1;
-  const slotsBlocked = openTrades() >= maxOpen;
-  if (
-    !shouldAlert(snapshot, state.settings, {
-      newsBlocked: Boolean(news),
-      dailyBlocked: blocked,
-      slotsBlocked,
-    })
-  ) {
-    const session = sessionOf(snapshot.triggerCandleEpoch);
+  /* Rien à journaliser tant que le moteur n'a pas émis de signal confirmé. */
+  if (snapshot.state !== 'CONFIRMÉ' || !snapshot.levels) {
     state.lastSkipped = {
       at: now(),
-      reason: blocked
-        ? `Coupure : ${dailyLosses()} pertes aujourd'hui (limite ${state.settings.dailyMaxLosses})`
-        : slotsBlocked
-        ? `Position déjà en cours (${openTrades()}/${maxOpen})`
-        : news
-        ? `Annonce ${news.label} : alerte retenue`
-        : snapshot.state !== 'CONFIRMÉ'
-          ? `${snapshot.state === 'ATTENDRE' ? 'Attente' : 'Potentiel non confirmé'} : ${snapshot.reasons[0] || 'configuration incomplète'}`
-          : state.settings.sessionMode === 'NY_ONLY' && session !== SESSIONS.NEWYORK
-            ? `Hors session New York (${session})`
-            : state.settings.sessionFilter && session === SESSIONS.ASIE
-              ? 'Session asiatique'
-              : `Score ${snapshot.score} < ${state.settings.minScore}`,
+      reason: `${snapshot.state === 'ATTENDRE' ? 'Attente' : 'Potentiel non confirmé'} : ${snapshot.reasons[0] || 'configuration incomplète'}`,
       title: `${snapshot.mode.label} · ${snapshot.direction}`,
     };
     if (snapshot.state === 'POTENTIEL' && state.settings.alertPotential) {
       toast(`${snapshot.direction} potentiel — non confirmé, aucune notification envoyée.`, 'info');
     }
-    render();
+    return;
+  }
+
+  /* Anti-doublon : sens + bougie déclencheuse, sans le mode. */
+  const key = `${snapshot.direction}|${snapshot.triggerCandleEpoch}`;
+  if (state.lastAlertKey === key) return;
+  state.lastAlertKey = key;
+
+  const news = blackoutAt(now(), state.settings.newsWindow ?? 30);
+  const blocked = dailyBlocked();
+  const maxOpen = state.settings.maxOpenTrades ?? 1;
+  const slotsBlocked = openTrades() >= maxOpen;
+  const session = sessionOf(snapshot.triggerCandleEpoch);
+
+  const eligible = shouldAlert(snapshot, state.settings, {
+    newsBlocked: Boolean(news),
+    dailyBlocked: blocked,
+    slotsBlocked,
+  });
+
+  const rejectReason = eligible
+    ? null
+    : news
+      ? `Annonce ${news.label}`
+      : blocked
+        ? `Coupure : ${dailyLosses()} pertes aujourd'hui (limite ${state.settings.dailyMaxLosses})`
+        : slotsBlocked
+          ? `Position déjà en cours (${openTrades()}/${maxOpen})`
+          : state.settings.sessionMode === 'NY_ONLY' && session !== SESSIONS.NEWYORK
+            ? `Hors session New York (${session})`
+            : state.settings.sessionFilter && session === SESSIONS.ASIE
+              ? 'Session asiatique'
+              : snapshot.score < (state.settings.minScore || 0)
+                ? `Score ${snapshot.score} < ${state.settings.minScore}`
+                : 'Alertes désactivées';
+
+  /* Tout signal valide est journalisé et suivi, même si l'alerte est refusée :
+     c'est ce qui permet de comparer « tous les signaux » et « alertes envoyées ». */
+  const entry = addJournal(buildJournalEntry(snapshot, eligible, rejectReason));
+  trackStart(entry);
+
+  if (!eligible) {
+    state.lastSkipped = {
+      at: now(),
+      reason: rejectReason,
+      title: `${snapshot.mode.label} · ${snapshot.direction}`,
+    };
     return;
   }
 
   const alert = buildAlert(snapshot);
-  addJournal({
-    at: now(),
-    mode: snapshot.mode.label,
-    direction: snapshot.direction,
-    state: snapshot.state,
-    score: snapshot.score,
-    entry: snapshot.levels ? (snapshot.levels.entryLow + snapshot.levels.entryHigh) / 2 : null,
-    stop: snapshot.levels?.stopLoss ?? null,
-    tp1: snapshot.levels?.tp1 ?? null,
-    trigger: snapshot.triggerCandleEpoch,
-  });
-
   state.lastAlert = { title: alert.title, body: alert.body, at: now(), direction: alert.direction };
-  trackStart(snapshot, alert);
   beep('signal');
   toast(`${alert.title} — ${alert.body}`, alert.direction === 'BUY' ? 'ok' : 'bad');
   if (state.settings.notif) {
-    showNotification(alert.title, alert.body, `gsp-${snapshot.mode.key}-${alert.direction}`).catch((error) => {
+    showNotification(alert.title, alert.body, `gsp-${snapshot.direction}-${snapshot.triggerCandleEpoch}`).catch((error) => {
       state.notifError = error.message;
     });
   }
   announce(alert.voice);
-  render();
 }
 
 /* ------------------------------------------------------- bougie en direct */
@@ -535,6 +618,63 @@ function analysisSettings() {
   };
 }
 
+const COUNTER_CODES = {
+  MARCHE_FERME: 'MARCHE_FERME',
+  DONNEES_PERIMEES: 'DONNEES_PERIMEES',
+  COTATION: 'COTATION',
+  SPREAD: 'SPREAD',
+  ADX: 'ADX',
+  RSI: 'RSI',
+  SCORE: 'SCORE',
+  HORS_SESSION: 'SESSION',
+  CAPITAL_INSUFFISANT: 'CAPITAL_INSUFFISANT',
+  SCORE_INVALIDE: 'SCORE_INVALIDE',
+};
+
+const COUNTER_ORDER = [
+  'MARCHE_FERME',
+  'DONNEES_PERIMEES',
+  'COTATION',
+  'SPREAD',
+  'ADX',
+  'RSI',
+  'SCORE',
+  'SESSION',
+  'CAPITAL_INSUFFISANT',
+  'SCORE_INVALIDE',
+  'AUTRE',
+];
+
+const COUNTER_LABELS = {
+  MARCHE_FERME: 'Marché fermé',
+  DONNEES_PERIMEES: 'Données périmées',
+  COTATION: 'Aucune cotation',
+  SPREAD: 'Spread trop large',
+  ADX: 'ADX insuffisant',
+  RSI: 'RSI hors zone',
+  SCORE: 'Score insuffisant',
+  SESSION: 'Hors session',
+  CAPITAL_INSUFFISANT: 'Capital insuffisant',
+  SCORE_INVALIDE: 'Score invalide',
+  AUTRE: 'Autre motif',
+};
+
+/** Un refus compté par bougie M5 clôturée, jamais à chaque rafraîchissement. */
+function countRefusal(decision, nowSeconds) {
+  if (!decision || decision.type !== 'no_signal') return;
+  const lastClosed = state.m5.filter((c) => c.epochSeconds + 300 <= nowSeconds).at(-1);
+  if (!lastClosed || state.counters.lastCandle === lastClosed.epochSeconds) return;
+  state.counters.lastCandle = lastClosed.epochSeconds;
+  const code = COUNTER_CODES[decision.code] || 'AUTRE';
+  state.counters.byCode[code] = (state.counters.byCode[code] || 0) + 1;
+  if (code === 'SCORE') {
+    const score = Number(decision.snapshot && decision.snapshot.score);
+    const bucket = !Number.isFinite(score) ? 'inconnu' : score >= 40 ? '40-49' : score >= 30 ? '30-39' : 'moins30';
+    state.counters.scoreBuckets[bucket] = (state.counters.scoreBuckets[bucket] || 0) + 1;
+  }
+  persist(STORAGE.counters, state.counters);
+}
+
 function recompute() {
   const nowSeconds = now();
   const quoteAge = state.quote ? nowSeconds - state.quote.epochSeconds : null;
@@ -573,6 +713,7 @@ function recompute() {
     state.analysis[modeKey] = snapshot;
     alertOn(snapshot);
   }
+  countRefusal(state.decision, nowSeconds);
   trackUpdate();
   render();
 }
@@ -876,7 +1017,7 @@ function renderScalp() {
     : null;
   const levelsHtml = levels
     ? [
-        row("Zone d'entrée", `${nf(levels.entryLow)} – ${nf(levels.entryHigh)}`),
+        row("Prix d'entrée", nf(levels.entry ?? levels.entryLow)),
         row('Stop Loss', nf(levels.stopLoss)),
         row(`TP1 (${levels.rewardRisk1}R)`, nf(levels.tp1)),
         row(`TP2 (${levels.rewardRisk2}R)`, nf(levels.tp2)),
@@ -905,7 +1046,15 @@ function renderScalp() {
     const managed = manageSignal({ direction: snapshot.direction, levels }, sinceTrigger);
     if (!managed) return '';
     const status = managed.stopHit
-      ? ['Clôturé', managed.resultR > 0 ? `+${nf(managed.resultR, 1)} R (stop à l'entrée)` : `−1 R (stop initial)`, managed.resultR > 0 ? 'ok' : 'bad']
+      ? [
+          'Clôturé',
+          managed.resultR > 0
+            ? `+${nf(managed.resultR, 2)} R (TP3)`
+            : managed.resultR === 0
+              ? "0 R (stop ramené à l'entrée)"
+              : '−1 R (stop initial)',
+          managed.resultR >= 0 ? 'ok' : 'bad',
+        ]
       : managed.tp1Hit
         ? ['En cours', `TP1 atteint · stop à l'entrée · ${nf(managed.progressR, 2)} R`, 'ok']
         : ['En cours', `${nf(managed.progressR, 2)} R · stop initial`, 'warn'];
@@ -915,7 +1064,7 @@ function renderScalp() {
       <div class="levels">
         ${row('État', status[0], status[2])}
         ${row('Résultat', status[1], status[2])}
-        ${row('Stop à utiliser', nf(managed.tp1Hit ? (levels.entryLow + levels.entryHigh) / 2 : levels.stopLoss))}
+        ${row('Stop à utiliser', nf(managed.tp1Hit ? levels.entry : levels.stopLoss))}
       </div>
       <p class="muted tiny" style="margin-top:6px">Dès que le TP1 est touché, le stop passe à l'entrée : la perte devient impossible sur ce trade.</p>
     </article>`;
@@ -1398,9 +1547,25 @@ function runStats() {
   }, 30);
 }
 
+function periodRows(r) {
+  const period = r.period;
+  if (!period) return [];
+  const when = (seconds) => (seconds ? new Date(seconds * 1000).toLocaleString('fr-FR') : '—');
+  return [
+    row('Période couverte', period.from ? `${when(period.from)} → ${when(period.to)}` : '—'),
+    row('Bougies M5 chargées', `${period.candles}`),
+    row('Barres testées', `${period.tested}`),
+    row('Horizon par trade', `${period.horizon} bougies`),
+  ];
+}
+
 function renderStats() {
   const box = el('stats');
   if (!box) return;
+  /* Le surlignage doit suivre le mode réellement rejoué. */
+  for (const button of document.querySelectorAll('[data-stats-mode]')) {
+    button.classList.toggle('active', button.dataset.statsMode === state.stats.mode);
+  }
   if (state.stats.running) {
     box.innerHTML = '<p class="muted small">Rejeu du moteur sur l\'historique…</p>';
     return;
@@ -1413,6 +1578,7 @@ function renderStats() {
   }
   if (!r.closed) {
     box.innerHTML = [
+      ...periodRows(r),
       row('Signaux détectés', `${r.signals}`),
       row('Clôturés', '0'),
       '<p class="muted small">Trop peu de signaux sur la période pour conclure quoi que ce soit. Reviens après quelques heures de flux.</p>',
@@ -1425,14 +1591,15 @@ function renderStats() {
     )
     .join('');
   const verdict =
-    r.closed < 10
-      ? 'Échantillon trop petit : ne rien en conclure.'
+    r.closed < 50
+      ? 'Moins de 50 trades résolus : échantillon trop petit, ne rien en conclure.'
       : r.expectancyR <= 0
         ? 'Espérance négative : sur cette période, suivre tous les signaux aurait perdu de l’argent.'
         : r.expectancyR < 0.15
           ? 'Espérance positive mais faible : à peine de quoi couvrir les erreurs d’exécution.'
           : 'Espérance positive sur la période mesurée.';
   box.innerHTML = [
+    ...periodRows(r),
     row('Signaux détectés', `${r.signals}`),
     row('Clôturés', `${r.closed} (${r.pending} en cours)`),
     row('Gagnants / perdants', `${r.wins} / ${r.losses}`),
@@ -1452,8 +1619,10 @@ function renderDaily() {
   if (!box) return;
   const losses = dailyLosses();
   const max = state.settings.dailyMaxLosses ?? 2;
-  const open = state.tracking.filter((t) => t.status === 'open').length;
-  const wins = state.tracking.filter((t) => t.status === 'win' && t.closedAt && nyDayKey(t.closedAt) === nyDayKey(now())).length;
+  const open = openTrades();
+  const wins = state.tracking.filter(
+    (t) => t.alertEligible !== false && t.status === 'win' && t.exitAt && nyDayKey(t.exitAt) === nyDayKey(now()),
+  ).length;
   box.innerHTML = [
     row('Gains du jour', String(wins), wins ? 'ok' : ''),
     row('Pertes du jour', `${losses} / ${max}`, losses >= max ? 'bad' : losses ? 'warn' : ''),
@@ -1464,8 +1633,38 @@ function renderDaily() {
   ].join('');
 }
 
+const TRACK_LABELS = {
+  win: 'gagnant',
+  loss: 'perdant',
+  expired: 'expiré',
+  unknown: 'inconnu',
+  open: 'en cours',
+};
+
+function outcomeText(trade) {
+  if (!trade) return '';
+  if (trade.status === 'open') return ' · en cours';
+  if (trade.status === 'unknown') return ' · <strong>inconnu</strong> (trou de bougies, exclu)';
+  const r = trade.resultRManaged;
+  const sign = r > 0 ? '+' : '';
+  const closure = trade.crossedClosure ? ' · fermeture traversée' : '';
+  const how = trade.stopAtEntry
+    ? " · stop ramené à l'entrée"
+    : trade.tp3Hit
+      ? ' · TP3'
+      : trade.tp2Hit
+        ? ' · TP2'
+        : trade.tp1Hit
+          ? ' · TP1'
+          : trade.stopHit
+            ? ' · stop'
+            : '';
+  return ` · ${TRACK_LABELS[trade.status] || trade.status} ${sign}${nf(r, 2)} R${how}${closure}`;
+}
+
 function renderJournal() {
   const box = el('journal');
+  if (!box) return;
   if (!state.journal.length) {
     box.innerHTML = '<p class="muted small">Aucun signal enregistré pour le moment.</p>';
     return;
@@ -1474,25 +1673,184 @@ function renderJournal() {
     .map((entry) => {
       const time = new Date(entry.at * 1000).toLocaleString('fr-FR');
       const dir = entry.direction === 'BUY' ? 'buy' : 'sell';
-      const tracked = state.tracking.find((t) => t.trigger === entry.trigger && t.direction === entry.direction);
-      const outcome = !tracked
-        ? ''
-        : tracked.status === 'win'
-          ? ' · <strong>TP1 touché</strong>'
-          : tracked.status === 'loss'
-            ? ' · <strong>stop touché</strong>'
-            : tracked.status === 'timeout'
-              ? ' · expiré sans suite'
-              : ' · en cours';
+      const tracked = state.tracking.find((t) => t.id === entry.id);
+      const badge = entry.alertEligible
+        ? '<span class="badge ok">alerte envoyée</span>'
+        : '<span class="badge warn">non alertable</span>';
+      const reason = entry.alertEligible ? '' : ` · ${entry.alertRejectReason || '—'}`;
+      const size = entry.lot != null
+        ? `${nf(entry.lot, 2)} lot · risque ${nf(entry.riskUsd, 2)} $ (${nf(entry.riskPct, 1)} %)`
+        : 'volume indisponible';
       return `<div class="entry">
         <div class="entry-head">
           <span class="entry-dir ${dir}">${entry.direction} · ${entry.mode}</span>
           <span class="entry-time">${time}</span>
         </div>
-        <div class="entry-detail">${entry.state} · score ${entry.score}/100${entry.entry != null ? ` · entrée ${nf(entry.entry)} · SL ${nf(entry.stop)} · TP1 ${nf(entry.tp1)}` : ''}${outcome}</div>
+        <div class="entry-detail">score ${nf(entry.score, 0)}/100 · ADX ${nf(entry.adx, 1)} · RSI ${nf(entry.rsi, 1)} · ATR ${nf(entry.atr, 2)} · spread ${nf(entry.spread, 2)}</div>
+        <div class="entry-detail">entrée ${nf(entry.entry)} · SL ${nf(entry.stop)} · TP1 ${nf(entry.tp1)} · TP2 ${nf(entry.tp2)} · TP3 ${nf(entry.tp3)}</div>
+        <div class="entry-detail">${size}${outcomeText(tracked)}</div>
+        <div class="entry-detail">${badge}${reason}</div>
       </div>`;
     })
     .join('');
+}
+
+function statsRows(stats) {
+  const avg = (v, d = 1) => (v == null ? '—' : nf(v, d));
+  const warn =
+    stats.resolved < 50
+      ? '<p class="muted small">Moins de 50 trades résolus : aucun verdict possible, les chiffres restent instables.</p>'
+      : '';
+  return [
+    row('Signaux', `${stats.signals}`),
+    row('Résolus', `${stats.resolved}`, stats.resolved >= 50 ? 'ok' : 'warn'),
+    row('En cours', `${stats.open}`),
+    row('Inconnus (exclus)', `${stats.unknown}`, stats.unknown ? 'warn' : ''),
+    row('Gagnants / perdants', `${stats.wins} / ${stats.losses}`),
+    row(`Taux TP1 (seuil ${nf(BREAKEVEN.tp1, 1)} %)`, `${nf(stats.winRate1, 1)} %`, stats.winRate1 >= BREAKEVEN.tp1 ? 'ok' : 'warn'),
+    row(`Taux TP2 (seuil ${nf(BREAKEVEN.tp2, 1)} %)`, `${nf(stats.winRate2, 1)} %`, stats.winRate2 >= BREAKEVEN.tp2 ? 'ok' : 'warn'),
+    row(`Taux TP3 (seuil ${nf(BREAKEVEN.tp3, 1)} %)`, `${nf(stats.winRate3, 1)} %`, stats.winRate3 >= BREAKEVEN.tp3 ? 'ok' : 'warn'),
+    row('Espérance TP1', `${nf(stats.expectancy1, 2)} R`),
+    row('Espérance TP2', `${nf(stats.expectancy2, 2)} R`),
+    row('Espérance TP3', `${nf(stats.expectancy3, 2)} R`),
+    row('Espérance stop suiveur', `${nf(stats.expectancyManaged, 2)} R`),
+    row('Total TP1 / TP2 / TP3', `${nf(stats.total1, 1)} / ${nf(stats.total2, 1)} / ${nf(stats.total3, 1)} R`),
+    row('Total stop suiveur', `${nf(stats.totalManaged, 2)} R`, stats.totalManaged > 0 ? 'ok' : 'bad'),
+    row('Profit factor', Number.isFinite(stats.profitFactor) ? nf(stats.profitFactor, 2) : '∞'),
+    row('Pire série de pertes', `${stats.worstStreak}`),
+    row('Drawdown max', `${nf(stats.maxDrawdownR, 2)} R`, 'bad'),
+    row('Résultat en $', `${nf(stats.resultUsd, 2)} $`, stats.resultUsd > 0 ? 'ok' : 'bad'),
+    row('Résultat en % du capital', stats.resultPct == null ? '—' : `${nf(stats.resultPct, 2)} %`, stats.resultPct > 0 ? 'ok' : 'bad'),
+    row('Score moyen gagnants / perdants', `${avg(stats.avgWinner.score)} / ${avg(stats.avgLoser.score)}`),
+    row('ADX moyen gagnants / perdants', `${avg(stats.avgWinner.adx)} / ${avg(stats.avgLoser.adx)}`),
+    row('RSI moyen gagnants / perdants', `${avg(stats.avgWinner.rsi)} / ${avg(stats.avgLoser.rsi)}`),
+    warn,
+  ].join('');
+}
+
+function renderJournalStats() {
+  const box = el('journal-stats');
+  if (!box) return;
+  /* Le risque journalisé est en dollars réels : le pourcentage doit l'être aussi. */
+  const capitalReal = state.settings.accountType === 'cent' ? state.settings.capital / 100 : state.settings.capital;
+  const { all, alertable } = summarizeTracking(state.tracking, { capital: capitalReal });
+  box.innerHTML = `
+    <h4>Tous les signaux</h4>${statsRows(all)}
+    <h4>Seulement les alertes envoyées</h4>${statsRows(alertable)}`;
+}
+
+function renderCounters() {
+  const box = el('journal-counters');
+  if (!box) return;
+  const byCode = state.counters.byCode || {};
+  const total = COUNTER_ORDER.reduce((sum, key) => sum + (byCode[key] || 0), 0);
+  if (!total) {
+    box.innerHTML = '<p class="muted small">Aucun refus enregistré pour le moment.</p>';
+    return;
+  }
+  const rows = COUNTER_ORDER.filter((key) => byCode[key]).map((key) => row(COUNTER_LABELS[key], `${byCode[key]}`, 'warn'));
+  const buckets = state.counters.scoreBuckets || {};
+  const scoreRows = ['40-49', '30-39', 'moins30']
+    .filter((key) => buckets[key])
+    .map((key) => row(`Score ${key}`, `${buckets[key]}`));
+  box.innerHTML = rows.join('') + (scoreRows.length ? `<h4>Distribution des refus de score</h4>${scoreRows.join('')}` : '');
+}
+
+/** Une ligne par signal, journal et suivi fusionnés, prête pour l'export. */
+function journalRows() {
+  return state.journal.map((entry) => {
+    const tracked = state.tracking.find((t) => t.id === entry.id) || {};
+    const iso = (seconds) => (seconds ? new Date(seconds * 1000).toISOString() : '');
+    return {
+      at: iso(entry.at),
+      trigger: iso(entry.trigger),
+      mode: entry.mode,
+      direction: entry.direction,
+      score: entry.score,
+      adx: entry.adx,
+      rsi: entry.rsi,
+      atr: entry.atr,
+      spread: entry.spread,
+      entry: entry.entry,
+      stop: entry.stop,
+      tp1: entry.tp1,
+      tp2: entry.tp2,
+      tp3: entry.tp3,
+      lot: entry.lot,
+      riskUsd: entry.riskUsd,
+      riskPct: entry.riskPct,
+      capital: entry.capital,
+      capitalReal: entry.capitalReal,
+      unit: entry.unit,
+      accountType: entry.accountType,
+      contractSize: entry.contractSize,
+      alertEligible: entry.alertEligible,
+      alertRejectReason: entry.alertRejectReason,
+      status: tracked.status ?? '',
+      exitAt: iso(tracked.exitAt),
+      exitPrice: tracked.exitPrice ?? '',
+      resultR1: tracked.resultR1 ?? '',
+      resultR2: tracked.resultR2 ?? '',
+      resultR3: tracked.resultR3 ?? '',
+      resultRManaged: tracked.resultRManaged ?? '',
+      mfeR: tracked.mfeR ?? '',
+      maeR: tracked.maeR ?? '',
+      bars: tracked.bars ?? '',
+    };
+  });
+}
+
+function download(name, mime, content) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+/** Change d'unite sans changer le capital reel : 200 cent <-> 2 $. */
+function convertCapital(value, fromType, toType) {
+  if (fromType === toType) return value;
+  return toType === 'standard' ? value / 100 : value * 100;
+}
+
+/** Vide journal, suivi et compteurs ensemble : plus d'etat incoherent. */
+function resetJournal() {
+  state.journal = [];
+  state.tracking = [];
+  state.counters = { lastCandle: null, byCode: {}, scoreBuckets: {} };
+  state.lastAlertKey = null;
+  persist(STORAGE.journal, state.journal);
+  persist(STORAGE.tracking, state.tracking);
+  persist(STORAGE.counters, state.counters);
+}
+
+function exportCsv() {
+  const rows = journalRows();
+  if (!rows.length) {
+    toast('Journal vide : rien à exporter.', 'warn');
+    return;
+  }
+  const header = Object.keys(rows[0]);
+  const cell = (value) => {
+    const text = value == null ? '' : String(value);
+    return /[";\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  };
+  const csv = [header.join(';'), ...rows.map((r) => header.map((h) => cell(r[h])).join(';'))].join('\n');
+  download(`journal-gsp-${new Date().toISOString().slice(0, 10)}.csv`, 'text/csv;charset=utf-8', `\uFEFF${csv}`);
+}
+
+function exportJson() {
+  const rows = journalRows();
+  if (!rows.length) {
+    toast('Journal vide : rien à exporter.', 'warn');
+    return;
+  }
+  download(`journal-gsp-${new Date().toISOString().slice(0, 10)}.json`, 'application/json', JSON.stringify(rows, null, 2));
 }
 
 function renderDiagno() {
@@ -1676,8 +2034,10 @@ function render() {
   if (state.tab === 'scalp') renderScalp();
   if (state.tab === 'graphique') renderChart();
   if (state.tab === 'journal') {
-    renderJournal();
     renderStats();
+    renderJournalStats();
+    renderCounters();
+    renderJournal();
   }
   if (state.tab === 'diagno') renderDiagno();
   if (state.tab === 'cfd') renderCfd();
@@ -1822,8 +2182,7 @@ function wire() {
     const next = button.dataset.account === 'standard' ? 'standard' : 'cent';
     if (next === state.settings.accountType) return;
     /* Le capital reel ne change pas : seule son unite d'affichage change. */
-    state.settings.capital =
-      next === 'standard' ? state.settings.capital / 100 : state.settings.capital * 100;
+    state.settings.capital = convertCapital(state.settings.capital, state.settings.accountType, next);
     state.settings.accountType = next;
     for (const b of el('account-type').children) b.classList.toggle('active', b === button);
     el('capital').value = state.settings.capital;
@@ -1973,10 +2332,16 @@ function wire() {
     });
   }
 
+  el('journal-csv').addEventListener('click', exportCsv);
+  el('journal-json').addEventListener('click', exportJson);
+
   el('journal-clear').addEventListener('click', () => {
-    state.journal = [];
-    persist(STORAGE.journal, state.journal);
+    if (!window.confirm('Vider le journal, le suivi et les compteurs de refus ? Cette action est définitive.')) return;
+    resetJournal();
     renderJournal();
+    renderJournalStats();
+    renderCounters();
+    toast('Journal, suivi et compteurs remis à zéro.', 'ok');
   });
 }
 
@@ -2050,4 +2415,24 @@ function boot() {
     });
 }
 
-boot();
+/* En navigateur, document existe : le démarrage est normal. En test Node,
+   l'import du module ne doit pas tenter de toucher au DOM. */
+if (typeof document !== 'undefined' && !globalThis.GSP_TEST_NO_BOOT) boot();
+
+/* Exporté uniquement pour les tests du journal (aucun effet en production). */
+export {
+  state,
+  alertOn,
+  addJournal,
+  buildJournalEntry,
+  trackStart,
+  trackUpdate,
+  countRefusal,
+  journalRows,
+  exportCsv,
+  exportJson,
+  openTrades,
+  dailyLosses,
+  convertCapital,
+  resetJournal,
+};
