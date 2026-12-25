@@ -86,6 +86,7 @@ void SMC_Row(const string key, const int x, const int y,
 //| Dessine le panneau complet                                       |
 //+------------------------------------------------------------------+
 void SMC_PanelDraw(const bool show,
+                   const int maxSpreadPts,
                    const string symbol, const string tf,
                    const SMC_Filters &f,
                    const SMC_Break &brk,
@@ -101,7 +102,7 @@ void SMC_PanelDraw(const bool show,
      }
 
    const int W = 380;
-   const int H = 400;
+   const int H = 420;
    const int Y = 30;
    int chartW = (int)ChartGetInteger(0, CHART_WIDTH_IN_PIXELS);
    int X = chartW - W - 20;
@@ -133,7 +134,12 @@ void SMC_PanelDraw(const bool show,
    SMC_Row("R7", LX, y, "FVG", cond.c5_fvg, fvgTxt); y += 18;
 
    SMC_Row("R8", LX, y, "Liquidity Sweep", cond.c6_sweep, sweepOk ? "balaye" : "aucun"); y += 18;
-   SMC_Row("R9", LX, y, "Bougie M5", candleOk, candleOk ? "confirmee" : "non confirmee"); y += 20;
+   SMC_Row("R9", LX, y, "Bougie M5", candleOk, candleOk ? "confirmee" : "non confirmee"); y += 18;
+
+   long spreadPts = SymbolInfoInteger(_Symbol, SYMBOL_SPREAD);
+   bool spreadOk = (maxSpreadPts <= 0 || spreadPts <= maxSpreadPts);
+   SMC_Row("R11", LX, y, "Spread", spreadOk,
+           StringFormat("%d pts", (int)spreadPts)); y += 20;
 
    SMC_Label("SEP2", LX, y, "----------------------------------------", SMC_C_BORDER, 7);
    y += 18;

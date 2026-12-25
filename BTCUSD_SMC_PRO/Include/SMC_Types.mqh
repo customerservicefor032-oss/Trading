@@ -1,4 +1,4 @@
-//+------------------------------------------------------------------+
+﻿//+------------------------------------------------------------------+
 //|                                                    SMC_Types.mqh |
 //|      BTCUSD_SMC_PRO - types partages entre les modules           |
 //|      Aucune logique de marche ici : uniquement des donnees.      |
@@ -67,6 +67,19 @@ struct SMC_Filters
    double rsiM15;
    double rsiM5;
    int    bias;           // +1 haussier, -1 baissier, 0 neutre
+  };
+
+//--- regles d'application, regroupees pour eviter les longues signatures
+struct SMC_Rules
+  {
+   int    maxBreakBars;   // fraicheur maximale de la cassure
+   double maxFvgFill;     // remplissage maximal tolere du FVG
+   double buffer;         // marge sous ou sur l'Order Block
+   double tp1R;           // objectif 1 en R
+   double tp2R;           // objectif 2 en R
+   double zoneTol;        // tolerance d'entree autour de la zone
+   bool   requireMid;     // cloture au-dela du milieu de zone exigee
+   bool   requireOverlap; // le FVG doit recouvrir l'Order Block
   };
 
 //--- resultat detaille par condition

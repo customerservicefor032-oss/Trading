@@ -22,8 +22,14 @@ bool SMC_BreakAt(const double &close[], const int total, const int i,
    SMC_BreakReset(b);
    if(i < 1 || i >= total) return false;      // barre non cloturee refusee
 
+   // Une cassure est un FRANCHISSEMENT : la cloture depasse le niveau
+   // et la cloture precedente etait encore du bon cote. Sans cette
+   // condition, toute barre restee au-dessus du niveau serait vue comme
+   // une nouvelle cassure et la fraicheur perdrait tout sens.
+   if(i + 1 >= total) return false;
+
    double sh = SMC_LastHighBefore(s, i);
-   if(sh > 0.0 && close[i] > sh)
+   if(sh > 0.0 && close[i] > sh && close[i + 1] <= sh)
      {
       b.dir   = 1;
       b.kind  = (structure < 0) ? 2 : 1;      // CHOCH si on casse une structure baissiere
@@ -33,7 +39,7 @@ bool SMC_BreakAt(const double &close[], const int total, const int i,
      }
 
    double sl = SMC_LastLowBefore(s, i);
-   if(sl > 0.0 && close[i] < sl)
+   if(sl > 0.0 && close[i] < sl && close[i + 1] >= sl)
      {
       b.dir   = -1;
       b.kind  = (structure > 0) ? 2 : 1;

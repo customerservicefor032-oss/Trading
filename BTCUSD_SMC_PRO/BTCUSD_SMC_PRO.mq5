@@ -45,6 +45,9 @@ input int               InpObLookback     = 10;     // Recherche de l'Order Bloc
 input int               InpFvgLookback    = 20;     // Recherche du FVG
 input double            InpFvgMaxFill     = 0.50;   // Remplissage maximal du FVG
 input int               InpSweepMaxBars   = 20;     // Fraicheur du Liquidity Sweep
+input double            InpZoneTolPct     = 20.0;   // Tolerance d'entree (% de la hauteur OB)
+input bool              InpRequireMid     = true;   // Cloture au-dela du milieu de zone
+input bool              InpRequireOverlap = true;   // Le FVG doit recouvrir l'Order Block
 
 input group             "Indicateurs"
 input int               InpEmaFast        = 50;     // EMA rapide (H1)
@@ -65,6 +68,7 @@ input double            InpTp2R           = 2.0;    // TP2 en R
 
 input group             "Affichage"
 input bool              InpShowPanel      = true;   // Panneau visible
+input int               InpMaxSpreadPts   = 0;      // Plafond spread affiche (0 = ignore)
 
 input group             "Alertes"
 input bool              InpAlertPopup     = true;   // Fenetre d'alerte
@@ -96,6 +100,7 @@ SMC_Zone       gFvg;
 SMC_Filters    gFilters;
 SMC_Conditions gCond;
 SMC_Eval       gEval;
+SMC_Rules      gRules;
 bool           gSweepOk = false;
 int            gSweepDir = 0;
 int            gSweepBar = -1;
@@ -184,6 +189,11 @@ void SMC_Extract(const MqlRates &r[], const int n,
 void SMC_Recalculate()
   {
    gReason = "";
+   if(!SMC_MtfSyncOk(_Symbol))
+     {
+      gReason = "Barres superieures non cloturees (sync MTF)";
+      return;
+     }
    gSweepOk = false;
    gSweepDir = 0;
    gCandleOk = false;
@@ -242,7 +252,7 @@ void SMC_Recalculate()
      {
       if(SMC_FindOrderBlock(o15, h15, l15, c15, n15, gBreak.bar,
                             gBreak.dir, InpObLookback, gOb))
-         SMC_UpdateZone(gOb, h15, l15, c15, n15, gBreak.dir);
+         SMC_UpdateZone(gOb, h15, l15, c15, n15, gBreak.dir, gBreak.bar);
 
       if(SMC_FindFvg(h15, l15, n15, gBreak.bar, gBreak.dir, InpFvgLookback, gFvg))
          SMC_UpdateFvgFill(gFvg, h15, l15, n15, gBreak.dir);
@@ -270,18 +280,24 @@ void SMC_Recalculate()
       else                  gCandleOk = (c5[1] < c5[2]);
      }
 
-   //--- evaluation des deux sens
-   double buffer = InpSlBufferPoints * _Point;
+   //--- regles d'application
+   gRules.maxBreakBars  = InpBosMaxBars;
+   gRules.maxFvgFill    = InpFvgMaxFill;
+   gRules.buffer        = InpSlBufferPoints * _Point;
+   gRules.tp1R          = InpTp1R;
+   gRules.tp2R          = InpTp2R;
+   gRules.requireMid    = InpRequireMid;
+   gRules.requireOverlap = InpRequireOverlap;
+   gRules.zoneTol       = 0.0;
+   if(gOb.valid && gOb.top > gOb.bot)
+      gRules.zoneTol = (gOb.top - gOb.bot) * InpZoneTolPct / 100.0;
 
+   //--- evaluation des deux sens
    SMC_EvaluateDirection(gEval.buy, 1, gFilters, gBreak, gOb, gFvg,
-                         gSweepOk, gSweepDir, c5[1], c5[2],
-                         InpBosMaxBars, InpFvgMaxFill, buffer,
-                         InpTp1R, InpTp2R);
+                         gSweepOk, gSweepDir, c5[1], c5[2], gRules);
 
    SMC_EvaluateDirection(gEval.sell, -1, gFilters, gBreak, gOb, gFvg,
-                         gSweepOk, gSweepDir, c5[1], c5[2],
-                         InpBosMaxBars, InpFvgMaxFill, buffer,
-                         InpTp1R, InpTp2R);
+                         gSweepOk, gSweepDir, c5[1], c5[2], gRules);
 
    //--- le sens du biais decide, l'autre est ignore
    if(gFilters.bias > 0)
@@ -367,7 +383,7 @@ int OnCalculate(const int rates_total, const int prev_calculated,
      }
 
    //--- panneau
-   SMC_PanelDraw(InpShowPanel, _Symbol, "M5", gFilters, gBreak, gOb, gFvg,
+   SMC_PanelDraw(InpShowPanel, InpMaxSpreadPts, _Symbol, "M5", gFilters, gBreak, gOb, gFvg,
                  gSweepOk, gCandleOk, gCond, gReason);
 
    return rates_total;

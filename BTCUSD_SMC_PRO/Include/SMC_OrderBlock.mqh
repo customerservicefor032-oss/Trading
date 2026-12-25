@@ -1,4 +1,4 @@
-//+------------------------------------------------------------------+
+﻿//+------------------------------------------------------------------+
 //|                                               SMC_OrderBlock.mqh |
 //|      Order Blocks : derniere bougie opposee avant l'impulsion.   |
 //|                                                                  |
@@ -67,11 +67,15 @@ bool SMC_FindOrderBlock(const double &open[], const double &high[],
 //| La barre 0 n'est jamais utilisee : seule une cloture invalide.   |
 //+------------------------------------------------------------------+
 void SMC_UpdateZone(SMC_Zone &z, const double &high[], const double &low[],
-                    const double &close[], const int total, const int dir)
+                    const double &close[], const int total, const int dir,
+                    const int fromBar)
   {
    if(!z.valid || z.bar < 0) return;
 
-   int from = z.bar - 1;
+   // La fraicheur se mesure a partir de la cassure, pas a partir de la
+   // bougie de l'Order Block : sinon les bougies d'impulsion qui suivent
+   // l'OB recouvrent sa zone et le rendent "non frais" immediatement.
+   int from = fromBar - 1;
    if(from < 1) from = 1;                    // on ignore la barre en cours
 
    for(int i = from; i >= 1; i--)

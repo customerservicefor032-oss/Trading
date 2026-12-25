@@ -1,4 +1,4 @@
-//+------------------------------------------------------------------+
+﻿//+------------------------------------------------------------------+
 //|                                                   SMC_Signal.mqh |
 //|      Moteur central de decision.                                 |
 //|                                                                  |
@@ -10,6 +10,7 @@
 #define __SMC_SIGNAL_MQH__
 
 #include "SMC_Types.mqh"
+#include "SMC_OrderBlock.mqh"
 
 //--- resultat complet d'une evaluation
 struct SMC_Eval
@@ -84,10 +85,7 @@ void SMC_EvaluateDirection(SMC_Conditions &c, const int dir,
                            const bool sweepFound, const int sweepDir,
                            const double closeM5,
                            const double closeM5Prev,
-                           const int maxBreakBars,
-                           const double maxFvgFill,
-                           const double buffer,
-                           const double tp1R, const double tp2R)
+                           const SMC_Rules &rules)
   {
    SMC_ConditionsReset(c);
 
@@ -98,14 +96,21 @@ void SMC_EvaluateDirection(SMC_Conditions &c, const int dir,
    if(dir > 0) c.c2_ema = (f.ema50 > f.ema200) && f.ema50Slope;
    else        c.c2_ema = (f.ema50 < f.ema200) && f.ema50Slope;
 
-   //--- 3. BOS M15 dans le sens demande et encore frais
-   c.c3_bos = (brk.dir == dir) && (brk.bar >= 0) && (brk.bar <= maxBreakBars) && !brk.consumed;
+   //--- 3. cassure M15 fraiche
+   c.c3_bos = (brk.dir == dir) && (brk.bar >= 0) &&
+              (brk.bar <= rules.maxBreakBars) && !brk.consumed;
 
-   //--- 4. Order Block valide et frais
-   c.c4_ob = ob.valid && ob.fresh && !ob.mitigated;
+   //--- 4. Order Block valide, non mitige, et prix effectivement dans la zone
+   bool inZone = false;
+   if(ob.valid && !ob.mitigated)
+      inZone = (closeM5 >= ob.bot - rules.zoneTol) &&
+               (closeM5 <= ob.top + rules.zoneTol);
+   c.c4_ob = ob.valid && !ob.mitigated && inZone;
 
-   //--- 5. FVG valide et peu rempli
-   c.c5_fvg = fvg.valid && (fvg.fill < maxFvgFill);
+   //--- 5. FVG valide, peu rempli, recouvrant l'OB si la regle l'exige
+   bool overlapOk = true;
+   if(rules.requireOverlap) overlapOk = SMC_ZonesOverlap(ob, fvg);
+   c.c5_fvg = fvg.valid && (fvg.fill < rules.maxFvgFill) && overlapOk;
 
    //--- 6. Liquidity Sweep dans le meme sens
    c.c6_sweep = sweepFound && (sweepDir == dir);
@@ -114,13 +119,21 @@ void SMC_EvaluateDirection(SMC_Conditions &c, const int dir,
    c.c7_rsiM15 = f.rsiM15Ok;
    c.c8_rsiM5  = f.rsiM5Ok;
 
-   //--- 9. bougie M5 cloturee dans le sens du signal
-   if(dir > 0) c.c9_candle = (closeM5 > closeM5Prev);
-   else        c.c9_candle = (closeM5 < closeM5Prev);
+   //--- 9. bougie M5 cloturee confirmante, au-dela du milieu de zone
+   bool beyond = true;
+   if(rules.requireMid && ob.valid)
+     {
+      double mid = (ob.top + ob.bot) * 0.5;
+      if(dir > 0) beyond = (closeM5 > mid);
+      else        beyond = (closeM5 < mid);
+     }
+   if(dir > 0) c.c9_candle = (closeM5 > closeM5Prev) && beyond;
+   else        c.c9_candle = (closeM5 < closeM5Prev) && beyond;
 
    //--- niveaux indicatifs
    if(c.c4_ob)
-      SMC_ComputeLevels(c, dir, closeM5, ob.bot, ob.top, buffer, tp1R, tp2R);
+      SMC_ComputeLevels(c, dir, closeM5, ob.bot, ob.top, rules.buffer,
+                        rules.tp1R, rules.tp2R);
   }
 
 //+------------------------------------------------------------------+

@@ -30,6 +30,9 @@ input int               InpObLookback     = 10;
 input int               InpFvgLookback    = 20;
 input double            InpFvgMaxFill     = 0.50;
 input int               InpSweepMaxBars   = 20;
+input double            InpZoneTolPct     = 20.0;   // Tolerance d'entree (% hauteur OB)
+input bool              InpRequireMid     = true;   // Cloture au-dela du milieu de zone
+input bool              InpRequireOverlap = true;   // Le FVG doit recouvrir l'OB
 
 input group             "Indicateurs"
 input int               InpEmaFast        = 50;
@@ -57,7 +60,10 @@ input group             "Execution"
 input int               InpMagic          = 20270101;
 input int               InpSlippagePoints = 100;
 input bool              InpAutoStart      = true;   // AUTO TRADING actif au demarrage
-input bool              InpCloseOnDailyLoss = true; // Fermer les positions si perte du jour atteinte
+input bool              InpCloseOnDailyLoss = true; // Fermer si perte du jour atteinte
+input double            InpPartialPct     = 50.0;   // % ferme a TP1 (0 = desactive)
+input double            InpTrailStartR    = 1.0;    // Trailing actif a partir de xR (0 = off)
+input double            InpTrailDistR     = 0.5;    // Distance du trailing en R
 
 input group             "Affichage"
 input bool              InpShowPanel      = true;
@@ -75,6 +81,7 @@ SMC_Zone       gOb;
 SMC_Zone       gFvg;
 SMC_Filters    gFilters;
 SMC_Conditions gCond;
+SMC_Rules      gRules;
 bool           gSweepOk = false;
 int            gSweepDir = 0;
 bool           gCandleOk = false;
@@ -83,7 +90,7 @@ string         gBlock = "";
 bool           gAutoOn = true;
 datetime       gLastBar = 0;
 datetime       gLastTradeBar = 0;
-int            gLastBreakTraded = -1;
+datetime       gLastBosTime = 0;
 datetime       gLastPanel = 0;
 double         gEntry = 0.0, gSl = 0.0, gTp1 = 0.0, gTp2 = 0.0, gRr = 0.0;
 
@@ -132,6 +139,7 @@ int OnInit()
      }
 
    gAutoOn = InpAutoStart;
+   LoadState();
    SMC_ZoneReset(gOb);
    SMC_ZoneReset(gFvg);
    SMC_BreakReset(gBreak);
@@ -341,6 +349,20 @@ bool OpenTrade(const int dir, const double entry, const double sl, const double 
       return false;
      }
 
+   // memorise TP1 et le risque initial par position ouverte
+   double riskDist = MathAbs(price - sl);
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+     {
+      ulong ptk = PositionGetTicket(i);
+      if(ptk == 0) continue;
+      if(PositionGetString(POSITION_SYMBOL) != _Symbol) continue;
+      if((int)PositionGetInteger(POSITION_MAGIC) != InpMagic) continue;
+      string kTp1 = "SMC_TP1_" + IntegerToString((int)ptk);
+      if(GlobalVariableCheck(kTp1)) continue;
+      GlobalVariableSet(kTp1, gTp1);
+      GlobalVariableSet("SMC_RSK_" + IntegerToString((int)ptk), riskDist);
+     }
+
    PrintFormat("SMC_EA : %s %.2f lots a %.2f  SL %.2f  TP %.2f",
                (dir > 0 ? "BUY" : "SELL"), lots, price, sl, tp);
    return true;
@@ -379,6 +401,9 @@ bool BuildAnalysis()
    gSweepDir = 0;
    gCandleOk = false;
 
+   if(!SMC_MtfSyncOk(_Symbol))
+     { gReason = "Barres superieures non cloturees (sync MTF)"; return false; }
+
    MqlRates r15[]; ArraySetAsSeries(r15, true);
    int n15 = CopyRates(_Symbol, PERIOD_M15, 0, InpLookback, r15);
    if(n15 < 80) { gReason = "Historique M15 insuffisant"; return false; }
@@ -408,7 +433,7 @@ bool BuildAnalysis()
      {
       if(SMC_FindOrderBlock(o15, h15, l15, c15, n15, gBreak.bar,
                             gBreak.dir, InpObLookback, gOb))
-         SMC_UpdateZone(gOb, h15, l15, c15, n15, gBreak.dir);
+         SMC_UpdateZone(gOb, h15, l15, c15, n15, gBreak.dir, gBreak.bar);
 
       if(SMC_FindFvg(h15, l15, n15, gBreak.bar, gBreak.dir, InpFvgLookback, gFvg))
          SMC_UpdateFvgFill(gFvg, h15, l15, n15, gBreak.dir);
@@ -431,18 +456,19 @@ bool BuildAnalysis()
       else                  gCandleOk = (c5[1] < c5[2]);
      }
 
-   double buffer = InpSlBufferPoints * _Point;
+   gRules.maxBreakBars   = InpBosMaxBars;
+   gRules.maxFvgFill     = InpFvgMaxFill;
+   gRules.buffer         = InpSlBufferPoints * _Point;
+   gRules.tp1R           = InpTp1R;
+   gRules.tp2R           = InpTp2R;
+   gRules.requireMid     = InpRequireMid;
+   gRules.requireOverlap = InpRequireOverlap;
+   gRules.zoneTol        = 0.0;
+   if(gOb.valid && gOb.top > gOb.bot)
+      gRules.zoneTol = (gOb.top - gOb.bot) * InpZoneTolPct / 100.0;
 
-   if(gFilters.bias > 0)
-      SMC_EvaluateDirection(gCond, 1, gFilters, gBreak, gOb, gFvg,
-                            gSweepOk, gSweepDir, c5[1], c5[2],
-                            InpBosMaxBars, InpFvgMaxFill, buffer,
-                            InpTp1R, InpTp2R);
-   else
-      SMC_EvaluateDirection(gCond, -1, gFilters, gBreak, gOb, gFvg,
-                            gSweepOk, gSweepDir, c5[1], c5[2],
-                            InpBosMaxBars, InpFvgMaxFill, buffer,
-                            InpTp1R, InpTp2R);
+   SMC_EvaluateDirection(gCond, gFilters.bias, gFilters, gBreak, gOb, gFvg,
+                         gSweepOk, gSweepDir, c5[1], c5[2], gRules);
 
    if(!SMC_ConditionsAll(gCond))
      {
@@ -472,7 +498,7 @@ bool CanTrade()
 
    double bal = AccountInfoDouble(ACCOUNT_BALANCE);
    double maxLoss = bal * InpMaxDailyLoss / 100.0;
-   if(maxLoss > 0.0 && DailyResult() <= -maxLoss)
+   if(maxLoss > 0.0 && (DailyResult() + FloatingPL()) <= -maxLoss)
      { gBlock = "Perte journaliere atteinte"; return false; }
 
    double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
@@ -495,10 +521,55 @@ bool CanTrade()
   }
 
 //+------------------------------------------------------------------+
-//| Gestion des positions : break-even en R                          |
+//| Perte flottante des positions de cet EA                          |
+//+------------------------------------------------------------------+
+double FloatingPL()
+  {
+   double sum = 0.0;
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+     {
+      ulong tk = PositionGetTicket(i);
+      if(tk == 0) continue;
+      if(PositionGetString(POSITION_SYMBOL) != _Symbol) continue;
+      if((int)PositionGetInteger(POSITION_MAGIC) != InpMagic) continue;
+      sum += PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
+     }
+   return sum;
+  }
+
+//+------------------------------------------------------------------+
+//| Persistance de l'identifiant du dernier BOS traite               |
+//+------------------------------------------------------------------+
+string PersistKey()
+  {
+   return "SMC_LASTBOS_" + _Symbol;
+  }
+
+void LoadState()
+  {
+   gLastBosTime = 0;
+   if(GlobalVariableCheck(PersistKey()))
+      gLastBosTime = (datetime)GlobalVariableGet(PersistKey());
+  }
+
+void SaveState(const datetime bosTime)
+  {
+   gLastBosTime = bosTime;
+   GlobalVariableSet(PersistKey(), (double)bosTime);
+  }
+
+//+------------------------------------------------------------------+
+//| Gestion des positions : TP1 partiel, break-even, trailing        |
 //+------------------------------------------------------------------+
 void ManagePositions()
   {
+   double step     = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
+   double minVol   = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
+   double bid      = SymbolInfoDouble(_Symbol, SYMBOL_BID);
+   double ask      = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
+   double stopLvl  = (double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL) * _Point;
+   if(step <= 0.0) step = 0.01;
+
    for(int i = PositionsTotal() - 1; i >= 0; i--)
      {
       ulong tk = PositionGetTicket(i);
@@ -509,33 +580,88 @@ void ManagePositions()
       double open = PositionGetDouble(POSITION_PRICE_OPEN);
       double sl   = PositionGetDouble(POSITION_SL);
       double tp   = PositionGetDouble(POSITION_TP);
-      if(sl <= 0.0) continue;
-      double risk = MathAbs(open - sl);
+      double vol  = PositionGetDouble(POSITION_VOLUME);
+      bool isBuy  = ((ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
+      if(vol <= 0.0) continue;
+
+      string kTp1 = "SMC_TP1_" + IntegerToString((int)tk);
+      string kRsk = "SMC_RSK_" + IntegerToString((int)tk);
+      string kPar = "SMC_PAR_" + IntegerToString((int)tk);
+      if(!GlobalVariableCheck(kTp1) || !GlobalVariableCheck(kRsk)) continue;
+
+      double tp1  = GlobalVariableGet(kTp1);
+      double risk = GlobalVariableGet(kRsk);
       if(risk <= 0.0) continue;
 
-      bool isBuy = ((ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
-      double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
-      double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
       double moved = isBuy ? (bid - open) : (open - ask);
+      bool partialDone = (GlobalVariableCheck(kPar) && GlobalVariableGet(kPar) > 0.5);
 
-      //--- break-even a 1R, jamais dans le sens d'une hausse du risque
+      //--- fermeture partielle a TP1
+      if(!partialDone && InpPartialPct > 0.0)
+        {
+         bool hit = isBuy ? (bid >= tp1) : (ask <= tp1);
+         if(hit)
+           {
+            double closeVol = MathFloor((vol * InpPartialPct / 100.0) / step) * step;
+            if(closeVol >= minVol && (vol - closeVol) >= minVol)
+              {
+               MqlTradeRequest r; MqlTradeResult rr;
+               ZeroMemory(r); ZeroMemory(rr);
+               r.action       = TRADE_ACTION_DEAL;
+               r.position     = tk;
+               r.symbol       = _Symbol;
+               r.volume       = closeVol;
+               r.type         = isBuy ? ORDER_TYPE_SELL : ORDER_TYPE_BUY;
+               r.price        = isBuy ? bid : ask;
+               r.deviation    = InpSlippagePoints;
+               r.magic        = InpMagic;
+               r.comment      = "SMC TP1";
+               r.type_filling = FillingMode();
+               if(OrderSend(r, rr) && rr.retcode == TRADE_RETCODE_DONE)
+                 {
+                  GlobalVariableSet(kPar, 1.0);
+                  PrintFormat("SMC_EA : #%I64u partiel %.2f ferme a TP1", tk, closeVol);
+                 }
+               else
+                  PrintFormat("SMC_EA : partiel #%I64u refuse retcode %d", tk, rr.retcode);
+              }
+            else
+               GlobalVariableSet(kPar, 1.0);   // volume indivisible : on n'insiste pas
+           }
+        }
+
+      //--- stop candidat : break-even puis trailing, jamais a la baisse du gain
+      double want = sl;
+      if(InpTrailStartR > 0.0 && moved >= risk * InpTrailStartR)
+        {
+         double trail = isBuy ? (bid - risk * InpTrailDistR) : (ask + risk * InpTrailDistR);
+         if(isBuy) { if(want <= 0.0 || trail > want) want = trail; }
+         else      { if(want <= 0.0 || trail < want) want = trail; }
+        }
       if(moved >= risk)
         {
-         bool need = isBuy ? (sl < open) : (sl > open);
-         if(need)
-           {
-            MqlTradeRequest r; MqlTradeResult rr;
-            ZeroMemory(r); ZeroMemory(rr);
-            r.action   = TRADE_ACTION_SLTP;
-            r.position = tk;
-            r.symbol   = _Symbol;
-            r.sl       = open;
-            r.tp       = tp;
-            if(OrderSend(r, rr))
-               PrintFormat("SMC_EA : #%I64u stop a l'entree", tk);
-            else
-               PrintFormat("SMC_EA : break-even refuse #%I64u retcode %d", tk, rr.retcode);
-           }
+         if(isBuy && (want <= 0.0 || want < open)) want = open;
+         if(!isBuy && (want <= 0.0 || want > open)) want = open;
+        }
+      if(want <= 0.0) want = sl;
+
+      //--- on ne deplace le stop que s'il reduit le risque
+      bool better = false;
+      if(isBuy)  better = (sl <= 0.0 || want > sl + _Point * 0.5);
+      else       better = (sl <= 0.0 || want < sl - _Point * 0.5);
+      if(better && MathAbs((isBuy ? bid : ask) - want) >= stopLvl)
+        {
+         MqlTradeRequest r; MqlTradeResult rr;
+         ZeroMemory(r); ZeroMemory(rr);
+         r.action   = TRADE_ACTION_SLTP;
+         r.position = tk;
+         r.symbol   = _Symbol;
+         r.sl       = NormalizeDouble(want, _Digits);
+         r.tp       = tp;
+         if(OrderSend(r, rr))
+            PrintFormat("SMC_EA : #%I64u stop deplace a %.2f", tk, r.sl);
+         else
+            PrintFormat("SMC_EA : deplacement refuse #%I64u retcode %d", tk, rr.retcode);
         }
      }
   }
@@ -669,7 +795,8 @@ void OnTick()
    //--- protection journaliere
    double bal = AccountInfoDouble(ACCOUNT_BALANCE);
    double maxLoss = bal * InpMaxDailyLoss / 100.0;
-   if(InpCloseOnDailyLoss && maxLoss > 0.0 && DailyResult() <= -maxLoss)
+   if(InpCloseOnDailyLoss && maxLoss > 0.0 &&
+      (DailyResult() + FloatingPL()) <= -maxLoss)
      {
       CloseAll("perte journaliere atteinte");
       gBlock = "Perte journaliere atteinte";
@@ -691,7 +818,9 @@ void OnTick()
    gLastBar = bar;
 
    if(!BuildAnalysis()) return;
-   if(gBreak.bar == gLastBreakTraded)
+
+   datetime bosTime = iTime(_Symbol, PERIOD_M15, gBreak.bar);
+   if(bosTime > 0 && bosTime == gLastBosTime)
      {
       gBlock = "BOS deja exploite";
       return;
@@ -703,6 +832,6 @@ void OnTick()
       return;
 
    gLastTradeBar = bar;
-   gLastBreakTraded = gBreak.bar;
+   SaveState(bosTime);
   }
 //+------------------------------------------------------------------+

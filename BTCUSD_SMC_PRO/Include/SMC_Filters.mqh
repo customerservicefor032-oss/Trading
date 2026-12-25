@@ -1,4 +1,4 @@
-//+------------------------------------------------------------------+
+﻿//+------------------------------------------------------------------+
 //|                                                  SMC_Filters.mqh |
 //|      Filtres techniques : EMA 50/200 H1, RSI M15 et M5,          |
 //|      momentum. Toutes les lectures se font sur barre cloturee.   |
@@ -27,6 +27,23 @@ bool SMC_ReadValue(const int handle, const int shift, double &value)
    if(buf[0] == 0.0) return false;
 
    value = buf[0];
+   return true;
+  }
+
+//+------------------------------------------------------------------+
+//| Verifie que les barres superieures sont bien terminees avant     |
+//| la barre de decision. Empeche tout usage d'une bougie ouverte.   |
+//+------------------------------------------------------------------+
+bool SMC_MtfSyncOk(const string symbol)
+  {
+   datetime tH1  = iTime(symbol, PERIOD_H1,  1);
+   datetime tM15 = iTime(symbol, PERIOD_M15, 1);
+   datetime tM5  = iTime(symbol, PERIOD_M5,  1);
+   if(tH1 <= 0 || tM15 <= 0 || tM5 <= 0) return false;
+
+   datetime closeM5 = tM5 + PeriodSeconds(PERIOD_M5);
+   if(tH1  + PeriodSeconds(PERIOD_H1)  > closeM5) return false;
+   if(tM15 + PeriodSeconds(PERIOD_M15) > closeM5) return false;
    return true;
   }
 
