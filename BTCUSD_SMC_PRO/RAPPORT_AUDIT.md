@@ -252,6 +252,19 @@ performance n'est publié, ni win rate, ni profit factor, ni expectancy.
 7. Tests : glisser SMC_Tests sur un graphique, lire le journal
 ```
 
+### Desactiver l'EA
+
+Trois niveaux, du plus doux au plus radical :
+
+| Niveau | Action | Nouveaux trades | Gestion des positions | Protection journaliere |
+|---|---|---|---|---|
+| 1 | bouton `AUTO : ON/OFF` | bloques | **continue** | **active** |
+| 2 | bouton Algo Trading de MT5 | bloques | arretee | arretee |
+| 3 | retirer l'EA du graphique | bloques | arretee | arretee |
+
+L'etat du bouton est conserve dans `SMC_AUTO_<symbole>` : un redemarrage
+du terminal ne remet pas AUTO sur ON.
+
 ### Position des panneaux
 
 Chaque panneau a son propre paramètre `InpPanelCorner` :

@@ -139,7 +139,7 @@ int OnInit()
       return INIT_FAILED;
      }
 
-   gAutoOn = InpAutoStart;
+   LoadAutoState();
    LoadState();
    SMC_ZoneReset(gOb);
    SMC_ZoneReset(gFvg);
@@ -560,6 +560,28 @@ void SaveState(const datetime bosTime)
   }
 
 //+------------------------------------------------------------------+
+//| Persistance de l'etat AUTO TRADING                               |
+//| Sans cela, un redemarrage du terminal remettait AUTO sur ON.     |
+//+------------------------------------------------------------------+
+string AutoKey()
+  {
+   return "SMC_AUTO_" + _Symbol;
+  }
+
+void LoadAutoState()
+  {
+   if(GlobalVariableCheck(AutoKey()))
+      gAutoOn = (GlobalVariableGet(AutoKey()) > 0.5);
+   else
+      gAutoOn = InpAutoStart;
+  }
+
+void SaveAutoState()
+  {
+   GlobalVariableSet(AutoKey(), gAutoOn ? 1.0 : 0.0);
+  }
+
+//+------------------------------------------------------------------+
 //| Gestion des positions : TP1 partiel, break-even, trailing        |
 //+------------------------------------------------------------------+
 void ManagePositions()
@@ -783,7 +805,9 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam,
    if(id != CHARTEVENT_OBJECT_CLICK) return;
    if(sparam != "SMC_EA_BTN") return;
    gAutoOn = !gAutoOn;
-   PrintFormat("SMC_EA : AUTO TRADING %s", gAutoOn ? "ACTIVE" : "COUPE");
+   SaveAutoState();
+   PrintFormat("SMC_EA : AUTO TRADING %s (etat conserve apres redemarrage)",
+               gAutoOn ? "ACTIVE" : "COUPE");
    Panel();
   }
 
