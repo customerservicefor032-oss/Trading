@@ -190,13 +190,25 @@
         <article class="card">
           <h3>RISQUE</h3>
           <label class="field">
-            <span>Capital (USD)</span>
-            <input id="capital" type="number" inputmode="decimal" min="1" step="1" value="50" />
+            <span>Type de compte</span>
+            <select id="account-type">
+              <option value="cent" selected>Cent — capital saisi en cent</option>
+              <option value="standard">Standard — capital saisi en USD</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Capital</span>
+            <input id="capital" type="number" inputmode="decimal" min="1" step="1" value="200" />
+          </label>
+          <label class="field">
+            <span>Taille du contrat (onces par lot)</span>
+            <input id="contract-size" type="number" inputmode="decimal" min="1" step="1" value="1" />
           </label>
           <label class="field">
             <span>Risque par trade (%)</span>
-            <input id="risk" type="number" inputmode="decimal" min="0.1" max="5" step="0.1" value="0.5" />
+            <input id="risk" type="number" inputmode="decimal" min="0.1" max="100" step="0.5" value="10" />
           </label>
+          <p class="muted tiny" id="risk-summary" style="margin:2px 0 0"></p>
         </article>
         <article class="card">
           <h3>ALERTES</h3>
@@ -233,13 +245,6 @@
             <span>Score minimum pour alerter</span>
             <input id="min-score" type="number" min="0" max="100" step="5" value="0" />
           </label>
-          <label class="switch">
-            <span>Stop minimum (USD)</span>
-            <input id="min-stop" type="number" min="0" max="20" step="0.5" value="5" />
-          </label>
-          <p class="muted tiny" style="margin:2px 0 10px">
-            Sous cette distance, le spread coûte trop cher par rapport au risque : le signal est refusé.
-          </p>
           <label class="switch">
             <span>Coupure après 2 pertes le même jour</span>
             <input id="daily-stop" type="checkbox" checked />

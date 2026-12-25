@@ -483,3 +483,14 @@ nav button.active { color: var(--blue); font-weight: 700; }
   from { opacity: 0; transform: translateY(8px); }
   to   { opacity: 1; transform: translateY(0); }
 }
+
+/* Champ select aligné sur les inputs */
+.field select {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #385886;
+  background: #16233b;
+  color: #cfe0f5;
+  font-size: 14px;
+}

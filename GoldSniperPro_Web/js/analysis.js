@@ -2,7 +2,7 @@
    MarketStructure, PriceAction, CandleAggregator, AnalysisInputs).
    Le score mesure la qualité d'une configuration, jamais une probabilité de gain. */
 
-import { adx, atr, ema, macd, planPosition, rsi } from './engine.js';
+import { adx, atr, ema, macd, rsi } from './engine.js';
 import { smcReading } from './smc.js';
 import { SESSIONS, nyLabel, sessionOf } from './session.js';
 
@@ -45,10 +45,8 @@ export const DEFAULT_ANALYSIS_SETTINGS = {
   rsiSellMax: 48,
   adxMin: 20,
   adxStrong: 35,
-  directionMargin: 15,
-  confirmScore: 70,
+  /* Point 1 : plus de score parallele. Point 2 : plus de minStopUsd. */
   maxSpreadUsd: 1.5,
-  maxSpreadAtrRatio: 0.3,
   maxCandleAgeSeconds: 900,
   maxQuoteAgeSeconds: 90,
   swingSpan: 2,
@@ -58,7 +56,6 @@ export const DEFAULT_ANALYSIS_SETTINGS = {
   tp2R: 1.6,
   tp3R: 2.2,
   entryZoneAtr: 0.15,
-  minStopUsd: 5,
   slippageUsd: 0.2,
   smcGuard: true,
   sessionMode: 'NY_ONLY',
@@ -346,111 +343,6 @@ function pullbackTest(last, emaMid, structure) {
   return false;
 }
 
-function factors({ buy, close, emaFast, emaMid, emaSlow, emaTrend, rsiValue, histogram, previousHistogram, adxValue, structure, confirmation, context, settings }) {
-  const p = settings.points;
-  const sign = buy ? 1 : -1;
-  const out = [];
-
-  const conditions = [
-    emaFast != null && emaMid != null && (emaFast - emaMid) * sign > 0,
-    emaMid != null && emaSlow != null && (emaMid - emaSlow) * sign > 0,
-    emaSlow != null && emaTrend != null && (emaSlow - emaTrend) * sign > 0,
-    emaTrend != null && (close - emaTrend) * sign > 0,
-  ];
-  const emaPoints = conditions.filter(Boolean).length * (p.ema / 4);
-  out.push({
-    label: 'Alignement EMA 9/21/50/200',
-    points: emaPoints,
-    maxPoints: p.ema,
-    positive: emaPoints >= p.ema * 0.6,
-  });
-
-  const breakout = buy ? structure.bosUp || structure.chochUp : structure.bosDown || structure.chochDown;
-  const trendOk = structure.trend === (buy ? TREND.HAUSSIERE : TREND.BAISSIERE);
-  const structurePoints = breakout && trendOk ? p.structure : breakout || trendOk ? p.structure * 0.5 : 0;
-  out.push({
-    label: `Structure ${buy ? 'HH/HL' : 'LH/LL'} et cassure`,
-    points: structurePoints,
-    maxPoints: p.structure,
-    positive: structurePoints >= p.structure * 0.5,
-  });
-
-  const rsiOk = buy
-    ? rsiValue >= settings.rsiBuyMin && rsiValue <= settings.rsiBuyMax
-    : rsiValue >= settings.rsiSellMin && rsiValue <= settings.rsiSellMax;
-  out.push({
-    label: `RSI ${num(rsiValue)} dans la zone ${buy ? 'achat' : 'vente'}`,
-    points: rsiOk ? p.rsi : 0,
-    maxPoints: p.rsi,
-    positive: rsiOk,
-  });
-
-  const histPositive = histogram != null && histogram * sign > 0;
-  const accelerating = histPositive && previousHistogram != null && Math.abs(histogram) > Math.abs(previousHistogram);
-  const macdPoints = (histPositive ? p.macd * 0.7 : 0) + (accelerating ? p.macd * 0.3 : 0);
-  out.push({
-    label: 'MACD histogramme',
-    points: macdPoints,
-    maxPoints: p.macd,
-    positive: macdPoints >= p.macd * 0.7,
-  });
-
-  let adxPoints = 0;
-  if (adxValue >= settings.adxStrong) adxPoints = p.adx;
-  else if (adxValue > settings.adxMin) {
-    adxPoints = (p.adx * (adxValue - settings.adxMin)) / (settings.adxStrong - settings.adxMin);
-  }
-  out.push({ label: `ADX ${num(adxValue)}`, points: adxPoints, maxPoints: p.adx, positive: adxPoints >= p.adx * 0.5 });
-
-  const confirmOk = confirmation.aligned && confirmation.direction === (buy ? BUY : SELL);
-  out.push({
-    label: `Confirmation ${confirmation.label}`,
-    points: confirmOk ? p.confirmation : 0,
-    maxPoints: p.confirmation,
-    positive: confirmOk,
-  });
-
-  const contextOk = context.close != null && context.emaFast != null && (context.close - context.emaFast) * sign > 0;
-  out.push({
-    label: `Contexte ${context.label}`,
-    points: contextOk ? p.context : 0,
-    maxPoints: p.context,
-    positive: contextOk,
-  });
-
-  return out;
-}
-
-function levels(direction, close, atrValue, mode, capitalUsd, riskPercent, settings, spreadUsd) {
-  if (direction === NEUTRE) return null;
-  const sign = direction === BUY ? 1 : -1;
-  const stop = close - sign * mode.stopsAtr * atrValue;
-  const risk = Math.abs(close - stop);
-  if (risk <= 0) return null;
-  // Le volume se calcule sur un risque plus large que la seule distance au stop :
-  // demi-spread d'entrée et slippage estimé s'ajoutent au risque réel.
-  const sizingRisk = risk + Math.max(0, spreadUsd ?? 0) / 2 + Math.max(0, settings.slippageUsd ?? 0);
-  const plan = planPosition(capitalUsd, riskPercent, sizingRisk);
-  return {
-    direction,
-    entryLow: close - sign * settings.entryZoneAtr * atrValue,
-    entryHigh: close + sign * settings.entryZoneAtr * atrValue,
-    stopLoss: stop,
-    tp1: close + sign * settings.tp1R * risk,
-    tp2: close + sign * settings.tp2R * risk,
-    tp3: close + sign * settings.tp3R * risk,
-    riskPerUnit: risk,
-    sizingRiskUsd: sizingRisk,
-    rewardRisk1: settings.tp1R,
-    rewardRisk2: settings.tp2R,
-    rewardRisk3: settings.tp3R,
-    lots: plan.lots,
-    minLotRiskUsd: plan.riskPerLot * 0.01,
-    riskBudgetUsd: plan.budget,
-    message: plan.message,
-  };
-}
-
 export function analyze({
   modeKey,
   entryCandles,
@@ -463,6 +355,7 @@ export function analyze({
   capitalUsd = 50,
   riskPercent = 0.5,
   settings = DEFAULT_ANALYSIS_SETTINGS,
+  decision = null,
 }) {
   const mode = MODES[modeKey];
   const entry = closedOnly(entryCandles, mode.entrySeconds, nowEpochSeconds);
@@ -531,143 +424,50 @@ export function analyze({
   const confirmation = read(confirm, mode.confirmLabel, settings.emaMid, settings.emaSlow);
   const contextReading = read(context, mode.contextLabel, settings.emaSlow, settings.emaSlow);
 
-  const common = {
-    close: last.close,
-    emaFast,
-    emaMid,
-    emaSlow,
-    emaTrend,
-    rsiValue,
-    histogram,
-    previousHistogram,
-    adxValue,
-    structure,
-    confirmation,
-    context: contextReading,
-    settings,
-  };
-  const buyFactors = factors({ ...common, buy: true });
-  const sellFactors = factors({ ...common, buy: false });
-  const sum = (list) => list.reduce((acc, f) => acc + f.points, 0);
-  const buyScore = sum(buyFactors);
-  const sellScore = sum(sellFactors);
+  /* Point 1 : analysis.js ne calcule plus aucun signal. Direction, score,
+     niveaux et etat viennent exclusivement de engine.js. Les lectures
+     locales (structure, price action, SMC, confirmation) restent un detail
+     d'affichage, jamais une decision. */
+  const signal = decision && decision.type === 'signal' ? decision.signal : null;
+  const direction = signal ? signal.direction : NEUTRE;
+  const score = signal
+    ? signal.score.total
+    : Math.round((decision && decision.snapshot && decision.snapshot.score) || 0);
 
-  let direction = NEUTRE;
-  if (buyScore - sellScore >= settings.directionMargin) direction = BUY;
-  else if (sellScore - buyScore >= settings.directionMargin) direction = SELL;
+  const tradeLevels = signal
+    ? {
+        direction: signal.direction,
+        entry: signal.levels.entry,
+        stopLoss: signal.levels.stopLoss,
+        tp1: signal.levels.tp1,
+        tp2: signal.levels.tp2,
+        tp3: signal.levels.tp3,
+        riskPerUnit: Math.abs(signal.levels.entry - signal.levels.stopLoss),
+        rewardRisk1: 1.0,
+        rewardRisk2: 1.6,
+        rewardRisk3: 2.2,
+        lots: signal.sizing ? signal.sizing.lots : null,
+        sizing: signal.sizing || null,
+      }
+    : null;
 
-  const usedFactors = direction === BUY ? buyFactors : direction === SELL ? sellFactors : [...buyFactors, ...sellFactors];
-  const score = direction === NEUTRE ? Math.max(buyScore, sellScore) : direction === BUY ? buyScore : sellScore;
-  const tradeLevels = levels(direction, last.close, atrValue, mode, capitalUsd, riskPercent, settings, spread);
-
-  const dataBlocks = [];
-  const technicalGates = [];
-  const executionNotes = [];
-
-  if (closeAge < 0 || closeAge > settings.maxCandleAgeSeconds) {
-    dataBlocks.push(
-      `Bougie ${mode.entryLabel} périmée : clôturée il y a ${closeAge} s ` +
-        `(maximum ${settings.maxCandleAgeSeconds} s).`,
-    );
-  }
-  if (quoteAgeSeconds != null && quoteAgeSeconds > settings.maxQuoteAgeSeconds) {
-    dataBlocks.push(`Cotation périmée : ${quoteAgeSeconds} s (maximum ${settings.maxQuoteAgeSeconds} s).`);
-  }
-  if (spread == null) {
-    dataBlocks.push('Spread indisponible : aucun bid/ask réel reçu, entrée non autorisée.');
-  } else {
-    if (spread > settings.maxSpreadUsd) {
-      dataBlocks.push(`Spread $${num(spread)} au-dessus du plafond $${num(settings.maxSpreadUsd)}.`);
-    }
-    if (spread > settings.maxSpreadAtrRatio * atrValue) {
-      dataBlocks.push(
-        `Spread $${num(spread)} supérieur à ${Math.round(settings.maxSpreadAtrRatio * 100)} % de l'ATR ` +
-          `(${num(settings.maxSpreadAtrRatio * atrValue)}).`,
-      );
-    }
-  }
-  if (direction !== NEUTRE) {
-    if (!structureConfirmed(direction, structure)) {
-      technicalGates.push(
-        `Structure non confirmée : aucun BOS/CHOCH ${direction} sur bougie clôturée ` +
-          `(structure ${structure.trend}).`,
-      );
-    }
-    if (!confirmation.aligned) {
-      technicalGates.push(
-        `Confirmation ${mode.confirmLabel} non alignée (EMA ${settings.emaMid}/${settings.emaSlow} ${confirmation.direction}).`,
-      );
-    }
-    if (adxValue < settings.adxMin) {
-      technicalGates.push(`ADX ${num(adxValue)} sous le seuil ${Math.round(settings.adxMin)} : pas de tendance exploitable.`);
-    }
-    if (score < settings.confirmScore) {
-      technicalGates.push(`Score ${Math.round(score)}/100 sous le seuil de confirmation ${settings.confirmScore}.`);
-    }
-    const minStop = settings.minStopUsd ?? 0;
-    if (tradeLevels && minStop > 0 && tradeLevels.riskPerUnit < minStop) {
-      const cost = spread == null ? null : (100 * spread) / tradeLevels.riskPerUnit;
-      technicalGates.push(
-        `Stop trop serré : ${num(tradeLevels.riskPerUnit)} USD pour un minimum de ${num(minStop)} USD` +
-          (cost == null ? '.' : `. Le spread en coûterait ${Math.round(cost)} % du risque.`),
-      );
-    }
-  }
+  const usedFactors = signal
+    ? signal.score.components.map((c) => ({
+        label: c.label,
+        points: c.points,
+        maxPoints: c.maxPoints,
+        positive: c.maxPoints > 0 ? c.points >= c.maxPoints * 0.6 : c.points >= 0,
+      }))
+    : [];
 
   const smc = smcReading({ candles: entry, atrValue, adxValue, direction, structure });
-  const conflictNote = smc.conflict && settings.smcGuard !== false
-    ? `Conflit : le technique donne ${direction}, la lecture Smart Money donne ` +
-      `${smc.bias.toLowerCase()} (${smc.opposing} modules contre). Attente imposée, ` +
-      `aucune direction choisie par défaut.`
-    : null;
-
   const session = sessionOf(last.epochSeconds);
-  const sessionNote = settings.sessionMode === 'NY_ONLY' && session !== SESSIONS.NEWYORK
-    ? `Hors session New York (${nyLabel(last.epochSeconds)}, session ${session.toLowerCase()}) : ` +
-      `signaux suspendus. Seule la session New York est active.`
-    : null;
-
-  let state = STATE.POTENTIEL;
-  if (direction === NEUTRE) state = STATE.ATTENDRE;
-  else if (dataBlocks.length) state = STATE.ATTENDRE;
-  else if (conflictNote) state = STATE.ATTENDRE;
-  else if (!technicalGates.length) state = STATE.CONFIRME;
-  if (sessionNote) state = STATE.ATTENDRE;
-
-  if (tradeLevels == null) {
-    executionNotes.push(
-      direction === NEUTRE
-        ? 'Aucun niveau à proposer : direction indécise, aucune tendance nette.'
-        : 'Aucun niveau calculable : ATR indisponible.',
-    );
-  } else if (tradeLevels.lots == null) {
-    executionNotes.push(
-      `Lot minimum 0,01 refusé : il risquerait $${num(tradeLevels.minLotRiskUsd)} pour un budget de ` +
-        `$${num(tradeLevels.riskBudgetUsd)} (capital × risque).`,
-    );
-  }
-
-  const reasons = [
-    ...(sessionNote ? [sessionNote] : []),
-    ...(conflictNote ? [conflictNote] : []),
-    ...dataBlocks,
-    ...technicalGates,
-    ...executionNotes,
-  ];
-  if (!reasons.length && direction === NEUTRE) {
-    reasons.push(
-      `Aucune direction dominante : écart de preuves ${Math.round(Math.abs(buyScore - sellScore))} points ` +
-        `(minimum ${Math.round(settings.directionMargin)}).`,
-    );
-  }
-  if (!reasons.length) {
-    reasons.push(`Toutes les conditions sont réunies sur la bougie ${mode.entryLabel} clôturée du ${stamp(last.epochSeconds)}.`);
-  }
+  const reasons = decision && decision.reasons ? [...decision.reasons] : [];
 
   return {
     mode,
     direction,
-    state,
+    state: signal ? STATE.CONFIRME : STATE.ATTENDRE,
     score: Math.min(100, Math.max(0, Math.round(score))),
     factors: usedFactors,
     levels: tradeLevels,
@@ -682,7 +482,7 @@ export function analyze({
     triggerCandleEpoch: last.epochSeconds,
     analyzedAtEpoch: nowEpochSeconds,
     reasons,
-    executionBlocked: tradeLevels == null || tradeLevels.lots == null,
+    executionBlocked: !signal,
     priceAction: priceAction(entry, atrValue),
     smc,
     session,

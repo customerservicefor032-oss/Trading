@@ -1,6 +1,6 @@
 import { trailingStop } from './trailing.js';
 import { DerivClient, GOLD_SYMBOL } from './deriv.js';
-import { DEFAULT_SETTINGS, REFUSAL_LABELS, ema, evaluate, fmt, planPosition } from './engine.js';
+import { DEFAULT_SETTINGS, REFUSAL_LABELS, ema, evaluate, fmt } from './engine.js';
 import { blackoutAt, formatCountdown, stampMada, upcomingEvents } from './news.js';
 import { divergenceFor, manageSignal, replay } from './stats.js';
 import { SESSIONS, nyDayKey, nyLabel, sessionOf } from './session.js';
@@ -44,8 +44,10 @@ const state = {
   lastAlertKey: {},
   robotMutedDay: null,
   settings: {
-    capital: 50,
-    risk: 0.5,
+    capital: 200,
+    risk: 10,
+    accountType: 'cent',
+    contractSize: 1,
     notif: false,
     alertConfirmed: true,
     alertPotential: false,
@@ -54,7 +56,6 @@ const state = {
     sessionMode: 'ALL',
     minScore: 0,
     newsWindow: 30,
-    minStopUsd: 5,
     slippageUsd: 0.2,
     dailyStop: true,
     dailyMaxLosses: 2,
@@ -530,7 +531,6 @@ function analysisSettings() {
   return {
     ...DEFAULT_ANALYSIS_SETTINGS,
     sessionMode: state.settings.sessionMode,
-    minStopUsd: state.settings.minStopUsd,
     slippageUsd: state.settings.slippageUsd,
     smcGuard: state.settings.smcGuard,
   };
@@ -546,7 +546,14 @@ function recompute() {
     m15: state.m15,
     quote: state.quote,
     now: nowSeconds,
-    settings: { ...DEFAULT_SETTINGS, sessionMode: state.settings.sessionMode },
+    settings: {
+      ...DEFAULT_SETTINGS,
+      sessionMode: state.settings.sessionMode,
+      capital: state.settings.capital,
+      riskPercent: state.settings.risk,
+      accountType: state.settings.accountType,
+      contractSize: state.settings.contractSize,
+    },
   });
 
   for (const modeKey of Object.keys(MODES)) {
@@ -563,6 +570,7 @@ function recompute() {
       capitalUsd: state.settings.capital,
       riskPercent: state.settings.risk,
       settings: analysisSettings(),
+      decision: state.decision,
     });
     state.analysis[modeKey] = snapshot;
     alertOn(snapshot);
@@ -614,8 +622,21 @@ function renderHeader() {
   badge.textContent = CONN_LABELS[state.conn] || state.conn;
   badge.className = badgeClass();
 
-  el('m-capital').textContent = `$${nf(state.settings.capital, 0)}`;
+  const isCent = state.settings.accountType === 'cent';
+  const capitalReal = isCent ? state.settings.capital / 100 : state.settings.capital;
+  el('m-capital').textContent = isCent
+    ? `${nf(state.settings.capital, 0)} cent = $${nf(capitalReal)}`
+    : `$${nf(state.settings.capital, 0)}`;
   el('m-risk').textContent = `${nf(state.settings.risk, 1)} %`;
+  const summaryEl = el('risk-summary');
+  if (summaryEl) {
+    const riskDisplay = (state.settings.capital * state.settings.risk) / 100;
+    const riskReal = isCent ? riskDisplay / 100 : riskDisplay;
+    summaryEl.textContent = isCent
+      ? `${nf(state.settings.capital, 0)} cent = $${nf(capitalReal)} réel · risque ` +
+        `${nf(state.settings.risk, 1)} % = ${nf(riskDisplay, 2)} cent = $${nf(riskReal)} réel`
+      : `$${nf(state.settings.capital, 0)} · risque ${nf(state.settings.risk, 1)} % = $${nf(riskDisplay)}`;
+  }
 
   const lastQuote = state.quote
     ? [
@@ -678,7 +699,8 @@ function renderDecision() {
       atrValue: s.atr,
     })
     : null;
-    const plan = planPosition(state.settings.capital, state.settings.risk, Math.abs(s.levels.entry - s.levels.stopLoss));
+    /* Point 1 et 2 : le lot vient du moteur, aucun recalcul ici. */
+    const plan = s.sizing;
     box.innerHTML = `
       <article class="signal-card ${s.direction === 'BUY' ? 'buy' : 'sell'}">
         <div class="signal-head">
@@ -716,12 +738,6 @@ function renderDecision() {
     </article>`;
 }
 
-/** Capital nécessaire pour que le lot minimum respecte le risque choisi. */
-function minCapitalFor(riskPerUnit) {
-  const risk = state.settings.risk || 0.5;
-  return (riskPerUnit * 100) / risk;
-}
-
 function renderSignals() {
   const decision = state.decision;
   const box = el('signals');
@@ -736,9 +752,8 @@ function renderSignals() {
         <div class="card-head"><h3>SIGNAUX M5</h3><span class="badge warn">${REFUSAL_LABELS[decision.code] || decision.code || 'ATTENTE'}</span></div>
         <ul class="reasons">${(decision.reasons || []).map((r) => `<li>${r}</li>`).join('')}</ul>
         <div class="levels" style="margin-top:10px">
-          <div class="row"><span>Capital</span><span>${nf(state.settings.capital, 0)} USD</span></div>
-          <div class="row"><span>Risque par trade</span><span>${nf(state.settings.risk, 1)} %</span></div>
-          <div class="row"><span>Budget de risque</span><span>${nf(budget)} USD</span></div>
+          <div class="row"><span>Capital</span><span>${nf(state.settings.capital, 0)} ${state.settings.accountType === 'cent' ? 'cent' : 'USD'}</span></div>
+          <div class="row"><span>Risque par trade</span><span>${nf(state.settings.risk, 1)} % = ${nf(budget, 2)} ${state.settings.accountType === 'cent' ? 'cent' : 'USD'}</span></div>
         </div>
         <p class="muted tiny" style="margin-top:6px">Budget prêt pour le prochain signal confirmé.</p>
       </article>`;
@@ -750,7 +765,8 @@ function renderSignals() {
     ? `<p class="tiny bad" style="margin:6px 0 0">Annonce ${activeNews.label} : entrée déconseillée, le spread peut doubler.</p>`
     : '';
   const risk = Math.abs(s.levels.entry - s.levels.stopLoss);
-  const plan = planPosition(state.settings.capital, state.settings.risk, risk);
+  /* Point 1 et 2 : le lot vient du moteur, aucun recalcul ici. */
+  const plan = s.sizing;
   box.innerHTML = `
     <article class="signal-card ${s.direction === 'BUY' ? 'buy' : 'sell'}">
       <div class="signal-head">
@@ -762,15 +778,17 @@ function renderSignals() {
       <div class="levels">
         <div class="row"><span>Entrée</span><span>${nf(s.levels.entry)}</span></div>
         <div class="row"><span>Stop Loss</span><span>${nf(s.levels.stopLoss)}</span></div>
-        <div class="row"><span>TP1</span><span>${nf(s.levels.tp1)}</span></div>
-        <div class="row"><span>TP2</span><span>${nf(s.levels.tp2)}</span></div>
-        <div class="row"><span>TP3</span><span>${nf(s.levels.tp3)}</span></div>
+        <div class="row"><span>TP1</span><span>${nf(s.levels.tp1)} <small>1.0 R</small></span></div>
+        <div class="row"><span>TP2</span><span>${nf(s.levels.tp2)} <small>1.6 R</small></span></div>
+        <div class="row"><span>TP3</span><span>${nf(s.levels.tp3)} <small>2.2 R</small></span></div>
         ${trailingLevel === null ? '' : `<div class="row"><span>Stop suiveur (2 ATR)</span><span class="ok">${nf(trailingLevel)}</span></div>`}
         ${trailingLevel === null ? '' : '<p class="tiny muted" style="margin:4px 0 0">Dès que le prix avance, remonte le stop à ce niveau. Ne le redescends jamais.</p>'}
-        <div class="row"><span>Risque par unité</span><span>${nf(risk)} USD</span></div>
-        <div class="row"><span>Budget de risque</span><span>${nf(budget)} USD</span></div>
-        <div class="row"><span>Volume théorique</span><span>${plan.lots ? `${nf(plan.lots)} lot` : 'refusé'}</span></div>
-        ${plan.lots ? '' : `<div class="row"><span>Capital minimum requis</span><span class="warn">${nf(minCapitalFor(risk), 0)} USD</span></div>`}
+        <div class="row"><span>Distance SL</span><span>${nf(risk)} USD</span></div>
+        <div class="row"><span>Capital affiché</span><span>${nf(plan.capitalDisplay, 0)} ${plan.unit}</span></div>
+        <div class="row"><span>Capital réel</span><span>${nf(plan.capitalReal)} USD</span></div>
+        <div class="row"><span>Taille du contrat</span><span>${nf(plan.tailleContrat, 0)} once(s) / lot</span></div>
+        <div class="row"><span>Risque</span><span>${nf(plan.riskPct, 1)} % = ${nf(plan.riskDisplay, 2)} ${plan.unit} / ${nf(plan.riskReal)} USD</span></div>
+        <div class="row"><span>Volume</span><span>${plan.lots ? `${nf(plan.lots)} lot` : 'refusé'}</span></div>
       </div>
       <p class="muted tiny" style="margin-top:8px">${plan.message}</p>
       <div class="row-buttons">
@@ -866,10 +884,12 @@ function renderScalp() {
         row(`TP2 (${levels.rewardRisk2}R)`, nf(levels.tp2)),
         row(`TP3 (${levels.rewardRisk3}R)`, nf(levels.tp3)),
         ...(trailingLevel === null ? [] : [row('Stop suiveur (2 ATR)', nf(trailingLevel), 'ok')]),
-        row('Risque par unité', `${nf(levels.riskPerUnit)} USD`),
-        row('Budget de risque', `${nf(levels.riskBudgetUsd)} USD`),
-        row('Volume théorique', levels.lots ? `${nf(levels.lots)} lot` : 'refusé'),
-        ...(levels.lots ? [] : [row('Capital minimum requis', `${nf(minCapitalFor(levels.riskPerUnit), 0)} USD`, 'warn')]),
+        row('Distance SL', `${nf(levels.riskPerUnit)} USD`),
+        row('Capital affiché', levels.sizing ? `${nf(levels.sizing.capitalDisplay, 0)} ${levels.sizing.unit}` : '—'),
+        row('Capital réel', levels.sizing ? `${nf(levels.sizing.capitalReal)} USD` : '—'),
+        row('Taille du contrat', levels.sizing ? `${nf(levels.sizing.tailleContrat, 0)} once(s) / lot` : '—'),
+        row('Risque', levels.sizing ? `${nf(levels.sizing.riskPct, 1)} % = ${nf(levels.sizing.riskReal)} USD` : '—'),
+        row('Volume', levels.lots ? `${nf(levels.lots)} lot` : 'refusé'),
       ].join('')
     : `<p class="muted small">Aucun niveau : aucune direction dominante.</p>`;
 
@@ -1798,6 +1818,25 @@ function wire() {
     }
   });
 
+  el('account-type').addEventListener('change', (event) => {
+    state.settings.accountType = event.target.value === 'standard' ? 'standard' : 'cent';
+    /* La taille de contrat suit le type de compte, puis reste modifiable. */
+    state.settings.contractSize = state.settings.accountType === 'cent' ? 1 : 100;
+    el('contract-size').value = state.settings.contractSize;
+    persist(STORAGE.settings, state.settings);
+    recompute();
+    render();
+  });
+
+  el('contract-size').addEventListener('input', (event) => {
+    const value = Number(event.target.value);
+    if (Number.isFinite(value) && value > 0) {
+      state.settings.contractSize = value;
+      persist(STORAGE.settings, state.settings);
+      recompute();
+    }
+  });
+
   el('risk').addEventListener('input', (event) => {
     const value = Number(event.target.value);
     if (Number.isFinite(value) && value > 0) {
@@ -1810,15 +1849,6 @@ function wire() {
   el('alert-confirmed').addEventListener('change', (event) => {
     state.settings.alertConfirmed = event.target.checked;
     persist(STORAGE.settings, state.settings);
-  });
-
-  el('min-stop').addEventListener('input', (event) => {
-    const value = Number(event.target.value);
-    if (Number.isFinite(value) && value >= 0) {
-      state.settings.minStopUsd = value;
-      persist(STORAGE.settings, state.settings);
-      recompute();
-    }
   });
 
   el('daily-stop').addEventListener('change', (event) => {
@@ -1959,6 +1989,8 @@ function boot() {
   load();
   el('capital').value = state.settings.capital;
   el('risk').value = state.settings.risk;
+  el('account-type').value = state.settings.accountType || 'cent';
+  el('contract-size').value = state.settings.contractSize || 1;
   el('alert-confirmed').checked = state.settings.alertConfirmed;
   el('alert-potential').checked = state.settings.alertPotential;
   el('alert-voice').checked = state.settings.voice;
@@ -1968,7 +2000,6 @@ function boot() {
     b.classList.toggle('active', b.dataset.session === (state.settings.sessionMode || 'NY_ONLY'));
   }
   el('min-score').value = state.settings.minScore || 0;
-  el('min-stop').value = state.settings.minStopUsd ?? 5;
   el('daily-stop').checked = state.settings.dailyStop !== false;
   el('alert-follow').checked = state.settings.alertFollowUp !== false;
   el('max-open').value = state.settings.maxOpenTrades ?? 1;

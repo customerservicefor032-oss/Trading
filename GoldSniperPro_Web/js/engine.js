@@ -8,7 +8,7 @@ export const M15_SECONDS = 900;
 export const MAX_QUOTE_AGE_SECONDS = 90;
 export const MAX_CANDLE_AGE_SECONDS = 900;
 /* Au-delà : marché fermé, jour férié ou flux coupé. */
-export const MARKET_CLOSED_SECONDS = 7200;
+export const MARKET_CLOSED_SECONDS = 1200;
 
 import { isNewYorkSession, nyLabel } from './session.js';
 
@@ -34,7 +34,8 @@ export const DEFAULT_SETTINGS = {
   rsiSellMin: 30.0,
   rsiSellMax: 48.0,
   maxSpreadUsd: 1.5,
-  maxSpreadAtrRatio: 0.3,
+  /* Point 5 : le spread se juge face au stop, plus face a l'ATR. */
+  maxSpreadStopRatio: 0.15,
   atrLookback: 100,
   atrPercentileLow: 0.2,
   atrPercentileHigh: 0.95,
@@ -49,6 +50,18 @@ export const DEFAULT_SETTINGS = {
   maxQuoteAgeSeconds: MAX_QUOTE_AGE_SECONDS,
   maxCandleAgeSeconds: MAX_CANDLE_AGE_SECONDS,
   minScore: 50,
+  /* Point 3 : seuils durs conserves. */
+  adxHardMin: 12.0,
+  rsiBuyExtendedMin: 48.0,
+  rsiBuyExtendedMax: 75.0,
+  rsiSellExtendedMin: 25.0,
+  rsiSellExtendedMax: 52.0,
+  /* Point 2 : dimensionnement. */
+  capital: 200,
+  riskPercent: 10,
+  accountType: 'cent',
+  /* Onces par lot : 1 en compte cent, 100 en standard. Modifiable. */
+  contractSize: 1,
 };
 
 const ATR_EPSILON = 1e-9;
@@ -57,6 +70,8 @@ export const REFUSAL_LABELS = {
   DONNEES: 'Données insuffisantes',
   COTATION: 'Aucune cotation',
   MARCHE_FERME: 'Marché fermé',
+  CAPITAL_INSUFFISANT: 'Capital insuffisant',
+  SCORE_INVALIDE: 'Score invalide',
   DONNEES_PERIMEES: 'Données périmées',
   SPREAD: 'Spread trop large',
   VOLATILITE_FAIBLE: 'Volatilité trop faible',
@@ -348,6 +363,23 @@ function points(ratio, maxPoints) {
   return Math.round(Math.min(Math.max(ratio, 0), 1) * maxPoints);
 }
 
+/* BAREME DES PENALITES (points retires sur 100)
+   ---------------------------------------------------------------
+   ADX : aucune penalite des que ADX >= adxMin (20).
+         En dessous, la penalite croit lineairement et atteint 20 points
+         a adxHardMin (12), seuil sous lequel le signal est refuse.
+         Formule : round((adxMin - ADX) / (adxMin - adxHardMin) * 20), plafond 20.
+         Exemple : ADX 17 -> (20-17)/8*20 = 7,5 -> 8 points retires.
+
+   RSI : la composante RSI vaut 10 points et decroit lineairement avec
+         l'eloignement du centre de la zone nominale (BUY 52-70, SELL 30-48).
+         Hors zone nominale elle tombe a 0 : le manque a gagner maximal est
+         donc de 10 points. Aucune penalite supplementaire n'est appliquee,
+         pour ne pas compter deux fois le meme ecart.
+
+   Total = tendance M5 (40) + confirmation M15 (30) + MACD (20) + RSI (10)
+           - penalite ADX. Seuil de signal : minScore = 50.
+   --------------------------------------------------------------- */
 function scoreBreakdown(direction, atrValue, m15Atr, e, settings) {
   const sign = direction === 'BUY' ? 1 : -1;
   const trendSeparation = (sign * (e.emaSlow - e.emaTrend)) / Math.max(atrValue * 1.5, 1e-9);
@@ -361,17 +393,29 @@ function scoreBreakdown(direction, atrValue, m15Atr, e, settings) {
   const rsiHalf = Math.max((rsiMax - rsiMin) / 2, 1e-9);
   const rsiQuality = 1 - Math.abs(e.rsi - rsiCenter) / rsiHalf;
 
+  const adxPenalty = e.adx >= settings.adxMin
+    ? 0
+    : Math.min(
+        20,
+        Math.round(
+          ((settings.adxMin - e.adx) / Math.max(settings.adxMin - settings.adxHardMin, 1e-9)) * 20,
+        ),
+      );
+
   const components = [
     { label: 'Tendance M5 (EMA50/EMA200)', points: points(trendSeparation, 40), maxPoints: 40 },
     { label: 'Confirmation M15', points: points(m15Separation, 30), maxPoints: 30 },
     { label: 'Momentum (MACD)', points: points(macdRatio, 20), maxPoints: 20 },
     { label: 'RSI', points: points(rsiQuality, 10), maxPoints: 10 },
   ];
+  if (adxPenalty > 0) {
+    components.push({ label: `ADX faible (${fmt(e.adx)})`, points: -adxPenalty, maxPoints: 0 });
+  }
   const total = Math.min(
     Math.max(components.reduce((s, c) => s + c.points, 0), 0),
     100,
   );
-  return { total, components };
+  return { total, components, adxPenalty };
 }
 
 function rejectionReasons(trend, bullishM15, bearishM15, crossUp, crossDown, e, settings) {
@@ -388,16 +432,20 @@ function rejectionReasons(trend, bullishM15, bearishM15, crossUp, crossDown, e, 
   if (bullishM5 || bearishM5) {
     if (!bullishM15 && !bearishM15) reasons.push('Confirmation M15 absente (EMA21/EMA50 non alignées).');
     if (!crossUp && !crossDown) reasons.push('Aucun croisement EMA9/EMA21 récent.');
-    if (e.adx < settings.adxMin) {
-      reasons.push(`ADX insuffisant : ${fmt(e.adx)} < ${fmt(settings.adxMin)} (marché sans direction).`);
+    if (e.adx < settings.adxHardMin) {
+      reasons.push(`ADX très faible : ${fmt(e.adx)} < ${fmt(settings.adxHardMin)} (marché sans tendance).`);
     }
     if (e.plusDi <= e.minusDi && !bullishM5) reasons.push('DI+ ne domine pas : pression vendeuse.');
     if (e.minusDi <= e.plusDi && bullishM5) reasons.push('DI- ne domine pas : pression acheteuse.');
-    if (bullishM5 && !(e.rsi >= settings.rsiBuyMin && e.rsi <= settings.rsiBuyMax)) {
-      reasons.push(`RSI ${fmt(e.rsi)} hors zone d'achat ${fmt(settings.rsiBuyMin)}–${fmt(settings.rsiBuyMax)}.`);
+    if (bullishM5 && !(e.rsi >= settings.rsiBuyExtendedMin && e.rsi <= settings.rsiBuyExtendedMax)) {
+      reasons.push(
+        `RSI ${fmt(e.rsi)} hors zone d'achat élargie ${fmt(settings.rsiBuyExtendedMin)}–${fmt(settings.rsiBuyExtendedMax)}.`,
+      );
     }
-    if (bearishM5 && !(e.rsi >= settings.rsiSellMin && e.rsi <= settings.rsiSellMax)) {
-      reasons.push(`RSI ${fmt(e.rsi)} hors zone de vente ${fmt(settings.rsiSellMin)}–${fmt(settings.rsiSellMax)}.`);
+    if (bearishM5 && !(e.rsi >= settings.rsiSellExtendedMin && e.rsi <= settings.rsiSellExtendedMax)) {
+      reasons.push(
+        `RSI ${fmt(e.rsi)} hors zone de vente élargie ${fmt(settings.rsiSellExtendedMin)}–${fmt(settings.rsiSellExtendedMax)}.`,
+      );
     }
     if (e.macdHist <= 0 && bullishM5) reasons.push('MACD défavorable (histogramme ≤ 0).');
     if (e.macdHist >= 0 && bearishM5) reasons.push('MACD défavorable (histogramme ≥ 0).');
@@ -414,11 +462,11 @@ function primaryCode(trend, bullishM15, bearishM15, crossUp, crossDown, e, reaso
   if (bearishM5 && bullishM15) return 'M15';
   if (!bullishM15 && !bearishM15) return 'M15';
   if (!crossUp && !crossDown) return 'CROISEMENT';
-  if (e.adx < settings.adxMin) return 'ADX';
+  if (e.adx < settings.adxHardMin) return 'ADX';
   if (bullishM5 && e.plusDi <= e.minusDi) return 'DI';
   if (bearishM5 && e.minusDi <= e.plusDi) return 'DI';
-  if (bullishM5 && !(e.rsi >= settings.rsiBuyMin && e.rsi <= settings.rsiBuyMax)) return 'RSI';
-  if (bearishM5 && !(e.rsi >= settings.rsiSellMin && e.rsi <= settings.rsiSellMax)) return 'RSI';
+  if (bullishM5 && !(e.rsi >= settings.rsiBuyExtendedMin && e.rsi <= settings.rsiBuyExtendedMax)) return 'RSI';
+  if (bearishM5 && !(e.rsi >= settings.rsiSellExtendedMin && e.rsi <= settings.rsiSellExtendedMax)) return 'RSI';
   if (bullishM5 && e.macdHist <= 0) return 'MACD';
   if (bearishM5 && e.macdHist >= 0) return 'MACD';
   if (reasons.some((r) => r.startsWith('Qualité du setup'))) return 'SCORE';
@@ -519,6 +567,12 @@ export function evaluate({ symbol, m5, m15, quote, now, settings = DEFAULT_SETTI
   const m15AtrSeries = atr(closedM15, settings.atrPeriod);
   const m15Atr = m15AtrSeries[m15AtrSeries.length - 1];
 
+  /* Correctif d'un defaut pre-existant : scoreBreakdown lit e.m15Fast et
+     e.m15Slow, qui n'etaient jamais renseignes. Le score valait NaN et le
+     seuil minScore ne bloquait donc aucune configuration. */
+  e.m15Fast = m15Fast;
+  e.m15Slow = m15Slow;
+
   const trend = trendSnapshot(e.emaSlow, e.emaTrend, lastCandle.close, atrNow);
   const spread = quote.spread ?? null;
   const snapshot = {
@@ -544,18 +598,24 @@ export function evaluate({ symbol, m5, m15, quote, now, settings = DEFAULT_SETTI
   if (spread === null) {
     return noSignal(['Spread indisponible (bid/ask absents du flux).'], 'SPREAD', snapshot);
   }
+
+  /* Point 5 : le spread se juge face au stop, qui est donc calcule d'abord.
+     Point 2 : plancher anti-bruit, le stop ne descend jamais sous 3 x spread. */
+  let stopUsd = Math.max(settings.slAtrMultiplier * atrNow, settings.slSpreadMultiplier * spread);
+  if (stopUsd < 3 * spread) stopUsd = 3 * spread;
+
   if (spread > settings.maxSpreadUsd) {
     return noSignal(
-      [`Spread excessif : ${fmt(spread)} USD > ${fmt(settings.maxSpreadUsd)} USD autorisé.`],
+      [`Spread excessif : ${fmt(spread)} USD > ${fmt(settings.maxSpreadUsd)} USD autorise.`],
       'SPREAD',
       snapshot,
     );
   }
-  if (spread > settings.maxSpreadAtrRatio * atrNow) {
+  if (spread > settings.maxSpreadStopRatio * stopUsd) {
     return noSignal(
       [
-        `Spread trop large face à la volatilité : ${fmt(spread)} USD > ` +
-          `${fmt(settings.maxSpreadAtrRatio * atrNow)} USD (30 % de l'ATR).`,
+        `Spread ${fmt(spread)} USD = ${Math.round((spread / stopUsd) * 100)} % du stop ` +
+          `(${fmt(stopUsd)} USD), au-dela de ${Math.round(settings.maxSpreadStopRatio * 100)} % autorises.`,
       ],
       'SPREAD',
       snapshot,
@@ -591,14 +651,22 @@ export function evaluate({ symbol, m5, m15, quote, now, settings = DEFAULT_SETTI
   const crossUp = crossedRecently(emaFast, emaMid, true, settings.crossLookback);
   const crossDown = crossedRecently(emaFast, emaMid, false, settings.crossLookback);
 
+  /* Point 3 : ADX et RSI ne sont plus des refus secs, ils pesent sur le score.
+     Restent bloquants : ADX < adxHardMin (marche sans tendance), RSI hors
+     zone elargie, et le DI dominant dans le mauvais sens. */
+  const rsiBuyExtended =
+    e.rsi >= settings.rsiBuyExtendedMin && e.rsi <= settings.rsiBuyExtendedMax;
+  const rsiSellExtended =
+    e.rsi >= settings.rsiSellExtendedMin && e.rsi <= settings.rsiSellExtendedMax;
+
   const buyOk =
     bullishM5 && bullishM15 && crossUp &&
-    e.rsi >= settings.rsiBuyMin && e.rsi <= settings.rsiBuyMax &&
-    e.macdHist > 0 && e.adx >= settings.adxMin && e.plusDi > e.minusDi;
+    rsiBuyExtended &&
+    e.macdHist > 0 && e.adx >= settings.adxHardMin && e.plusDi > e.minusDi;
   const sellOk =
     bearishM5 && bearishM15 && crossDown &&
-    e.rsi >= settings.rsiSellMin && e.rsi <= settings.rsiSellMax &&
-    e.macdHist < 0 && e.adx >= settings.adxMin && e.minusDi > e.plusDi;
+    rsiSellExtended &&
+    e.macdHist < 0 && e.adx >= settings.adxHardMin && e.minusDi > e.plusDi;
 
   if (!buyOk && !sellOk) {
     const reasons = rejectionReasons(trend, bullishM15, bearishM15, crossUp, crossDown, e, settings);
@@ -611,6 +679,14 @@ export function evaluate({ symbol, m5, m15, quote, now, settings = DEFAULT_SETTI
 
   const direction = buyOk ? 'BUY' : 'SELL';
   const score = scoreBreakdown(direction, atrNow, m15Atr, e, settings);
+  /* Un score non fini ne doit jamais valider un signal : NaN < seuil est faux. */
+  if (!Number.isFinite(score.total)) {
+    return noSignal(
+      ['Score invalide : le calcul de qualité a produit une valeur non numérique, signal bloqué par sécurité.'],
+      'SCORE_INVALIDE',
+      { ...snapshot, score: score.total },
+    );
+  }
   if (score.total < settings.minScore) {
     return noSignal(
       [`Qualité du setup insuffisante : ${score.total}/100 (minimum ${settings.minScore}).`],
@@ -619,7 +695,36 @@ export function evaluate({ symbol, m5, m15, quote, now, settings = DEFAULT_SETTI
     );
   }
 
-  const riskDistance = Math.max(settings.slAtrMultiplier * atrNow, settings.slSpreadMultiplier * spread);
+  /* Point 2 : dimensionnement calcule ici, une seule fois. Aucun autre
+     module ne doit recalculer un lot. */
+  const sizing = sizePosition({
+    capital: settings.capital,
+    riskPercent: settings.riskPercent,
+    accountType: settings.accountType,
+    stopUsd,
+    contractSize: settings.contractSize,
+  });
+  if (sizing.lots === null) {
+    return noSignal([sizing.message], 'CAPITAL_INSUFFISANT', { ...snapshot, score: score.total, sizing });
+  }
+
+  const warnings = [];
+  if (e.adx < settings.adxMin) {
+    warnings.push(
+      `ADX ${fmt(e.adx)} sous ${fmt(settings.adxMin)} : tendance faible, ${score.adxPenalty} points retires.`,
+    );
+  }
+  const rsiNominal =
+    direction === 'BUY'
+      ? [settings.rsiBuyMin, settings.rsiBuyMax]
+      : [settings.rsiSellMin, settings.rsiSellMax];
+  if (e.rsi < rsiNominal[0] || e.rsi > rsiNominal[1]) {
+    warnings.push(
+      `RSI ${fmt(e.rsi)} hors zone ideale ${fmt(rsiNominal[0])}-${fmt(rsiNominal[1])} : composante RSI reduite.`,
+    );
+  }
+
+  const riskDistance = stopUsd;
   const entry = quote.price;
   const sign = direction === 'BUY' ? 1 : -1;
   const levels = {
@@ -640,6 +745,8 @@ export function evaluate({ symbol, m5, m15, quote, now, settings = DEFAULT_SETTI
       triggerCandleEpochSeconds: lastCandle.epochSeconds,
       levels,
       score,
+      sizing,
+      warnings,
       atr: atrNow,
       spread,
       adx: e.adx,
@@ -653,6 +760,7 @@ export function evaluate({ symbol, m5, m15, quote, now, settings = DEFAULT_SETTI
         `RSI ${fmt(e.rsi)}`,
         `ADX ${fmt(e.adx)}`,
         `Spread ${fmt(spread)} USD`,
+        ...warnings,
       ],
     },
   };
@@ -665,6 +773,67 @@ function noSignal(reasons, code, snapshot = null) {
 /* ------------------------------------------------------- dimensionnement position */
 
 export const CONTRACT_SIZE_OZ = 100;
+/* Point 2 : dimensionnement unique du lot.
+   Convention demandee : lot = risqueReelUsd / stopUsd, donc 1 lot risque
+   stopUsd dollars. (Le contrat XAUUSD standard de 100 onces diviserait le
+   lot par 100 : a verifier aupres du broker avant tout passage en reel.)
+   Arrondi toujours a l'inferieur au pas de 0,01 : jamais au-dela du risque. */
+export function sizePosition({ capital, riskPercent, accountType = 'cent', stopUsd, contractSize = null }) {
+  const isCent = accountType === 'cent';
+  const tailleContrat = Number(contractSize) > 0 ? Number(contractSize) : isCent ? 1 : 100;
+  const capitalDisplay = Number(capital) || 0;
+  const riskPct = Number(riskPercent) || 0;
+  const riskDisplay = (capitalDisplay * riskPct) / 100;
+  const capitalReal = isCent ? capitalDisplay / 100 : capitalDisplay;
+  const riskReal = isCent ? riskDisplay / 100 : riskDisplay;
+  const stop = Number(stopUsd) || 0;
+  const unit = isCent ? 'cent' : 'USD';
+
+  const base = {
+    accountType,
+    tailleContrat,
+    capitalDisplay,
+    riskPct,
+    riskDisplay,
+    capitalReal,
+    riskReal,
+    stopUsd: stop,
+    unit,
+  };
+
+  if (stop <= 0) return { ...base, lots: null, message: 'Stop invalide : aucun volume calculable.' };
+  if (riskReal <= 0) {
+    return { ...base, lots: null, message: 'Capital ou risque invalide : aucun volume calculable.' };
+  }
+
+  const lots = Math.floor(riskReal / (stop * tailleContrat) / 0.01) * 0.01;
+  const rounded = Math.round(lots * 100) / 100;
+
+  if (rounded < 0.01) {
+    const minRiskReal = 0.01 * stop * tailleContrat;
+    const minCapitalReal = (minRiskReal * 100) / riskPct;
+    const minCapitalDisplay = isCent ? minCapitalReal * 100 : minCapitalReal;
+    return {
+      ...base,
+      lots: null,
+      minCapitalDisplay,
+      minCapitalReal,
+      message:
+        `CAPITAL_INSUFFISANT : stop ${fmt(stop)} USD, risque reel ${fmt(riskReal)} USD, ` +
+        `le lot minimum 0,01 exige ${fmt(minRiskReal)} USD de risque. ` +
+        `Capital minimum necessaire : ${fmt(minCapitalDisplay)} ${unit}.`,
+    };
+  }
+
+  return {
+    ...base,
+    lots: rounded,
+    riskUsedReal: rounded * stop * tailleContrat,
+    message:
+      `Volume ${fmt(rounded)} lot (${fmt(tailleContrat)} once(s) par lot), ` +
+      `risque reel ${fmt(rounded * stop * tailleContrat)} USD.`,
+  };
+}
 
 export function planPosition(capitalUsd, riskPercent, riskPerUnit, minVolume = 0.01, volumeStep = 0.01) {
   const budget = (capitalUsd * riskPercent) / 100;
