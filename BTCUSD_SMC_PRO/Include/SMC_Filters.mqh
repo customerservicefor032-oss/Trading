@@ -52,8 +52,8 @@ bool SMC_MtfSyncOk(const string symbol)
 //| Toutes les valeurs sont lues a partir du shift 1.                |
 //+------------------------------------------------------------------+
 void SMC_ComputeFilters(SMC_Filters &f,
-                        const int hEma50, const int hEma200,
-                        const int hRsiM15, const int hRsiM5,
+                        const int ema50H, const int ema200H,
+                        const int rsiM15H, const int rsiM5H,
                         const double &closeM5[], const int totalM5,
                         const int slopeBars,
                         const double rsiBuyMin, const double rsiBuyMax,
@@ -72,9 +72,9 @@ void SMC_ComputeFilters(SMC_Filters &f,
 
    //--- EMA H1 sur barres cloturees
    double e50 = 0.0, e200 = 0.0, e50old = 0.0;
-   if(!SMC_ReadValue(hEma50, 1, e50)) return;
-   if(!SMC_ReadValue(hEma200, 1, e200)) return;
-   if(!SMC_ReadValue(hEma50, 1 + slopeBars, e50old)) return;
+   if(!SMC_ReadValue(ema50H, 1, e50)) return;
+   if(!SMC_ReadValue(ema200H, 1, e200)) return;
+   if(!SMC_ReadValue(ema50H, 1 + slopeBars, e50old)) return;
 
    f.ema50 = e50;
    f.ema200 = e200;
@@ -88,8 +88,8 @@ void SMC_ComputeFilters(SMC_Filters &f,
 
    //--- RSI sur barres cloturees
    double r15 = 0.0, r5 = 0.0;
-   if(SMC_ReadValue(hRsiM15, 1, r15)) f.rsiM15 = r15;
-   if(SMC_ReadValue(hRsiM5, 1, r5))   f.rsiM5 = r5;
+   if(SMC_ReadValue(rsiM15H, 1, r15)) f.rsiM15 = r15;
+   if(SMC_ReadValue(rsiM5H, 1, r5))   f.rsiM5 = r5;
 
    if(f.bias > 0)
      {

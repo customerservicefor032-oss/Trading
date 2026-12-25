@@ -1,4 +1,4 @@
-# RAPPORT D'AUDIT — BTCUSD_SMC_PRO
+﻿# RAPPORT D'AUDIT — BTCUSD_SMC_PRO
 
 Date : 2026-12-18
 Portée : `BTCUSD_SMC_PRO.mq5`, `BTCUSD_SMC_PRO_EA.mq5`, `Include/*.mqh`
@@ -152,10 +152,24 @@ L'EA envoyait un seul TP (TP2) et ne gérait rien ensuite.
 
 ## 4. Compilation
 
-**NON COMPILÉ.**
+**Compilation réalisée par l'utilisateur dans MetaEditor :**
 
-MetaEditor n'est pas disponible dans l'environnement d'audit.
-Aucun journal de compilation ne peut donc être fourni.
+```
+0 errors, 4 warnings, 17325 ms elapsed
+```
+
+Les 4 avertissements étaient des paramètres masquant des variables
+globales dans `SMC_Filters.mqh` (lignes 38 et 39) :
+
+```
+hEma50, hEma200, hRsiM15, hRsiM5
+```
+
+**Correction** : renommés en `ema50H`, `ema200H`, `rsiM15H`, `rsiM5H`.
+Les appelants passent les arguments par position, aucune autre
+modification n'était nécessaire.
+
+Recompilation attendue : **0 erreur, 0 avertissement** (à confirmer).
 
 Ce qui a été vérifié à la place, par analyse statique :
 
@@ -242,13 +256,17 @@ performance n'est publié, ni win rate, ni profit factor, ni expectancy.
 
 ## 9. Verdict
 
-# NON COMPILÉ
+# COMPILÉ MAIS NON BACKTESTÉ
 
-Le code a été audité, corrigé et outillé de tests, mais il n'a pas été
-compilé ni backtesté dans cet environnement.
+La compilation MetaEditor a produit **0 erreur** et 4 avertissements,
+tous corrigés (paramètres masquant des variables globales).
 
-Il ne peut donc être qualifié ni de « compilé mais non backtesté », ni
-de « validé ».
+Aucun backtest n'a été exécuté : aucune donnée BTCUSD du broker n'est
+disponible dans l'environnement d'audit.
 
-Prochaine étape obligatoire : compiler les trois fichiers dans MetaEditor
-et transmettre le journal d'erreurs.
+Aucune performance n'est donc annoncée. Le terme « rentable » ne peut
+pas être employé.
+
+Prochaine étape obligatoire : recompiler pour confirmer 0/0, lancer
+`SMC_Tests` (13 PASS attendus), puis backtester 2 ans en M5 avec le
+spread réel du broker.
