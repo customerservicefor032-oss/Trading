@@ -8,6 +8,13 @@ export const GOLD_SYMBOL = 'frxXAUUSD';
 const GRANULARITY_M5 = 300;
 const GRANULARITY_M15 = 900;
 const CANDLE_COUNT = 1000;
+/* Paliers de reconnexion : 1, 2, 4, 8, 16 puis 30 s. */
+export const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 16000, 30000];
+
+function reconnectDelay(attempt) {
+  const index = Math.min(Math.max(attempt, 1) - 1, RECONNECT_DELAYS_MS.length - 1);
+  return RECONNECT_DELAYS_MS[index];
+}
 
 export class DerivClient {
   constructor({ symbol = GOLD_SYMBOL, onStatus, onQuote, onCandles, onSymbol, onSymbols, onError, onLog } = {}) {
@@ -100,10 +107,30 @@ export class DerivClient {
     };
   }
 
-  scheduleReconnect() {
+  /* Socket ouverte mais plus aucune trame : iOS l'a suspendue sans la fermer.
+     `streak` compte les coupures consecutives sans cotation : les delais s'espacent. */
+  markStalled(streak = 1) {
+    const ws = this.ws;
+    this.ws = null;
+    if (ws) {
+      try {
+        ws.onclose = null;
+        ws.onerror = null;
+        ws.onmessage = null;
+        ws.close();
+      } catch {
+        /* ignore */
+      }
+    }
+    clearInterval(this.pingTimer);
+    this.status('DISCONNECTED');
+    this.scheduleReconnect(streak);
+  }
+
+  scheduleReconnect(floorAttempt = 0) {
     if (this.stopped) return;
-    this.attempt += 1;
-    const delay = Math.min(30000, 1000 * 2 ** Math.min(this.attempt, 5));
+    this.attempt = Math.max(this.attempt + 1, floorAttempt);
+    const delay = reconnectDelay(this.attempt);
     this.status('RETRYING', `${Math.round(delay / 1000)} s`);
     clearTimeout(this.reconnectTimer);
     this.reconnectTimer = setTimeout(() => this.connect(), delay);

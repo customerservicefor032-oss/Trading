@@ -2,7 +2,7 @@ import { trailingStop } from './trailing.js';
 import { DerivClient, GOLD_SYMBOL } from './deriv.js';
 import { DEFAULT_SETTINGS, REFUSAL_LABELS, ema, evaluate, fmt } from './engine.js';
 import { blackoutAt, formatCountdown, stampMada, upcomingEvents } from './news.js';
-import { BREAKEVEN, TRACK_HORIZON, divergenceFor, manageSignal, replay, resolveTrade, summarizeTracking } from './stats.js';
+import { BREAKEVEN, TRACK_HORIZON, divergenceFor, isMarketClosed, manageSignal, replay, resolveTrade, summarizeTracking } from './stats.js';
 import { SESSIONS, nyDayKey, nyLabel, sessionOf } from './session.js';
 import { buildAlert, shouldAlert } from './alerts.js';
 import {
@@ -10,6 +10,16 @@ import {
   subscribeToPush,
   SUBSCRIPTION_SECRET_URL,
 } from './push.js';
+import {
+  ageLabel,
+  clearMessage,
+  exportContent,
+  freshnessLevel,
+  isLive,
+  isStalled,
+  parseNumber,
+  stampName,
+} from './ui.js';
 import {
   DEFAULT_ANALYSIS_SETTINGS,
   analyze,
@@ -35,6 +45,11 @@ const state = {
   connDetail: '',
   quote: null,
   quoteAt: 0,
+  connAt: 0,
+  persistState: null,
+  marketClosedSince: null,
+  reopenedAt: null,
+  stallStreak: 0,
   m5: [],
   m15: [],
   symbols: [],
@@ -739,6 +754,119 @@ function row(label, value, cls = '') {
   return `<div class="row"><span>${label}</span><span class="${cls}">${value}</span></div>`;
 }
 
+/* ------------------------------------------------------- fraicheur du flux */
+
+const REOPEN_GRACE_MS = 30000;
+
+/* Marche ferme : calendrier de New York (nuit, week-end) ou drapeau du courtier
+   (jours feries, que le calendrier ne connait pas). Une cotation fraiche prouve
+   le contraire et reprend toujours la main : on ne masque jamais un flux vivant. */
+function marketIsClosed() {
+  if (hasTick() && isLive(state.conn === 'CONNECTED', quoteAgeMs())) return false;
+
+  /* Le courtier publie exchange_is_open : il connait les jours feries. */
+  if (state.symbol && state.symbol.isOpen === false) return true;
+  const gold = (state.symbols || []).find((entry) => entry.symbol === GOLD_SYMBOL);
+  if (gold && gold.isOpen === false) return true;
+
+  try {
+    return isMarketClosed(Math.floor(Date.now() / 1000));
+  } catch {
+    return false;
+  }
+}
+
+function quoteAgeMs() {
+  if (state.conn !== 'CONNECTED') return Infinity;
+  const stamp = state.lastTickAt || state.quoteAt;
+  if (stamp) return Date.now() - stamp;
+  return state.connAt ? Date.now() - state.connAt : Infinity;
+}
+
+/* Une cotation a-t-elle deja ete recue ? Sans elle, il n'y a pas d'age a afficher. */
+function hasTick() {
+  return Boolean(state.lastTickAt || state.quoteAt || state.quote);
+}
+
+/* Le badge LIVE ne reflete que la fraicheur reelle, jamais la seule socket. */
+function renderFreshness() {
+  const connected = state.conn === 'CONNECTED';
+  const closed = marketIsClosed();
+  const age = quoteAgeMs();
+  el('live').hidden = !(connected && !closed && hasTick() && isLive(connected, age));
+
+  const node = el('freshness');
+  if (!node) return;
+  if (closed) {
+    /* Marche ferme : age neutre, jamais rouge, jamais de reconnexion pour ca. */
+    node.textContent = hasTick() && Number.isFinite(age) ? `MARCHÉ FERMÉ · ${ageLabel(age)}` : 'MARCHÉ FERMÉ';
+    node.className = 'freshness closed';
+    return;
+  }
+  if (!connected) {
+    node.textContent = 'flux inactif';
+    node.className = 'freshness idle';
+    return;
+  }
+  if (!hasTick()) {
+    /* Socket ouverte mais aucune cotation : rien a dater. */
+    node.textContent = 'aucune trame';
+    node.className = 'freshness stale';
+    return;
+  }
+  node.textContent = ageLabel(age);
+  node.className = `freshness ${freshnessLevel(age)}`;
+}
+
+/* Une seconde : age affiche, chien de garde du flux, protection du stockage. */
+function tickFreshness() {
+  renderFreshness();
+
+  if (state.journal.length > 0 && state.persistState === null) requestPersist();
+
+  const now = Date.now();
+
+  /* Marche ferme : chien de garde desarme. Sans ca, chaque nuit et chaque
+     week-end produiraient une coupure toutes les 20 s. */
+  if (marketIsClosed()) {
+    if (!state.marketClosedSince) state.marketClosedSince = now;
+    state.reopenedAt = null;
+    return;
+  }
+
+  /* Reouverture detectee : on laisse 30 s au flux pour reprendre. */
+  if (state.marketClosedSince) {
+    state.marketClosedSince = null;
+    state.reopenedAt = now;
+  }
+
+  if (!state.watch || !client || !client.isOpen()) return;
+
+  if (state.reopenedAt) {
+    if (hasTick() && state.lastTickAt >= state.reopenedAt) {
+      state.reopenedAt = null;
+      state.stallStreak = 0;
+      return;
+    }
+    if (now - state.reopenedAt < REOPEN_GRACE_MS) return;
+    log('Réouverture : aucune cotation après 30 s, relance de la connexion.');
+    state.reopenedAt = null;
+    state.stallStreak += 1;
+    client.markStalled(state.stallStreak);
+    return;
+  }
+
+  /* Le chien de garde ne s'arme qu'apres une premiere cotation : sans trame,
+     il n'y a pas de silence a mesurer. Chaque declenchement sans cotation
+     entre-temps espace la reconnexion suivante (1, 2, 4, 8, 16, 30 s). */
+  if (hasTick() && isStalled(true, quoteAgeMs())) {
+    const waited = Number.isFinite(quoteAgeMs()) ? Math.round(quoteAgeMs() / 1000) : 0;
+    log(`Flux muet depuis ${waited} s alors que la socket est ouverte : reconnexion.`);
+    state.stallStreak += 1;
+    client.markStalled(state.stallStreak);
+  }
+}
+
 function renderHeader() {
   const quote = state.quote;
   const priceEl = el('price');
@@ -752,7 +880,7 @@ function renderHeader() {
   } else {
     priceEl.textContent = '—';
   }
-  el('live').hidden = state.conn !== 'CONNECTED';
+  renderFreshness();
   el('quote-line').textContent = quote
     ? `bid ${nf(quote.bid)} · ask ${nf(quote.ask)} · spread ${nf(quote.spread)}`
     : 'en attente du flux Deriv';
@@ -1735,6 +1863,9 @@ function renderJournalStats() {
   const capitalReal = state.settings.accountType === 'cent' ? state.settings.capital / 100 : state.settings.capital;
   const { all, alertable } = summarizeTracking(state.tracking, { capital: capitalReal });
   box.innerHTML = `
+    ${row('Entrées journalisées', `${state.journal.length}`)}
+    ${row('Trades résolus', `${all.resolved} / 50`)}
+    ${row('Signaux en cours', `${all.open}`)}
     <h4>Tous les signaux</h4>${statsRows(all)}
     <h4>Seulement les alertes envoyées</h4>${statsRows(alertable)}`;
 }
@@ -1800,16 +1931,39 @@ function journalRows() {
   });
 }
 
-function download(name, mime, content) {
+/* Export : partage natif iOS, puis telechargement, puis presse-papiers.
+   Un toast part dans les trois cas : aucun echec silencieux. */
+async function download(name, mime, content, count) {
   const blob = new Blob([content], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = name;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
+  const file = typeof File === 'function' ? new File([blob], name, { type: mime }) : null;
+
+  const share = file && navigator.canShare && navigator.canShare({ files: [file] })
+    ? () => navigator.share({ files: [file], title: name })
+    : null;
+
+  const downloadPath = () => {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  };
+
+  const clipboard = navigator.clipboard && navigator.clipboard.writeText
+    ? () => navigator.clipboard.writeText(content)
+    : null;
+
+  await exportContent({
+    count,
+    share,
+    download: downloadPath,
+    clipboard,
+    notify: (message, kind) => toast(message, kind),
+    log: (message) => log(message),
+  });
 }
 
 /** Change d'unite sans changer le capital reel : 200 cent <-> 2 $. */
@@ -1841,7 +1995,7 @@ function exportCsv() {
     return /[";\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
   };
   const csv = [header.join(';'), ...rows.map((r) => header.map((h) => cell(r[h])).join(';'))].join('\n');
-  download(`journal-gsp-${new Date().toISOString().slice(0, 10)}.csv`, 'text/csv;charset=utf-8', `\uFEFF${csv}`);
+  download(stampName('csv'), 'text/csv;charset=utf-8', `\uFEFF${csv}`, rows.length);
 }
 
 function exportJson() {
@@ -1850,7 +2004,7 @@ function exportJson() {
     toast('Journal vide : rien à exporter.', 'warn');
     return;
   }
-  download(`journal-gsp-${new Date().toISOString().slice(0, 10)}.json`, 'application/json', JSON.stringify(rows, null, 2));
+  download(stampName('json'), 'application/json', JSON.stringify(rows, null, 2), rows.length);
 }
 
 function renderDiagno() {
@@ -2020,12 +2174,44 @@ async function enablePush() {
   }
 }
 
+/* ------------------------------------------------------- stockage protege */
+
+async function requestPersist() {
+  if (state.persistState !== null) return;
+  if (!navigator.storage || typeof navigator.storage.persist !== 'function') {
+    state.persistState = 'unsupported';
+    renderStorageState();
+    return;
+  }
+  state.persistState = 'pending';
+  renderStorageState();
+  try {
+    state.persistState = (await navigator.storage.persist()) ? 'yes' : 'no';
+  } catch {
+    state.persistState = 'no';
+  }
+  log(`Stockage persistant : ${state.persistState}`);
+  renderStorageState();
+}
+
+function renderStorageState() {
+  const box = el('storage-state');
+  if (!box) return;
+  const labels = { yes: 'oui', no: 'non', unsupported: 'non supporté', pending: 'demande en cours' };
+  box.innerHTML = row(
+    'Stockage protégé',
+    labels[state.persistState] || 'pas encore demandé',
+    state.persistState === 'yes' ? 'ok' : 'warn',
+  );
+}
+
 function render() {
   renderHeader();
   renderNews();
   checkPreAlert();
   if (state.tab === 'reglages') {
     renderPushState();
+    renderStorageState();
     renderDaily();
     refreshRobotState();
   }
@@ -2088,6 +2274,7 @@ function startWatch() {
   client = new DerivClient({
     symbol: GOLD_SYMBOL,
     onStatus: (status, detail) => {
+      if (status === 'CONNECTED') state.connAt = Date.now();
       state.conn = status;
       state.connDetail = detail || '';
       log(`Flux : ${status}${detail ? ` (${detail})` : ''}`);
@@ -2096,6 +2283,7 @@ function startWatch() {
     onQuote: (quote) => {
       state.quote = quote;
       state.quoteAt = Date.now();
+      state.stallStreak = 0;
       const opened = applyTick(quote.price, quote.epochSeconds);
       scheduleLiveRender();
       if (opened || !state.lastAnalysisAt || Date.now() - state.lastAnalysisAt > 15000) {
@@ -2137,6 +2325,44 @@ function stopWatch() {
 
 /* --------------------------------------------------------------------- démarrage */
 
+/* Saisie numerique : virgule francaise acceptee, refus jamais silencieux. */
+function showFieldError(input, message) {
+  input.classList.toggle('invalid', Boolean(message));
+  const host = input.parentElement || input;
+  let node = host.querySelector('.field-error');
+  if (!node) {
+    node = document.createElement('span');
+    node.className = 'field-error';
+    host.appendChild(node);
+  }
+  node.textContent = message || '';
+  node.hidden = !message;
+}
+
+function bindNumberField(id, { label, min, max, integer = false, current, apply }) {
+  const input = el(id);
+  if (!input) return;
+
+  input.addEventListener('input', () => {
+    const { value, error } = parseNumber(input.value, { min, max, integer, label });
+    if (error) {
+      showFieldError(input, error);
+      return;
+    }
+    showFieldError(input, null);
+    apply(value);
+  });
+
+  /* Au sortir du champ, une valeur refusee laisse l'ancienne valeur affichee. */
+  input.addEventListener('blur', () => {
+    const { error } = parseNumber(input.value, { min, max, integer, label });
+    if (!error) return;
+    input.value = current();
+    showFieldError(input, null);
+    toast(`${label} : valeur ignorée, ancienne valeur conservée.`, 'warn');
+  });
+}
+
 function wire() {
   el('start').addEventListener('click', startWatch);
   el('stop').addEventListener('click', stopWatch);
@@ -2167,13 +2393,16 @@ function wire() {
     renderScalp();
   });
 
-  el('capital').addEventListener('input', (event) => {
-    const value = Number(event.target.value);
-    if (Number.isFinite(value) && value > 0) {
+  bindNumberField('capital', {
+    label: 'Capital',
+    min: 0.01,
+    max: 1000000000,
+    current: () => state.settings.capital,
+    apply: (value) => {
       state.settings.capital = value;
       persist(STORAGE.settings, state.settings);
       recompute();
-    }
+    },
   });
 
   el('account-type').addEventListener('click', (event) => {
@@ -2191,13 +2420,16 @@ function wire() {
     render();
   });
 
-  el('risk').addEventListener('input', (event) => {
-    const value = Number(event.target.value);
-    if (Number.isFinite(value) && value > 0) {
+  bindNumberField('risk', {
+    label: 'Risque',
+    min: 0.1,
+    max: 100,
+    current: () => state.settings.risk,
+    apply: (value) => {
       state.settings.risk = value;
       persist(STORAGE.settings, state.settings);
       recompute();
-    }
+    },
   });
 
   el('alert-confirmed').addEventListener('change', (event) => {
@@ -2216,22 +2448,29 @@ function wire() {
     persist(STORAGE.settings, state.settings);
   });
 
-  el('max-open').addEventListener('input', (event) => {
-    const value = Math.round(Number(event.target.value));
-    if (Number.isFinite(value) && value >= 1 && value <= 5) {
+  bindNumberField('max-open', {
+    label: 'Positions max',
+    min: 1,
+    max: 5,
+    integer: true,
+    current: () => state.settings.maxOpenTrades ?? 1,
+    apply: (value) => {
       state.settings.maxOpenTrades = value;
       persist(STORAGE.settings, state.settings);
       recompute();
-    }
+    },
   });
 
-  el('slippage').addEventListener('input', (event) => {
-    const value = Number(event.target.value);
-    if (Number.isFinite(value) && value >= 0) {
+  bindNumberField('slippage', {
+    label: 'Slippage',
+    min: 0,
+    max: 2,
+    current: () => state.settings.slippageUsd ?? 0.2,
+    apply: (value) => {
       state.settings.slippageUsd = value;
       persist(STORAGE.settings, state.settings);
       recompute();
-    }
+    },
   });
 
   el('alert-potential').addEventListener('change', (event) => {
@@ -2313,12 +2552,16 @@ function wire() {
     toast(event.target.checked ? 'Signaux de la session asiatique ignorés.' : 'Session asiatique autorisée.', 'info');
   });
 
-  el('min-score').addEventListener('input', (event) => {
-    const value = Number(event.target.value);
-    if (Number.isFinite(value) && value >= 0 && value <= 100) {
+  bindNumberField('min-score', {
+    label: 'Score minimum',
+    min: 0,
+    max: 100,
+    integer: true,
+    current: () => state.settings.minScore || 0,
+    apply: (value) => {
       state.settings.minScore = value;
       persist(STORAGE.settings, state.settings);
-    }
+    },
   });
 
   el('stats-run').addEventListener('click', runStats);
@@ -2336,7 +2579,7 @@ function wire() {
   el('journal-json').addEventListener('click', exportJson);
 
   el('journal-clear').addEventListener('click', () => {
-    if (!window.confirm('Vider le journal, le suivi et les compteurs de refus ? Cette action est définitive.')) return;
+    if (!window.confirm(clearMessage(state.journal.length))) return;
     resetJournal();
     renderJournal();
     renderJournalStats();
@@ -2369,6 +2612,7 @@ function boot() {
   el('version').textContent = `GoldSniperPro ${VERSION} — moteur identique à l'APK (mêmes seuils, mêmes refus).`;
   wire();
   render();
+  setInterval(tickFreshness, 1000);
   document.addEventListener('pointerdown', unlockSpeech, { once: true });
   document.addEventListener('keydown', unlockSpeech, { once: true });
 
@@ -2376,6 +2620,15 @@ function boot() {
     if (document.visibilityState !== 'visible') return;
     if (state.settings.wakeLock) setWakeLock(true);
     if (!state.watch) return;
+    /* iOS suspend la socket sans la fermer : on regarde l'age avant d'afficher LIVE.
+       Marche ferme : ce silence est normal, on ne coupe rien. */
+    if (!marketIsClosed() && client && client.isOpen() && isStalled(true, quoteAgeMs())) {
+      log('Retour dans l’app : flux silencieux, reconnexion.');
+      state.stallStreak += 1;
+      client.markStalled(state.stallStreak);
+      renderFreshness();
+      return;
+    }
     // Au retour dans l'app : la socket a pu être coupée pendant la veille.
     if (!client || !client.isOpen()) {
       if (client) {

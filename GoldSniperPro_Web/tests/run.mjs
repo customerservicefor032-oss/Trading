@@ -1,0 +1,601 @@
+/**
+ * Controles de l'interface et de la robustesse — hors application.
+ *
+ *   node tests/run.mjs
+ *
+ * Aucun navigateur, aucune dependance : les fonctions d'interface pures sont
+ * importees, les fonctions d'app.js sont extraites de leur source et exercees
+ * avec un DOM minimal. Le moteur de signal, le score, les niveaux, le lot et
+ * les regles de session sont seulement verifies, jamais modifies.
+ */
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = new URL('../', import.meta.url);
+const read = (name) => readFileSync(fileURLToPath(new URL(name, ROOT)), 'utf8');
+const load = (name) => import(new URL(name, ROOT).href);
+
+let pass = 0;
+let fail = 0;
+const failures = [];
+const perSection = {};
+let section = '';
+
+function ok(condition, label) {
+  perSection[section] = perSection[section] || { pass: 0, fail: 0 };
+  if (condition) { pass += 1; perSection[section].pass += 1; return; }
+  fail += 1;
+  perSection[section].fail += 1;
+  failures.push(`[${section}] ${label}`);
+}
+
+function eq(actual, expected, label) {
+  const same = JSON.stringify(actual) === JSON.stringify(expected);
+  ok(same, `${label} — attendu ${JSON.stringify(expected)}, obtenu ${JSON.stringify(actual)}`);
+}
+
+/* --------------------------------------------------------------- extraction */
+
+function extractFunction(src, name) {
+  const match = new RegExp(`^function ${name}\\(`, 'm').exec(src);
+  if (!match) throw new Error(`fonction ${name} introuvable`);
+  let i = src.indexOf('(', match.index);
+  let parens = 0;
+  for (; i < src.length; i += 1) {
+    if (src[i] === '(') parens += 1;
+    else if (src[i] === ')') { parens -= 1; if (parens === 0) { i += 1; break; } }
+  }
+  while (i < src.length && src[i] !== '{') i += 1;
+  let depth = 0;
+  for (; i < src.length; i += 1) {
+    if (src[i] === '{') depth += 1;
+    else if (src[i] === '}') { depth -= 1; if (depth === 0) return src.slice(match.index, i + 1); }
+  }
+  throw new Error(`accolade non fermee dans ${name}`);
+}
+
+const appSrc = read('js/app.js');
+const indexHtml = read('index.html');
+const stylesCss = read('styles.css');
+const swSrc = read('sw.js');
+const ui = await load('js/ui.js');
+
+function makeParent() {
+  const parent = {
+    nodes: [],
+    querySelector: (sel) => parent.nodes.find((n) => `.${n.className}` === sel) || null,
+    appendChild: (node) => { parent.nodes.push(node); return node; },
+  };
+  return parent;
+}
+
+function makeInput(value) {
+  const listeners = {};
+  const classes = new Set();
+  const input = {
+    value,
+    hidden: false,
+    parentElement: makeParent(),
+    classList: {
+      toggle: (name, on) => { if (on) classes.add(name); else classes.delete(name); },
+      contains: (name) => classes.has(name),
+    },
+    addEventListener: (type, fn) => { (listeners[type] ||= []).push(fn); },
+    fire: (type) => (listeners[type] || []).forEach((fn) => fn({ target: input })),
+  };
+  return input;
+}
+
+const fakeDocument = { createElement: () => ({ textContent: '', hidden: false, className: '' }) };
+
+/* =============================================================== A. ui.js */
+
+section = 'A. ui.js';
+
+eq(ui.parseNumber('10,5').value, 10.5, 'virgule francaise acceptee');
+eq(ui.parseNumber('10.5').value, 10.5, 'point decimal accepte');
+eq(ui.parseNumber(' 7 ').value, 7, 'espaces ignores');
+eq(ui.parseNumber('1 234').value, 1234, 'espace de milliers ignore');
+eq(ui.parseNumber('0,2', { min: 0, max: 2 }).value, 0.2, 'slippage 0,2 accepte');
+ok(ui.parseNumber('abc').error, '"abc" refuse');
+ok(ui.parseNumber('').error, 'vide refuse');
+ok(ui.parseNumber('0', { min: 0.1 }).error, 'risque 0 refuse');
+ok(ui.parseNumber('150', { max: 100 }).error, 'risque 150 refuse');
+ok(ui.parseNumber('-5').value === -5, 'negatif lu (bornes absentes)');
+ok(ui.parseNumber('3,5', { integer: true }).error, 'entier refuse sur 3,5');
+eq(ui.parseNumber('3,0', { integer: true }).value, 3, '3,0 accepte comme entier');
+
+eq(ui.freshnessLevel(0), 'fresh', 'age 0 s -> fresh');
+eq(ui.freshnessLevel(4999), 'fresh', 'age 4,9 s -> fresh');
+eq(ui.freshnessLevel(5000), 'warn', 'age 5 s -> warn');
+eq(ui.freshnessLevel(19999), 'warn', 'age 19,9 s -> warn');
+eq(ui.freshnessLevel(20000), 'stale', 'age 20 s -> stale');
+eq(ui.freshnessLevel(Infinity), 'stale', 'age inconnu -> stale');
+
+eq(ui.ageLabel(0), 'il y a 0 s', 'libelle 0 s');
+eq(ui.ageLabel(2500), 'il y a 2 s', 'libelle 2 s');
+eq(ui.ageLabel(59999), 'il y a 59 s', 'libelle 59 s');
+eq(ui.ageLabel(65000), 'il y a 1 min', 'libelle 1 min');
+eq(ui.ageLabel(Infinity), '—', 'libelle inconnu');
+
+ok(ui.isLive(true, 1000), 'LIVE si frais');
+ok(!ui.isLive(true, 25000), 'pas de LIVE si perime');
+ok(!ui.isLive(false, 1000), 'pas de LIVE si deconnecte');
+ok(ui.isStalled(true, 21000), 'chien de garde: 21 s = mort');
+ok(!ui.isStalled(true, 3000), 'chien de garde: 3 s = vivant');
+ok(!ui.isStalled(false, 60000), 'chien de garde: socket fermee = pas son role');
+
+ok(ui.clearMessage(1).includes('1 entrée'), 'message Vider: 1 entree');
+ok(ui.clearMessage(7).includes('7 entrées'), 'message Vider: 7 entrees');
+ok(ui.clearMessage(7).includes('définitive'), 'message Vider: definitive');
+ok(ui.clearMessage(0).includes('vide'), 'message Vider: deja vide');
+
+eq(ui.stampName('csv', new Date(2026, 11, 25, 14, 32)), 'journal-gsp-2026-12-25-1432.csv', 'nom horodate csv');
+eq(ui.stampName('json', new Date(2026, 0, 5, 9, 7)), 'journal-gsp-2026-01-05-0907.json', 'nom horodate json');
+
+/* ============================================================= D. export */
+
+section = 'D. export';
+
+{
+  const calls = [];
+  const result = await ui.exportContent({
+    count: 3,
+    share: async () => {},
+    download: () => calls.push(['download']),
+    clipboard: async () => {},
+    notify: (m, k) => calls.push([m, k]),
+  });
+  eq(result, 'share', 'chemin 1: partage');
+  ok(calls[0][0].includes('3 entrées') && calls[0][1] === 'ok', 'toast du partage avec le nombre');
+}
+{
+  const calls = [];
+  const result = await ui.exportContent({
+    count: 2,
+    share: async () => { throw new Error('refus'); },
+    download: () => {},
+    clipboard: async () => {},
+    notify: (m, k) => calls.push([m, k]),
+  });
+  eq(result, 'download', 'chemin 2: partage refuse -> telechargement');
+  ok(calls[0][0].includes('Téléchargement'), 'toast du telechargement');
+}
+{
+  const calls = [];
+  const result = await ui.exportContent({
+    count: 2,
+    share: null,
+    download: () => { throw new Error('blob bloque'); },
+    clipboard: async () => {},
+    notify: (m, k) => calls.push([m, k]),
+  });
+  eq(result, 'clipboard', 'chemin 3: telechargement echoue -> presse-papiers');
+  ok(calls[0][0].includes('presse-papiers'), 'toast du presse-papiers');
+}
+{
+  const calls = [];
+  const result = await ui.exportContent({
+    count: 2,
+    share: null,
+    download: () => { throw new Error('blob bloque'); },
+    clipboard: async () => { throw new Error('refus'); },
+    notify: (m, k) => calls.push([m, k]),
+  });
+  eq(result, 'failed', 'tout echoue -> failed');
+  ok(calls[0][1] === 'bad', 'toast rouge si tout echoue');
+}
+{
+  const calls = [];
+  const abort = new Error('annule');
+  abort.name = 'AbortError';
+  const result = await ui.exportContent({
+    count: 2,
+    share: async () => { throw abort; },
+    download: () => calls.push(['download']),
+    clipboard: null,
+    notify: (m, k) => calls.push([m, k]),
+  });
+  eq(result, 'abort', 'partage annule -> abort');
+  ok(!calls.some((c) => c[0] === 'download'), 'annulation ne declenche pas le telechargement');
+}
+
+/* ============================================ B. app.js : interface pure */
+
+section = 'B. app.js (fraicheur, saisie)';
+
+const graceLine = /const REOPEN_GRACE_MS = \d+;/.exec(appSrc);
+ok(Boolean(graceLine), 'B constante de grace presente');
+
+const body = [
+  graceLine[0],
+  extractFunction(appSrc, 'marketIsClosed'),
+  extractFunction(appSrc, 'quoteAgeMs'),
+  extractFunction(appSrc, 'hasTick'),
+  extractFunction(appSrc, 'renderFreshness'),
+  extractFunction(appSrc, 'tickFreshness'),
+  extractFunction(appSrc, 'showFieldError'),
+  extractFunction(appSrc, 'bindNumberField'),
+  extractFunction(appSrc, 'convertCapital'),
+].join('\n\n');
+
+const nodes = { live: { hidden: false }, freshness: { textContent: '', className: '' } };
+const el = (id) => nodes[id] || null;
+const toasts = [];
+const logs = [];
+
+function buildState(over) {
+  return {
+    conn: 'CONNECTED',
+    lastTickAt: 0,
+    quoteAt: 0,
+    connAt: 0,
+    watch: false,
+    journal: [],
+    persistState: null,
+    marketClosedSince: null,
+    reopenedAt: null,
+    stallStreak: 0,
+    ...over,
+  };
+}
+
+function factory(state, clientStub, { isClosed = () => false } = {}) {
+  const fn = new Function(
+    'state', 'el', 'log', 'toast', 'document', 'client', 'requestPersist',
+    'isLive', 'isStalled', 'freshnessLevel', 'ageLabel', 'parseNumber', 'isMarketClosed',
+    `${body}
+     return { marketIsClosed, quoteAgeMs, hasTick, renderFreshness, tickFreshness, bindNumberField, showFieldError, convertCapital };`,
+  );
+  return fn(
+    state, el, (m) => logs.push(m), (m, k) => toasts.push([m, k]), fakeDocument, clientStub,
+    () => {}, ui.isLive, ui.isStalled, ui.freshnessLevel, ui.ageLabel, ui.parseNumber,
+    isClosed,
+  );
+}
+
+function zeroNodes() {
+  nodes.live = { hidden: false };
+  nodes.freshness = { textContent: '', className: '' };
+  return nodes;
+}
+
+/* T1 : age affiche, vert puis ambre puis rouge */
+{
+  const now = Date.now();
+  zeroNodes();
+  const state = buildState({ lastTickAt: now - 2000 });
+  const api = factory(state, null);
+
+  api.renderFreshness();
+  eq(nodes.freshness.textContent, 'il y a 2 s', 'T1 age affiche a 2 s');
+  eq(nodes.freshness.className, 'freshness fresh', 'T1 couleur normale < 5 s');
+  eq(nodes.live.hidden, false, 'T1 badge LIVE visible a 2 s');
+
+  state.lastTickAt = now - 8000;
+  api.renderFreshness();
+  eq(nodes.freshness.className, 'freshness warn', 'T1 ambre entre 5 et 20 s');
+
+  state.lastTickAt = now - 25000;
+  api.renderFreshness();
+  eq(nodes.freshness.className, 'freshness stale', 'T1 rouge > 20 s');
+  eq(nodes.live.hidden, true, 'T1 badge LIVE coupe au-dela de 20 s');
+
+  state.conn = 'RETRYING';
+  api.renderFreshness();
+  eq(nodes.freshness.textContent, 'flux inactif', 'T1 etat hors connexion');
+
+  zeroNodes();
+  state.conn = 'CONNECTED';
+  state.lastTickAt = 0;
+  state.connAt = now - 4000;
+  api.renderFreshness();
+  eq(nodes.freshness.textContent, 'aucune trame', 'T1b socket ouverte sans cotation');
+  eq(nodes.live.hidden, true, 'T1b badge LIVE absent sans cotation');
+}
+
+/* T3 : saisie "10,5" puis "abc" */
+{
+  const input = makeInput('10');
+  const applied = [];
+  nodes.risk = input;
+  const api = factory(buildState({}), null);
+
+  api.bindNumberField('risk', {
+    label: 'Risque',
+    min: 0.1,
+    max: 100,
+    current: () => 10,
+    apply: (value) => applied.push(value),
+  });
+
+  input.value = '10,5';
+  input.fire('input');
+  eq(applied, [10.5], 'T3 "10,5" accepte et transmis');
+  eq(input.classList.contains('invalid'), false, 'T3 pas de bordure rouge valide');
+
+  input.value = 'abc';
+  input.fire('input');
+  eq(applied, [10.5], 'T3 "abc" non transmis');
+  eq(input.classList.contains('invalid'), true, 'T3 bordure rouge sur "abc"');
+  const node = input.parentElement.querySelector('.field-error');
+  ok(node && node.textContent.includes('Risque'), 'T3 message court sous le champ');
+
+  const before = toasts.length;
+  input.fire('blur');
+  eq(input.value, 10, 'T3 ancienne valeur restauree');
+  ok(toasts.length === before + 1 && toasts.at(-1)[1] === 'warn', 'T3 toast valeur ignoree');
+
+  input.value = '150';
+  input.fire('input');
+  eq(input.classList.contains('invalid'), true, 'T3 hors limites refuse');
+
+  const api2 = factory(buildState({}), null);
+  eq(api2.convertCapital(200, 'cent', 'standard'), 2, 'T4 200 cent -> 2 standard');
+  eq(api2.convertCapital(2, 'standard', 'cent'), 200, 'T4 2 standard -> 200 cent');
+}
+
+/* ==================================================== C. moteur, en lecture */
+
+section = 'C. moteur (lecture seule)';
+
+const engine = await load('js/engine.js');
+const lot = (input) => engine.sizePosition(input).lots;
+
+eq(lot({ capital: 200, riskPercent: 10, accountType: 'cent', stopUsd: 1 }), 0.2, '200 cent + 10 % + stop 1 -> 0,20 lot');
+eq(lot({ capital: 200, riskPercent: 10.5, accountType: 'cent', stopUsd: 1 }), 0.21, '200 cent + 10,5 % -> 0,21 lot');
+eq(lot({ capital: 200, riskPercent: 10, accountType: 'cent', stopUsd: 2.5 }), 0.08, '200 cent + 10 % + stop 2,5 -> 0,08 lot');
+eq(lot({ capital: 1000, riskPercent: 1, accountType: 'standard', stopUsd: 4 }), 0.02, '1000 $ + 1 % + stop 4 -> 0,02 lot');
+ok(lot({ capital: 1000, riskPercent: 0.5, accountType: 'standard', stopUsd: 8 }) === null, 'risque sous le lot minimum -> aucun volume');
+ok(lot({ capital: 200, riskPercent: 10, accountType: 'cent', stopUsd: 0 }) === null, 'stop nul -> aucun volume');
+eq(engine.DEFAULT_SETTINGS.riskPercent, 10, 'reglages par defaut: risque 10 %');
+ok(Object.keys(engine.REFUSAL_LABELS).length > 10, 'libelles de refus presents');
+
+/* ================================================== E. Vider et journal UI */
+
+section = 'E. interface du journal';
+
+ok(appSrc.includes('window.confirm(clearMessage(state.journal.length))'), 'confirmation branchee sur le nombre d\'entrees');
+ok(indexHtml.includes('class="journal-tools"'), 'boutons CSV/JSON groupes');
+ok(/journal-clear" class="link danger"/.test(indexHtml), 'Vider separe visuellement');
+ok(stylesCss.includes('.journal-tools .link.danger'), 'style de separation de Vider');
+ok(indexHtml.includes('Safari a un journal séparé'), 'avertissement journal present');
+ok(appSrc.includes("row('Entrées journalisées'"), 'compteur entrees journalisees');
+ok(appSrc.includes("row('Trades résolus'"), 'compteur trades resolus');
+
+/* ================================================ F. journal : regression */
+
+section = 'F. journal (regression)';
+
+const stats = await load('js/stats.js');
+const session = await load('js/session.js');
+
+const summer = Date.UTC(2026, 6, 15, 12, 0) / 1000;
+eq(stats.nyDayAndHour(summer), { weekday: 'Wed', hour: 8 }, 'ete: 12:00 UTC = 08:00 NY');
+eq(stats.nyDayAndHour(Date.UTC(2026, 0, 15, 12, 0) / 1000), { weekday: 'Thu', hour: 7 }, 'hiver: 12:00 UTC = 07:00 NY');
+
+ok(stats.isMarketClosed(Date.UTC(2026, 6, 18, 14, 0) / 1000), 'samedi ferme');
+ok(stats.isMarketClosed(Date.UTC(2026, 6, 17, 21, 30) / 1000), 'vendredi 17:30 NY ferme');
+ok(!stats.isMarketClosed(Date.UTC(2026, 6, 17, 20, 30) / 1000), 'vendredi 16:30 NY ouvert');
+ok(stats.isMarketClosed(Date.UTC(2026, 6, 19, 21, 30) / 1000), 'dimanche 17:30 NY ferme');
+ok(!stats.isMarketClosed(Date.UTC(2026, 6, 19, 22, 30) / 1000), 'dimanche 18:30 NY ouvert');
+ok(stats.isMarketClosed(Date.UTC(2026, 6, 15, 21, 30) / 1000), 'coupure quotidienne 17:30 NY fermee');
+ok(!stats.isMarketClosed(Date.UTC(2026, 6, 15, 22, 30) / 1000), 'reouverture 18:30 NY ouverte');
+ok(stats.isMarketClosed(Date.UTC(2026, 0, 15, 22, 30) / 1000), 'hiver: coupure 17:30 NY fermee');
+ok(!stats.isMarketClosed(Date.UTC(2026, 0, 15, 23, 30) / 1000), 'hiver: 18:30 NY ouverte');
+
+eq(stats.gapKind(summer, summer + 300), 'none', 'gap: bougies consecutives');
+eq(stats.gapKind(Date.UTC(2026, 6, 17, 21, 0) / 1000, Date.UTC(2026, 6, 19, 23, 0) / 1000), 'closure', 'gap: week-end');
+eq(stats.gapKind(summer, summer + 3000), 'data', 'gap: bougies manquantes en seance');
+
+const candle = (t, o, h, l, c) => ({ epochSeconds: t, open: o, high: h, low: l, close: c });
+const buy = { direction: 'BUY', entry: 100, stop: 99, tp1: 101, tp2: 102, tp3: 103, trigger: 1000 };
+const won = stats.resolveTrade(buy, [
+  candle(1000, 100, 101.2, 99.9, 101),
+  candle(1300, 101, 102.3, 100.8, 102),
+  candle(1600, 102, 103.4, 101.9, 103),
+], 12);
+eq(won.resultR1, 1, 'suivi: TP1 = 1 R');
+eq(won.resultR2, 2, 'suivi: TP2 = 2 R');
+eq(won.resultR3, 3, 'suivi: TP3 = 3 R');
+eq(stats.resolveTrade(buy, [candle(1000, 100, 100.2, 98.9, 99)], 12).resultR1, -1, 'suivi: stop = -1 R');
+eq(stats.resolveTrade(buy, [candle(1000, 100, 101.5, 98.5, 100)], 12).resultR1, -1, 'suivi: stop et objectif dans la meme bougie -> perte');
+ok(stats.resolveTrade(null, []) === null, 'suivi: trade absent -> null');
+
+const trades = [
+  { id: 'a', status: 'win', resultR1: 1, resultR2: 2, resultR3: 3, resultRManaged: 2, riskUsd: 2 },
+  { id: 'b', status: 'loss', resultR1: -1, resultR2: -1, resultR3: -1, resultRManaged: -1, riskUsd: 2 },
+  { id: 'c', status: 'loss', resultR1: -1, resultR2: -1, resultR3: -1, resultRManaged: -1, riskUsd: 2 },
+  { id: 'd', status: 'win', resultR1: 1, resultR2: 2, resultR3: 3, resultRManaged: 2, riskUsd: 2 },
+  { id: 'e', status: 'open', alertEligible: true },
+  { id: 'f', status: 'unknown', alertEligible: false },
+];
+const summary = stats.summarizeTracking(trades, { capital: 100 });
+eq(summary.all.signals, 6, 'resume: 6 signaux');
+eq(summary.all.resolved, 4, 'resume: 4 resolus');
+eq(summary.all.open, 1, 'resume: 1 en cours');
+eq(summary.all.unknown, 1, 'resume: 1 inconnu');
+eq(summary.all.winRate1, 50, 'resume: reussite TP1 50 %');
+eq(summary.all.expectancyManaged, 0.5, 'resume: esperance gere 0,5 R');
+eq(summary.all.worstStreak, 2, 'resume: pire serie 2');
+eq(summary.all.maxDrawdownR, -2, 'resume: drawdown -2 R');
+eq(summary.all.resultUsd, 4, 'resume: resultat 4 USD');
+eq(summary.all.resultPct, 4, 'resume: 4 % du capital');
+eq(summary.alertable.signals, 5, 'resume alertable: 5 signaux');
+
+eq(session.nyLabel(summer), 'mer. 08:00 NY', 'session: libelle New York');
+eq(session.nyDayKey(summer), '2026-07-15', 'session: cle de jour');
+eq(session.sessionOf(summer), session.SESSIONS.NEWYORK, 'session: 08:00 NY en session New York');
+eq(session.sessionOf(Date.UTC(2026, 6, 18, 14, 0) / 1000), session.SESSIONS.FERME, 'session: samedi ferme');
+
+/* ============================ H. chien de garde et marche ferme (v37) === */
+
+section = 'H. chien de garde / marche ferme';
+
+const deriv = await load('js/deriv.js');
+const realNow = Date.now;
+
+/** Client factice : compte les coupures demandees et la serie transmise. */
+function stalledClient() {
+  const calls = [];
+  return { calls, isOpen: () => true, markStalled: (streak) => calls.push(streak) };
+}
+
+/* H1 : fermeture 17:00 NY en cours de session -> silence normal, 60 s sans coupure. */
+{
+  let clock = realNow.call(Date);
+  Date.now = () => clock;
+  try {
+    zeroNodes();
+    const state = buildState({ lastTickAt: clock - 1000, watch: true });
+    const client = stalledClient();
+    const api = factory(state, client, { isClosed: () => true });
+
+    for (let i = 0; i < 60; i += 1) {
+      clock += 1000;
+      api.tickFreshness();
+    }
+
+    eq(client.calls.length, 0, 'H1 marche ferme: aucune reconnexion en 60 s');
+    eq(state.conn, 'CONNECTED', 'H1 pas de RETRYING');
+    ok(/MARCHÉ FERMÉ/.test(nodes.freshness.textContent), 'H1 badge MARCHE FERME');
+    eq(nodes.freshness.className, 'freshness closed', 'H1 age en neutre (pas rouge)');
+    eq(nodes.live.hidden, true, 'H1 badge LIVE eteint');
+    ok(!/stale|warn/.test(nodes.freshness.className), 'H1 jamais en alerte');
+    ok(state.marketClosedSince !== null, 'H1 fermeture memorisee');
+  } finally {
+    Date.now = realNow;
+  }
+}
+
+/* H2 : reouverture 18:00 NY sans cotation -> relance apres 30 s de grace. */
+{
+  let clock = realNow.call(Date);
+  Date.now = () => clock;
+  try {
+    zeroNodes();
+    const state = buildState({ lastTickAt: clock - 120000, watch: true });
+    const client = stalledClient();
+    let closed = true;
+    const api = factory(state, client, { isClosed: () => closed });
+    const step = (seconds) => { for (let i = 0; i < seconds; i += 1) { clock += 1000; api.tickFreshness(); } };
+
+    api.tickFreshness();
+    ok(state.marketClosedSince !== null, 'H2 fermeture detectee');
+
+    closed = false;
+    step(1);
+    ok(state.reopenedAt !== null, 'H2 reouverture detectee');
+
+    step(28);
+    eq(client.calls.length, 0, 'H2 aucune relance avant 30 s');
+
+    step(2);
+    eq(client.calls.length, 1, 'H2 relance apres 30 s de silence');
+    eq(client.calls, [1], 'H2 premiere relance = serie 1');
+  } finally {
+    Date.now = realNow;
+  }
+}
+
+/* H2b : une cotation pendant la grace annule la relance. */
+{
+  let clock = realNow.call(Date);
+  Date.now = () => clock;
+  try {
+    zeroNodes();
+    const state = buildState({ lastTickAt: clock - 120000, watch: true });
+    const client = stalledClient();
+    let closed = true;
+    const api = factory(state, client, { isClosed: () => closed });
+
+    api.tickFreshness();
+    closed = false;
+    clock += 1000;
+    api.tickFreshness();
+    state.lastTickAt = clock;
+    state.quoteAt = clock;
+    for (let i = 0; i < 40; i += 1) { clock += 1000; state.lastTickAt = clock; api.tickFreshness(); }
+    eq(client.calls.length, 0, 'H2b flux revenu: aucune relance');
+  } finally {
+    Date.now = realNow;
+  }
+}
+
+/* H3 : marche ouvert, socket muette -> comportement inchange (coupe a 20 s). */
+{
+  let clock = realNow.call(Date);
+  Date.now = () => clock;
+  try {
+    zeroNodes();
+    const state = buildState({ lastTickAt: clock - 21000, watch: true });
+    const client = stalledClient();
+    const api = factory(state, client, { isClosed: () => false });
+
+    api.tickFreshness();
+    eq(client.calls, [1], 'H3 coupe a 21 s, serie 1');
+    eq(nodes.live.hidden, true, 'H3 badge LIVE eteint');
+    ok(/Flux muet depuis 21 s/.test(logs.join('\n')), 'H3 journal explicite');
+  } finally {
+    Date.now = realNow;
+  }
+}
+
+/* H4 : trois declenchements consecutifs -> delais croissants, pas 20 s fixes. */
+{
+  const seen = [];
+  const client = new deriv.DerivClient({ onStatus: (s, detail) => { if (s === 'RETRYING') seen.push(detail); } });
+  for (const streak of [1, 2, 3, 4, 5, 6]) {
+    client.stopped = false;
+    client.markStalled(streak);
+    client.stop();
+  }
+  eq(seen, ['1 s', '2 s', '4 s', '8 s', '16 s', '30 s'], 'H4 paliers 1-2-4-8-16-30 s');
+  eq(deriv.RECONNECT_DELAYS_MS, [1000, 2000, 4000, 8000, 16000, 30000], 'H4 paliers exportes');
+  ok(seen[1] > seen[0] && seen[2] > seen[1], 'H4 delais croissants');
+  ok(!seen.every((d) => d === '20 s'), 'H4 plus de cycle fixe de 20 s');
+}
+
+/* H4b : une cotation remet la serie a zero. */
+{
+  const state = buildState({ lastTickAt: 0, watch: true, stallStreak: 4 });
+  eq(state.stallStreak, 4, 'H4b serie transmise');
+  ok(appSrc.includes('state.stallStreak = 0;'), 'H4b remise a zero sur cotation');
+}
+
+/* =============================================== G. integration et cache */
+
+section = 'G. integration';
+
+ok(swSrc.includes("const CACHE = 'gsp-v37';"), 'cache gsp-v37');
+ok(swSrc.includes("'./js/ui.js'"), 'ui.js dans les assets du SW');
+ok(swSrc.includes("'./tests/'") === false, 'les tests ne sont pas precaches');
+ok(indexHtml.includes('id="freshness"'), 'index: emplacement de l\'age');
+ok(indexHtml.includes('id="storage-state"'), 'index: ligne stockage');
+ok(indexHtml.includes('inputmode="decimal"'), 'index: inputmode decimal');
+ok(indexHtml.includes('inputmode="numeric"'), 'index: inputmode numeric');
+ok(!/id="capital"[^>]*type="number"/.test(indexHtml), 'capital n\'est plus type=number');
+ok(!/id="slippage"[^>]*type="number"/.test(indexHtml), 'slippage n\'est plus type=number');
+ok(indexHtml.includes('js/app.js?v=29.5.2'), 'app.js versionne v29.5.1');
+ok(stylesCss.includes('font-size: 16px'), 'champs a 16 px');
+ok(/min-height: 44px/.test(stylesCss), 'cibles tactiles 44 px');
+ok(stylesCss.includes('.live[hidden]'), 'badge LIVE masquable');
+ok(stylesCss.includes('.switch input[type="text"]'), 'champs numeriques non ecrases');
+ok(stylesCss.includes('.freshness.closed'), 'age neutre quand le marche est ferme');
+ok(appSrc.includes("if (status === 'CONNECTED') state.connAt = Date.now();"), 'horodatage de connexion');
+ok(appSrc.includes('setInterval(tickFreshness, 1000)'), 'horloge 1 s');
+ok(appSrc.includes('requestPersist()') && appSrc.includes('renderStorageState()'), 'stockage protege');
+ok(/isMarketClosed, manageSignal/.test(appSrc), 'isMarketClosed importe depuis stats.js');
+ok(appSrc.includes('client.markStalled(state.stallStreak);'), 'backoff branche sur la serie');
+
+/* -------------------------------------------------------------- resultat */
+
+for (const [name, counts] of Object.entries(perSection)) {
+  console.log(`  ${name.padEnd(38)} ${counts.pass} PASS / ${counts.fail} FAIL`);
+}
+console.log(`\n  ${pass} PASS / ${fail} FAIL`);
+if (fail) {
+  console.log('\n  Echecs :');
+  for (const line of failures) console.log(`   - ${line}`);
+  process.exit(1);
+}

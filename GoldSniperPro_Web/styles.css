@@ -272,16 +272,20 @@ button.link {
   border-bottom: 1px solid var(--line);
 }
 .field:last-child, .switch:last-child { border-bottom: none; }
-.field input {
+.field input,
+.switch input[type="text"] {
   width: 110px;
-  padding: 8px 10px;
+  padding: 10px;
   border-radius: 10px;
   border: 1px solid var(--line);
-  font-size: 14px;
+  /* 16px minimum : en dessous, iOS zoome a la prise de focus. */
+  font-size: 16px;
   text-align: right;
   font-family: inherit;
 }
-.switch input { width: 20px; height: 20px; accent-color: var(--blue); }
+/* Les champs numeriques vivent dans des .switch : la regle des cases a cocher
+   les ecrasait a 20 px, ce qui affichait "0.2" comme "0.". */
+.switch input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--blue); }
 
 /* ------------------------------------------------------------------- graphique */
 
@@ -482,4 +486,57 @@ nav button.active { color: var(--blue); font-weight: 700; }
 @keyframes bannerIn {
   from { opacity: 0; transform: translateY(8px); }
   to   { opacity: 1; transform: translateY(0); }
+}
+
+/* ------------------------------------- v37 : iPhone, saisie, cibles tactiles */
+
+/* .live impose display:inline-flex, qui battait l'attribut hidden : le badge
+   restait visible alors que l'etat disait l'inverse. */
+.live[hidden] { display: none !important; }
+
+.freshness { font-weight: 700; font-variant-numeric: tabular-nums; }
+.freshness.fresh { color: #6ee7b7; }
+.freshness.warn { color: #f5c451; }
+.freshness.stale { color: #ff9a9a; }
+.freshness.idle { color: #8fa3bf; }
+/* Marche ferme : neutre, jamais alarmant. */
+.freshness.closed { color: #cbd8ea; letter-spacing: 0.02em; }
+
+/* flex-wrap : un libelle long passe a la ligne au lieu d'ecraser le champ. */
+.field, .switch { flex-wrap: wrap; }
+.field input, .switch input[type="text"] { flex: 0 0 auto; text-align: right; }
+.field input.invalid { border-color: var(--red); background: #fff5f6; }
+.field-error { flex-basis: 100%; margin: 4px 0 0; font-size: 12px; color: var(--red); }
+.field-error[hidden] { display: none; }
+
+button.link {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+button.primary, button.ghost { min-height: 44px; }
+nav button { min-height: 44px; }
+.icon-btn { width: 44px; height: 44px; }
+.banner.update button { min-height: 44px; padding: 0 16px; }
+
+.journal-tools { display: inline-flex; align-items: center; gap: 4px; }
+/* Vider reste a l'ecart des deux boutons d'export. */
+.journal-tools .link.danger {
+  margin-left: 12px;
+  padding-left: 18px;
+  color: var(--red);
+  border-left: 1px solid var(--line);
+}
+
+.warn-line {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(232, 185, 60, 0.16);
+  color: #7a5a06;
+  font-size: 12px;
+  line-height: 1.4;
 }
