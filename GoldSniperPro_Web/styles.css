@@ -430,3 +430,56 @@ nav button.active { color: var(--blue); font-weight: 700; }
     min-height: 260px;
   }
 }
+
+/* ---------- Compléments PWA ---------- */
+.banner[hidden] {
+  display: none !important;
+}
+.banner {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+  z-index: 60;
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: center;
+  background: #16233b;
+  border: 1px solid #385886;
+  color: #cfe0f5;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+}
+.banner.update {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: #10342a;
+  border-color: #2e7d5b;
+  color: #d6f5e6;
+}
+.banner.update button {
+  padding: 7px 14px;
+  border-radius: 9px;
+  border: 1px solid #2e7d5b;
+  background: #1f6b4c;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+#install-btn {
+  font-size: 15px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .banner {
+    animation: bannerIn 180ms ease-out;
+  }
+}
+@keyframes bannerIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}

@@ -11,15 +11,23 @@
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="icon" href="icons/icon-192.png" />
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
-    <link rel="stylesheet" href="styles.css?v26" />
+    <meta name="description" content="Signaux XAUUSD M5/M15 sur flux public Deriv. Lecture seule, aucun ordre." />
+    <link rel="preload" href="styles.css?v27" as="style" />
+    <link rel="stylesheet" href="styles.css?v27" />
     <title>GoldSniperPro</title>
   </head>
   <body>
+    <div id="net-banner" class="banner" role="status" hidden></div>
+    <div id="update-banner" class="banner update" role="status" hidden>
+      Nouvelle version disponible
+      <button id="update-btn" type="button">Recharger</button>
+    </div>
     <header class="topbar">
       <div>
         <h1>GOLD SNIPER PRO</h1>
         <p>XAUUSD &nbsp;•&nbsp; Centre de trading &nbsp;•&nbsp; <span id="build">v29.4.1</span></p>
       </div>
+      <button id="install-btn" class="icon-btn" title="Installer l'application" aria-label="Installer l'application" hidden>⬇️</button>
       <button id="voice" class="icon-btn" title="Annonce vocale" aria-label="Annonce vocale">🔊</button>
     </header>
 
@@ -298,7 +306,7 @@
       </section>
     </main>
 
-    <nav>
+    <nav aria-label="Navigation principale">
       <button data-go="accueil" class="active">Accueil</button>
       <button data-go="graphique">Graphique</button>
       <button data-go="signaux">Signaux</button>
@@ -310,6 +318,7 @@
     </nav>
 
     <div id="toast" class="toast"></div>
+    <script type="module" src="js/pwa.js?v=30"></script>
     <script type="module" src="js/app.js?v=29.4.1"></script>
   </body>
 </html>
