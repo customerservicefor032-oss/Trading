@@ -83,6 +83,7 @@ string         gBlock = "";
 bool           gAutoOn = true;
 datetime       gLastBar = 0;
 datetime       gLastTradeBar = 0;
+int            gLastBreakTraded = -1;
 datetime       gLastPanel = 0;
 double         gEntry = 0.0, gSl = 0.0, gTp1 = 0.0, gTp2 = 0.0, gRr = 0.0;
 
@@ -690,6 +691,11 @@ void OnTick()
    gLastBar = bar;
 
    if(!BuildAnalysis()) return;
+   if(gBreak.bar == gLastBreakTraded)
+     {
+      gBlock = "BOS deja exploite";
+      return;
+     }
    if(!CanTrade()) return;
 
    int dir = gFilters.bias;
@@ -697,5 +703,6 @@ void OnTick()
       return;
 
    gLastTradeBar = bar;
+   gLastBreakTraded = gBreak.bar;
   }
 //+------------------------------------------------------------------+

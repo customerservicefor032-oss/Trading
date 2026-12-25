@@ -1,4 +1,4 @@
-//+------------------------------------------------------------------+
+﻿//+------------------------------------------------------------------+
 //|                                              BTCUSD_SMC_PRO.mq5  |
 //|                                                                  |
 //|  Indicateur Smart Money Concepts pour BTCUSD.                    |
@@ -104,6 +104,7 @@ bool           gCandleOk = false;
 string         gReason = "";
 datetime       gLastBar = 0;
 datetime       gAlertBar = 0;
+int            gAlertBreak = -1;
 
 //+------------------------------------------------------------------+
 //| Initialisation                                                   |
@@ -344,9 +345,10 @@ int OnCalculate(const int rates_total, const int prev_calculated,
    gFvgBotBuf[1] = gFvg.valid ? gFvg.bot : 0.0;
 
    //--- fleche sur la bougie cloturee, une seule fois par signal
-   if(gEval.confirmed && gEval.dir != 0 && time[0] != gAlertBar)
+   if(gEval.confirmed && gEval.dir != 0 && time[0] != gAlertBar && gBreak.bar != gAlertBreak)
      {
       gAlertBar = time[0];
+      gAlertBreak = gBreak.bar;
       double offset = 30.0 * _Point;
       if(gEval.dir > 0)
          gBuyBuf[1] = low[1] - offset;
