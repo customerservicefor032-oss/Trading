@@ -60,8 +60,6 @@ export const DEFAULT_SETTINGS = {
   capital: 200,
   riskPercent: 10,
   accountType: 'cent',
-  /* Onces par lot : 1 en compte cent, 100 en standard. Modifiable. */
-  contractSize: 1,
 };
 
 const ATR_EPSILON = 1e-9;
@@ -702,7 +700,6 @@ export function evaluate({ symbol, m5, m15, quote, now, settings = DEFAULT_SETTI
     riskPercent: settings.riskPercent,
     accountType: settings.accountType,
     stopUsd,
-    contractSize: settings.contractSize,
   });
   if (sizing.lots === null) {
     return noSignal([sizing.message], 'CAPITAL_INSUFFISANT', { ...snapshot, score: score.total, sizing });

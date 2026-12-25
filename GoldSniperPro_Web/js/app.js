@@ -47,7 +47,6 @@ const state = {
     capital: 200,
     risk: 10,
     accountType: 'cent',
-    contractSize: 1,
     notif: false,
     alertConfirmed: true,
     alertPotential: false,
@@ -552,7 +551,6 @@ function recompute() {
       capital: state.settings.capital,
       riskPercent: state.settings.risk,
       accountType: state.settings.accountType,
-      contractSize: state.settings.contractSize,
     },
   });
 
@@ -632,10 +630,10 @@ function renderHeader() {
   if (summaryEl) {
     const riskDisplay = (state.settings.capital * state.settings.risk) / 100;
     const riskReal = isCent ? riskDisplay / 100 : riskDisplay;
+    const contrat = isCent ? 1 : 100;
     summaryEl.textContent = isCent
-      ? `${nf(state.settings.capital, 0)} cent = $${nf(capitalReal)} réel · risque ` +
-        `${nf(state.settings.risk, 1)} % = ${nf(riskDisplay, 2)} cent = $${nf(riskReal)} réel`
-      : `$${nf(state.settings.capital, 0)} · risque ${nf(state.settings.risk, 1)} % = $${nf(riskDisplay)}`;
+      ? `${nf(state.settings.capital, 0)} cent = ${nf(capitalReal)} $ réel · contrat ${contrat} once/lot`
+      : `${nf(capitalReal)} $ réel · contrat ${contrat} onces/lot`;
   }
 
   const lastQuote = state.quote
@@ -787,7 +785,7 @@ function renderSignals() {
         <div class="row"><span>Capital affiché</span><span>${nf(plan.capitalDisplay, 0)} ${plan.unit}</span></div>
         <div class="row"><span>Capital réel</span><span>${nf(plan.capitalReal)} USD</span></div>
         <div class="row"><span>Taille du contrat</span><span>${nf(plan.tailleContrat, 0)} once(s) / lot</span></div>
-        <div class="row"><span>Risque</span><span>${nf(plan.riskPct, 1)} % = ${nf(plan.riskDisplay, 2)} ${plan.unit} / ${nf(plan.riskReal)} USD</span></div>
+        <div class="row"><span>Risque</span><span>${nf(plan.riskPct, 1)} % = ${plan.accountType === 'cent' ? `${nf(plan.riskDisplay, 2)} cent = ` : ''}${nf(plan.riskReal)} $</span></div>
         <div class="row"><span>Volume</span><span>${plan.lots ? `${nf(plan.lots)} lot` : 'refusé'}</span></div>
       </div>
       <p class="muted tiny" style="margin-top:8px">${plan.message}</p>
@@ -888,7 +886,7 @@ function renderScalp() {
         row('Capital affiché', levels.sizing ? `${nf(levels.sizing.capitalDisplay, 0)} ${levels.sizing.unit}` : '—'),
         row('Capital réel', levels.sizing ? `${nf(levels.sizing.capitalReal)} USD` : '—'),
         row('Taille du contrat', levels.sizing ? `${nf(levels.sizing.tailleContrat, 0)} once(s) / lot` : '—'),
-        row('Risque', levels.sizing ? `${nf(levels.sizing.riskPct, 1)} % = ${nf(levels.sizing.riskReal)} USD` : '—'),
+        row('Risque', levels.sizing ? `${nf(levels.sizing.riskPct, 1)} % = ${levels.sizing.accountType === 'cent' ? `${nf(levels.sizing.riskDisplay, 2)} cent = ` : ''}${nf(levels.sizing.riskReal)} $` : '—'),
         row('Volume', levels.lots ? `${nf(levels.lots)} lot` : 'refusé'),
       ].join('')
     : `<p class="muted small">Aucun niveau : aucune direction dominante.</p>`;
@@ -1818,23 +1816,20 @@ function wire() {
     }
   });
 
-  el('account-type').addEventListener('change', (event) => {
-    state.settings.accountType = event.target.value === 'standard' ? 'standard' : 'cent';
-    /* La taille de contrat suit le type de compte, puis reste modifiable. */
-    state.settings.contractSize = state.settings.accountType === 'cent' ? 1 : 100;
-    el('contract-size').value = state.settings.contractSize;
+  el('account-type').addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-account]');
+    if (!button) return;
+    const next = button.dataset.account === 'standard' ? 'standard' : 'cent';
+    if (next === state.settings.accountType) return;
+    /* Le capital reel ne change pas : seule son unite d'affichage change. */
+    state.settings.capital =
+      next === 'standard' ? state.settings.capital / 100 : state.settings.capital * 100;
+    state.settings.accountType = next;
+    for (const b of el('account-type').children) b.classList.toggle('active', b === button);
+    el('capital').value = state.settings.capital;
     persist(STORAGE.settings, state.settings);
     recompute();
     render();
-  });
-
-  el('contract-size').addEventListener('input', (event) => {
-    const value = Number(event.target.value);
-    if (Number.isFinite(value) && value > 0) {
-      state.settings.contractSize = value;
-      persist(STORAGE.settings, state.settings);
-      recompute();
-    }
   });
 
   el('risk').addEventListener('input', (event) => {
@@ -1989,8 +1984,9 @@ function boot() {
   load();
   el('capital').value = state.settings.capital;
   el('risk').value = state.settings.risk;
-  el('account-type').value = state.settings.accountType || 'cent';
-  el('contract-size').value = state.settings.contractSize || 1;
+  for (const b of el('account-type').children) {
+    b.classList.toggle('active', b.dataset.account === (state.settings.accountType || 'cent'));
+  }
   el('alert-confirmed').checked = state.settings.alertConfirmed;
   el('alert-potential').checked = state.settings.alertPotential;
   el('alert-voice').checked = state.settings.voice;
