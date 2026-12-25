@@ -7,6 +7,8 @@ export const M5_SECONDS = 300;
 export const M15_SECONDS = 900;
 export const MAX_QUOTE_AGE_SECONDS = 90;
 export const MAX_CANDLE_AGE_SECONDS = 900;
+/* Au-delà : marché fermé, jour férié ou flux coupé. */
+export const MARKET_CLOSED_SECONDS = 7200;
 
 import { isNewYorkSession, nyLabel } from './session.js';
 
@@ -54,6 +56,7 @@ const ATR_EPSILON = 1e-9;
 export const REFUSAL_LABELS = {
   DONNEES: 'Données insuffisantes',
   COTATION: 'Aucune cotation',
+  MARCHE_FERME: 'Marché fermé',
   DONNEES_PERIMEES: 'Données périmées',
   SPREAD: 'Spread trop large',
   VOLATILITE_FAIBLE: 'Volatilité trop faible',
@@ -444,19 +447,31 @@ export function evaluate({ symbol, m5, m15, quote, now, settings = DEFAULT_SETTI
       'DONNEES',
     );
   }
-  if (!quote) return noSignal(['Aucune cotation reçue : impossible de calculer une entrée.'], 'COTATION');
-
-  const quoteAge = now - quote.epochSeconds;
-  if (quoteAge > settings.maxQuoteAgeSeconds) {
-    return noSignal([`Cotation périmée (${quoteAge} s) : signal refusé.`], 'DONNEES_PERIMEES');
-  }
+  /* Fraîcheur des bougies AVANT la cotation : quand le marché est fermé,
+     c'est la cause réelle. L'ordre précédent renvoyait « aucune cotation »,
+     qui masquait le vrai motif. */
   const lastCandle = closedM5[closedM5.length - 1];
-  if (now - (lastCandle.epochSeconds + M5_SECONDS) > settings.maxCandleAgeSeconds) {
+  const m5Age = now - (lastCandle.epochSeconds + M5_SECONDS);
+  if (m5Age > MARKET_CLOSED_SECONDS) {
+    const closeLabel = new Date((lastCandle.epochSeconds + M5_SECONDS) * 1000).toLocaleString('fr-FR');
+    return noSignal(
+      [`Marché fermé ou flux interrompu : dernière bougie M5 il y a ${Math.round(m5Age / 60)} min (${closeLabel}).`],
+      'MARCHE_FERME',
+    );
+  }
+  if (m5Age > settings.maxCandleAgeSeconds) {
     return noSignal(['Bougies M5 périmées : le flux ne se met plus à jour.'], 'DONNEES_PERIMEES');
   }
   const lastM15 = closedM15[closedM15.length - 1];
   if (now - (lastM15.epochSeconds + M15_SECONDS) > settings.maxCandleAgeSeconds) {
     return noSignal(["Bougies M15 périmées : la confirmation de tendance n'est plus à jour."], 'DONNEES_PERIMEES');
+  }
+
+  if (!quote) return noSignal(['Aucune cotation reçue : impossible de calculer une entrée.'], 'COTATION');
+
+  const quoteAge = now - quote.epochSeconds;
+  if (quoteAge > settings.maxQuoteAgeSeconds) {
+    return noSignal([`Cotation périmée (${quoteAge} s) : signal refusé.`], 'DONNEES_PERIMEES');
   }
 
   if (settings.sessionMode === 'NY_ONLY' && !isNewYorkSession(lastCandle.epochSeconds)) {

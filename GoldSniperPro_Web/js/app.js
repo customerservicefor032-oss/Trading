@@ -1,6 +1,6 @@
 import { trailingStop } from './trailing.js';
 import { DerivClient, GOLD_SYMBOL } from './deriv.js';
-import { DEFAULT_SETTINGS, ema, evaluate, fmt, planPosition } from './engine.js';
+import { DEFAULT_SETTINGS, REFUSAL_LABELS, ema, evaluate, fmt, planPosition } from './engine.js';
 import { blackoutAt, formatCountdown, stampMada, upcomingEvents } from './news.js';
 import { divergenceFor, manageSignal, replay } from './stats.js';
 import { SESSIONS, nyDayKey, nyLabel, sessionOf } from './session.js';
@@ -709,7 +709,7 @@ function renderDecision() {
     <article class="card">
       <div class="card-head">
         <h3>AUCUN SIGNAL ${scalpLabel}</h3>
-        <span class="badge warn">${decision.code || 'ATTENTE'}</span>
+        <span class="badge warn">${REFUSAL_LABELS[decision.code] || decision.code || 'ATTENTE'}</span>
       </div>
       <ul class="reasons">${(decision.reasons || []).map((r) => `<li>${r}</li>`).join('')}</ul>
       ${dirLine}
@@ -733,7 +733,7 @@ function renderSignals() {
   if (decision.type !== 'signal') {
     box.innerHTML = `
       <article class="card">
-        <div class="card-head"><h3>SIGNAUX M5</h3><span class="badge warn">${decision.code || 'ATTENTE'}</span></div>
+        <div class="card-head"><h3>SIGNAUX M5</h3><span class="badge warn">${REFUSAL_LABELS[decision.code] || decision.code || 'ATTENTE'}</span></div>
         <ul class="reasons">${(decision.reasons || []).map((r) => `<li>${r}</li>`).join('')}</ul>
         <div class="levels" style="margin-top:10px">
           <div class="row"><span>Capital</span><span>${nf(state.settings.capital, 0)} USD</span></div>
