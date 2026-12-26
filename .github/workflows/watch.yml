@@ -73,3 +73,6 @@ jobs:
           SEND_TEST: ${{ inputs.test }}
           CAPITAL_USD: ${{ vars.CAPITAL_USD }}
           RISK_PERCENT: ${{ vars.RISK_PERCENT }}
+          # Potentiels « entrée possible avec risque » : notifiés par défaut.
+          # Variable de dépôt NOTIFY_RISKY = false pour les couper.
+          NOTIFY_RISKY: ${{ vars.NOTIFY_RISKY || 'true' }}

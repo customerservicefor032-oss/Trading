@@ -25,7 +25,7 @@
     <header class="topbar">
       <div>
         <h1>GOLD SNIPER PRO</h1>
-        <p>XAUUSD &nbsp;•&nbsp; <span id="freshness" class="freshness idle">flux inactif</span> &nbsp;•&nbsp; <span id="build">v29.5.5</span></p>
+        <p>XAUUSD &nbsp;•&nbsp; <span id="freshness" class="freshness idle">flux inactif</span> &nbsp;•&nbsp; <span id="build">v29.5.6</span></p>
       </div>
       <button id="install-btn" class="icon-btn" title="Installer l'application" aria-label="Installer l'application" hidden>⬇️</button>
       <button id="voice" class="icon-btn" title="Annonce vocale" aria-label="Annonce vocale">🔊</button>
@@ -263,9 +263,14 @@
             <button data-session="ALL"><strong>TOUTES</strong><small>Comportement V28</small></button>
           </div>
           <label class="switch">
-            <span>Score minimum pour alerter</span>
+            <span>Filtre d'alerte : score minimum (0 = aucun filtre)</span>
             <input id="min-score" type="text" inputmode="numeric" autocomplete="off" value="0" />
           </label>
+          <p class="muted tiny" style="margin:2px 0 10px">
+            Ce filtre ne crée ni ne supprime de signal : il masque seulement les alertes sous ce score.
+            Les bandes du moteur restent : <strong>confirmé ≥ 50</strong>,
+            <strong>entrée risquée 45 à 49</strong>, <strong>ne pas entrer 35 à 44</strong>.
+          </p>
           <label class="switch">
             <span>Coupure après 2 pertes le même jour</span>
             <input id="daily-stop" type="checkbox" checked />
@@ -347,6 +352,6 @@
 
     <div id="toast" class="toast"></div>
     <script type="module" src="js/pwa.js?v=30"></script>
-    <script type="module" src="js/app.js?v=29.5.5"></script>
+    <script type="module" src="js/app.js?v=29.5.6"></script>
   </body>
 </html>

@@ -21,6 +21,10 @@ const MODES = ['M5_SCALPING', 'M15_SCALPING'];
 const HORIZON_CANDLES = 12;
 const MAX_OPEN = 1;
 const MAX_DAILY_LOSSES = 2;
+/* Potentiels « entrée possible avec risque » : notifiés par défaut, une fois
+   par quart d'heure et par sens. NOTIFY_RISKY=false coupe la fonction. */
+const NOTIFY_RISKY = (process.env.NOTIFY_RISKY ?? 'true') !== 'false';
+const RISKY_COOLDOWN_SECONDS = Number(process.env.RISKY_COOLDOWN_SECONDS || 900);
 
 /* ------------------------------------------------------------------ Deriv */
 
@@ -107,11 +111,17 @@ function fetchMarket(timeoutMs = 45000) {
 /* ------------------------------------------------------------------ état */
 
 function loadState() {
-  const empty = { alerted: {}, open: {}, closed: [] };
+  const empty = { alerted: {}, risky: {}, open: {}, closed: [] };
   if (!existsSync(STATE_FILE)) return empty;
   try {
     const parsed = JSON.parse(readFileSync(STATE_FILE, 'utf8'));
-    return { ...empty, ...parsed, open: parsed.open || {}, closed: parsed.closed || [] };
+    return {
+      ...empty,
+      ...parsed,
+      open: parsed.open || {},
+      risky: parsed.risky || {},
+      closed: parsed.closed || [],
+    };
   } catch {
     return empty;
   }
@@ -165,6 +175,41 @@ async function sendPush(subscriptions, signal) {
       sent += 1;
     } catch (error) {
       console.error(`Envoi refusé (${error.statusCode || '?'}) : ${error.body || error.message}`);
+    }
+  }
+  return sent;
+}
+
+/** Clé de déduplication : un envoi par mode, par sens et par quart d'heure. */
+export function riskyKeyFor(snapshot, cooldownSeconds = RISKY_COOLDOWN_SECONDS) {
+  const mode = snapshot.mode && snapshot.mode.key ? snapshot.mode.key : '?';
+  return `${mode}-${snapshot.direction}-${Math.floor(snapshot.triggerCandleEpoch / cooldownSeconds)}`;
+}
+
+/** Message du potentiel : niveaux complets, mention explicite « non confirmé ». */
+export function riskyPayload(snapshot) {
+  const levels = snapshot.potentialLevels || {};
+  return JSON.stringify({
+    title: `XAUUSD ${snapshot.direction} potentiel · entrée possible avec risque`,
+    body:
+      `Entrée ${formatNumber(levels.entry)} · SL ${formatNumber(levels.stopLoss)} · ` +
+      `TP1 ${formatNumber(levels.tp1)} · TP2 ${formatNumber(levels.tp2)} · TP3 ${formatNumber(levels.tp3)} · ` +
+      `score ${snapshot.score} · non confirmé`,
+    tag: `gsp-risky-${snapshot.mode.key}-${snapshot.direction}`,
+    url: './',
+  });
+}
+
+/** Envoie le potentiel à chaque abonnement. Aucun lot, aucun suivi. */
+async function sendRiskyPush(subscriptions, snapshot) {
+  const payload = riskyPayload(snapshot);
+  let sent = 0;
+  for (const subscription of subscriptions) {
+    try {
+      await webpush.sendNotification(subscription, payload, { TTL: 900, urgency: 'default' });
+      sent += 1;
+    } catch (error) {
+      console.error(`Envoi potentiel refusé (${error.statusCode || '?'}) : ${error.body || error.message}`);
     }
   }
   return sent;
@@ -321,6 +366,7 @@ async function runCycle() {
   }
 
   const alerts = [];
+  const riskyAlerts = [];
 
   for (const modeKey of MODES) {
     const prepared = prepareInputs(modeKey, market.m5, market.m15, now);
@@ -341,6 +387,24 @@ async function runCycle() {
       `${modeKey} : ${snapshot.direction} / ${snapshot.state} / score ${snapshot.score}` +
         (snapshot.reasons.length ? ` — ${snapshot.reasons[0]}` : ''),
     );
+
+    /* Potentiel : rien n'est ouvert, rien n'est suivi, mais l'entrée risquée peut
+       être annoncée avec ses niveaux. Les « ne pas entrer » restent muets. */
+    if (snapshot.state === 'POTENTIEL' && snapshot.potentialTier === 'risky' && snapshot.potentialLevels) {
+      if (!NOTIFY_RISKY) continue;
+      if (newsWindow.length) {
+        console.log(`${modeKey} : potentiel risqué mais annonce USD en cours, alerte retenue.`);
+        continue;
+      }
+      const riskyKey = riskyKeyFor(snapshot);
+      if (state.risky[riskyKey]) {
+        console.log(`${modeKey} : potentiel risqué déjà notifié sur ce quart d'heure.`);
+        continue;
+      }
+      state.risky[riskyKey] = new Date().toISOString();
+      riskyAlerts.push({ snapshot, key: riskyKey });
+      continue;
+    }
 
     // Un signal confirmé sans plan complet n'est pas actionnable : on n'alerte pas.
     if (snapshot.state !== 'CONFIRMÉ' || !snapshot.levels) continue;
@@ -381,10 +445,14 @@ async function runCycle() {
   if (keys.length > 200) {
     for (const key of keys.slice(0, keys.length - 200)) delete state.alerted[key];
   }
+  const riskyKeys = Object.keys(state.risky);
+  if (riskyKeys.length > 200) {
+    for (const key of riskyKeys.slice(0, riskyKeys.length - 200)) delete state.risky[key];
+  }
   saveState(state);
 
-  if (!alerts.length) {
-    console.log('Aucun signal confirmé : rien à envoyer.');
+  if (!alerts.length && !riskyAlerts.length) {
+    console.log('Aucun signal confirmé ni potentiel risqué : rien à envoyer.');
     return;
   }
 
@@ -396,6 +464,11 @@ async function runCycle() {
   for (const alert of alerts) {
     const sent = await sendPush(subscriptions, alert.snapshot);
     console.log(`Push envoyé à ${sent} appareil(s) pour ${alert.key}.`);
+  }
+
+  for (const alert of riskyAlerts) {
+    const sent = await sendRiskyPush(subscriptions, alert.snapshot);
+    console.log(`Potentiel risqué notifié à ${sent} appareil(s) pour ${alert.key}.`);
   }
 }
 
@@ -447,6 +520,10 @@ async function main() {
     try {
       await runCycle();
     } catch (error) {
+      if (/MarketIsClosed|presently closed/i.test(error.message)) {
+        console.log(`Marché fermé : ${error.message} — arrêt de la boucle, rien à surveiller.`);
+        break;
+      }
       console.error(`Cycle ${cycle} en échec : ${error.message}`);
     }
     const wait = waitUntilNextBoundary(cycleSeconds);
@@ -459,6 +536,10 @@ async function main() {
 const launchedDirectly = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (launchedDirectly) {
   main().catch((error) => {
+    if (/MarketIsClosed|presently closed/i.test(error.message)) {
+      console.log(`Marché fermé : ${error.message} — passage terminé sans erreur.`);
+      return;
+    }
     console.error(`Échec : ${error.message}`);
     process.exitCode = 1;
   });

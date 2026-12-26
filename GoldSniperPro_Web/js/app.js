@@ -528,8 +528,9 @@ function alertOn(snapshot) {
     if (snapshot.state === 'POTENTIEL') {
       const levels = snapshot.potentialLevels;
       if (snapshot.potentialTier === 'risky' && levels && state.settings.notifyRiskyEntry) {
-        /* Une seule notification par sens et par bougie, comme pour les signaux. */
-        const key = `${snapshot.direction}|${snapshot.triggerCandleEpoch}`;
+        /* Une notification par sens et par quart d'heure : un setup qui dure
+           plusieurs bougies ne doit pas sonner à chaque clôture. */
+        const key = `${snapshot.direction}|${Math.floor(snapshot.triggerCandleEpoch / 900)}`;
         if (state.lastRiskyKey !== key) {
           state.lastRiskyKey = key;
           const body =

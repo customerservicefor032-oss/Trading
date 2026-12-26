@@ -567,7 +567,7 @@ function stalledClient() {
 
 section = 'G. integration';
 
-ok(swSrc.includes("const CACHE = 'gsp-v40';"), 'cache gsp-v40');
+ok(swSrc.includes("const CACHE = 'gsp-v41';"), 'cache gsp-v41');
 ok(swSrc.includes("'./js/ui.js'"), 'ui.js dans les assets du SW');
 ok(swSrc.includes("'./tests/'") === false, 'les tests ne sont pas precaches');
 ok(indexHtml.includes('id="freshness"'), 'index: emplacement de l\'age');
@@ -576,7 +576,7 @@ ok(indexHtml.includes('inputmode="decimal"'), 'index: inputmode decimal');
 ok(indexHtml.includes('inputmode="numeric"'), 'index: inputmode numeric');
 ok(!/id="capital"[^>]*type="number"/.test(indexHtml), 'capital n\'est plus type=number');
 ok(!/id="slippage"[^>]*type="number"/.test(indexHtml), 'slippage n\'est plus type=number');
-ok(indexHtml.includes('js/app.js?v=29.5.5'), 'app.js versionne v29.5.5');
+ok(indexHtml.includes('js/app.js?v=29.5.6'), 'app.js versionne v29.5.6');
 ok(stylesCss.includes('font-size: 16px'), 'champs a 16 px');
 ok(/min-height: 44px/.test(stylesCss), 'cibles tactiles 44 px');
 ok(stylesCss.includes('.live[hidden]'), 'badge LIVE masquable');
@@ -692,11 +692,162 @@ ok(analysisSrc2.includes('potentialLevels,'), 'analyse expose potentialLevels');
 ok(indexHtml.includes('id="notify-risky"'), 'reglage notification des entrees risquees present');
 ok(appSrc.includes('notifyRiskyEntry: false'), 'reglage desactive par defaut');
 ok(indexHtml.includes('Notifier les entrées risquées'), 'libelle du reglage');
+ok(indexHtml.includes("Filtre d'alerte : score minimum"), 'filtre de score nomme sans ambiguite');
+ok(indexHtml.includes('confirmé ≥ 50'), 'bandes du moteur affichees');
 ok(appSrc.includes('SL ${nf(levels.stopLoss)}'), 'notification avec stop loss');
 ok(appSrc.includes('TP1 ${nf(levels.tp1)}'), 'notification avec TP1');
 ok(appSrc.includes('state.settings.notifyRiskyEntry'), 'notification soumise au reglage');
-ok(appSrc.includes('state.lastRiskyKey !== key'), 'une notification par sens et par bougie');
+ok(appSrc.includes('Math.floor(snapshot.triggerCandleEpoch / 900)'), 'app : cooldown de quinze minutes');
+ok(appSrc.includes('state.lastRiskyKey !== key'), 'une notification par sens et par quart d heure');
 ok(appSrc.includes("state.lastRiskyKey = null;"), 'cle remise a zero a la reprise');
+
+/* ================== K. reference figee : un signal confirme reel ================= */
+
+section = 'K. signal de reference';
+
+const fixture = JSON.parse(read('tests/fixtures/signal-m5.json'));
+const fixtureCandles = fixture.candles.map(([epochSeconds, open, high, low, close]) => ({
+  epochSeconds,
+  open,
+  high,
+  low,
+  close,
+}));
+
+function aggregateM15(candles) {
+  const buckets = new Map();
+  for (const c of candles) {
+    const bucket = Math.floor(c.epochSeconds / 900) * 900;
+    if (!buckets.has(bucket)) buckets.set(bucket, []);
+    buckets.get(bucket).push(c);
+  }
+  return [...buckets.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([epochSeconds, list]) => ({
+      epochSeconds,
+      open: list[0].open,
+      high: Math.max(...list.map((c) => c.high)),
+      low: Math.min(...list.map((c) => c.low)),
+      close: list[list.length - 1].close,
+    }));
+}
+
+const fixtureM15 = aggregateM15(fixtureCandles);
+const fixtureLast = fixtureCandles[fixtureCandles.length - 1];
+const fixtureArgs = {
+  symbol: 'frxXAUUSD',
+  m5: fixtureCandles,
+  m15: fixtureM15,
+  quote: {
+    price: fixtureLast.close,
+    bid: fixture.quote.bid,
+    ask: fixture.quote.ask,
+    spread: fixture.quote.spread,
+    epochSeconds: fixtureLast.epochSeconds + fixture.quote.offsetSeconds,
+  },
+  now: fixtureLast.epochSeconds + fixture.nowOffsetSeconds,
+};
+
+const refSettings = { ...engine.DEFAULT_SETTINGS, sessionMode: 'ALL' };
+const ref = engine.evaluate({ ...fixtureArgs, settings: refSettings });
+eq(ref.type, 'signal', 'reference : un signal sort encore');
+eq(ref.signal.direction, 'BUY', 'reference : sens BUY');
+eq(ref.signal.score.total, 72, 'reference : score 72/100');
+eq(ref.signal.levels.entry, 2022.6, 'reference : entree 2022,60');
+eq(ref.signal.levels.stopLoss.toFixed(2), '2021.64', 'reference : stop 2021,64');
+eq(ref.signal.levels.tp1, 2023.56, 'reference : TP1 2023,56');
+eq(ref.signal.levels.tp2, 2024.136, 'reference : TP2 2024,136');
+eq(ref.signal.levels.tp3.toFixed(3), '2024.712', 'reference : TP3 2024,712');
+eq(ref.signal.sizing.lots, 0.2, 'reference : lot 0,20');
+eq(
+  ref.signal.expiresAtEpochSeconds - fixtureLast.epochSeconds,
+  (refSettings.expiryCandles + 1) * 300,
+  'reference : expiration a expiryCandles + 1 bougies',
+);
+
+/* Meme bougie, seuil releve au-dessus du score : le moteur refuse, mais
+   l'apercu joint doit etre exactement les niveaux du signal qu'il vient de calculer. */
+const refPreview = engine.evaluate({ ...fixtureArgs, settings: { ...refSettings, minScore: 80 } });
+eq(refPreview.code, 'SCORE', 'reference : seuil 80 refuse le meme setup');
+eq(refPreview.snapshot.score, 72, 'reference : refus avec le meme score');
+eq(
+  JSON.stringify(refPreview.snapshot.previewLevels),
+  JSON.stringify(ref.signal.levels),
+  'reference : apercu identique aux niveaux du signal',
+);
+
+/* Et l'analyse transforme ce refus en potentiel, sans jamais journaliser. */
+const refAnalysis = await load('js/analysis.js');
+const refSnapshot = refAnalysis.analyze({
+  modeKey: 'M5_SCALPING',
+  entryCandles: fixtureCandles,
+  confirmCandles: fixtureM15,
+  contextCandles: fixtureM15,
+  bid: fixtureArgs.quote.bid,
+  ask: fixtureArgs.quote.ask,
+  nowEpochSeconds: fixtureArgs.now,
+  quoteAgeSeconds: 1,
+  capitalUsd: 200,
+  riskPercent: 10,
+  minScore: 80,
+  decision: refPreview,
+});
+eq(refSnapshot.state, 'POTENTIEL', 'reference : refus de score devient POTENTIEL');
+eq(refSnapshot.potentialTier, 'blocked', 'reference : score 72 avec seuil 80 -> ne pas entrer');
+eq(JSON.stringify(refSnapshot.potentialLevels), JSON.stringify(ref.signal.levels), 'reference : niveaux d apercu transmis');
+
+/* ================== L. robot 24/7 : potentiels et marche ferme ================= */
+
+section = 'L. robot 24/7';
+
+const monitor = await load('../push/monitor.mjs');
+const monitorSrc = read('../push/monitor.mjs');
+
+/* Bougie alignee sur le debut d'un quart d'heure, pour tester les bornes. */
+const riskySnapshot = {
+  direction: 'BUY',
+  score: 47,
+  mode: { key: 'M5_SCALPING', label: 'M5 Scalping' },
+  triggerCandleEpoch: 1765999800,
+  potentialLevels: { entry: 2022.6, stopLoss: 2021.64, tp1: 2023.56, tp2: 2024.136, tp3: 2024.712 },
+};
+
+eq(typeof monitor.riskyKeyFor, 'function', 'cle de deduplication exportee');
+eq(
+  monitor.riskyKeyFor(riskySnapshot),
+  monitor.riskyKeyFor({ ...riskySnapshot, triggerCandleEpoch: 1765999800 + 600 }),
+  'meme quart d heure : une seule notification',
+);
+ok(
+  monitor.riskyKeyFor(riskySnapshot) !== monitor.riskyKeyFor({ ...riskySnapshot, triggerCandleEpoch: 1765999800 + 900 }),
+  'quart d heure suivant : nouvelle notification possible',
+);
+ok(
+  monitor.riskyKeyFor(riskySnapshot) !== monitor.riskyKeyFor({ ...riskySnapshot, direction: 'SELL' }),
+  'sens oppose : cle differente',
+);
+ok(monitor.riskyKeyFor(riskySnapshot).includes('M5_SCALPING'), 'cle prefixee par le mode');
+
+const payload = JSON.parse(monitor.riskyPayload(riskySnapshot));
+ok(payload.title.includes('BUY') && payload.title.includes('potentiel'), 'titre du push : sens et potentiel');
+ok(payload.body.includes('SL 2021,64'), 'push avec stop loss');
+ok(payload.body.includes('TP1 2023,56'), 'push avec TP1');
+ok(payload.body.includes('TP2 2024,14'), 'push avec TP2');
+ok(payload.body.includes('TP3 2024,71'), 'push avec TP3');
+ok(payload.body.includes('non confirmé'), 'push qui assume le statut non confirme');
+ok(payload.body.includes('score 47'), 'push avec le score');
+ok(payload.tag.includes('risky'), 'etiquette de notification dediee');
+
+ok(monitorSrc.includes('potentialTier === \'risky\''), 'robot : seuls les potentiels risques sont notifies');
+ok(monitorSrc.includes('state.risky[riskyKey]'), 'robot : deduplication persistante');
+ok(monitorSrc.includes('if (!NOTIFY_RISKY) continue;'), 'robot : interrupteur NOTIFY_RISKY');
+ok(monitorSrc.includes("process.env.NOTIFY_RISKY ?? 'true'"), 'robot : notifie par defaut');
+ok(!/state\.open\[.*risky/i.test(monitorSrc), 'robot : un potentiel n ouvre jamais de position');
+ok(monitorSrc.includes('/MarketIsClosed|presently closed/i'), 'robot : reconnait le marche ferme');
+ok(monitorSrc.includes('arrêt de la boucle'), 'robot : boucle coupee quand le marche ferme');
+
+const watchSrc = read('../.github/workflows/watch.yml');
+ok(watchSrc.includes('NOTIFY_RISKY'), 'workflow : variable NOTIFY_RISKY transmise');
 
 /* -------------------------------------------------------------- resultat */
 
