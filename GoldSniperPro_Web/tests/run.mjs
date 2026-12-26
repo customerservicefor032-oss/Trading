@@ -567,7 +567,7 @@ function stalledClient() {
 
 section = 'G. integration';
 
-ok(swSrc.includes("const CACHE = 'gsp-v39';"), 'cache gsp-v39');
+ok(swSrc.includes("const CACHE = 'gsp-v40';"), 'cache gsp-v40');
 ok(swSrc.includes("'./js/ui.js'"), 'ui.js dans les assets du SW');
 ok(swSrc.includes("'./tests/'") === false, 'les tests ne sont pas precaches');
 ok(indexHtml.includes('id="freshness"'), 'index: emplacement de l\'age');
@@ -576,7 +576,7 @@ ok(indexHtml.includes('inputmode="decimal"'), 'index: inputmode decimal');
 ok(indexHtml.includes('inputmode="numeric"'), 'index: inputmode numeric');
 ok(!/id="capital"[^>]*type="number"/.test(indexHtml), 'capital n\'est plus type=number');
 ok(!/id="slippage"[^>]*type="number"/.test(indexHtml), 'slippage n\'est plus type=number');
-ok(indexHtml.includes('js/app.js?v=29.5.4'), 'app.js versionne v29.5.4');
+ok(indexHtml.includes('js/app.js?v=29.5.5'), 'app.js versionne v29.5.5');
 ok(stylesCss.includes('font-size: 16px'), 'champs a 16 px');
 ok(/min-height: 44px/.test(stylesCss), 'cibles tactiles 44 px');
 ok(stylesCss.includes('.live[hidden]'), 'badge LIVE masquable');
@@ -628,6 +628,75 @@ ok(appSrc.includes("['ENTRÉE RISQUÉE', 'warn']"), 'badge entree risquee');
 ok(appSrc.includes("['NE PAS ENTRER', 'bad']"), 'badge ne pas entrer');
 ok(appSrc.includes('minScore: DEFAULT_SETTINGS.minScore'), 'seuil du moteur transmis a l analyse');
 ok(orGuard(), 'alertOn filtre sur CONFIRMÉ : un potentiel ne va jamais au journal');
+
+/* ===================== J. niveaux d'apercu et notification d'entree risquee */
+
+section = 'J. apercu et notification';
+
+const engineSrc = read('js/engine.js');
+
+const settingsEngine = { ...engine.DEFAULT_SETTINGS };
+
+/* Formule du signal confirme, recopiee de HEAD : l'extraction doit etre neutre. */
+const headLevels = ({ direction, entry, stopUsd, settings }) => {
+  const riskDistance = stopUsd;
+  const sign = direction === 'BUY' ? 1 : -1;
+  return {
+    entry,
+    stopLoss: entry - sign * riskDistance,
+    tp1: entry + sign * settings.tp1Ratio * riskDistance,
+    tp2: entry + sign * settings.tp2Ratio * riskDistance,
+    tp3: entry + sign * settings.tp3Ratio * riskDistance,
+  };
+};
+
+const buyLevels = engine.levelsFor({ direction: 'BUY', entry: 2000, stopUsd: 2, settings: settingsEngine });
+eq(buyLevels.entry, 2000, 'apercu BUY : entree');
+eq(buyLevels.stopLoss, 1998, 'apercu BUY : stop sous l entree');
+eq(buyLevels.tp1, 2002, 'apercu BUY : TP1 = 1 R');
+eq(buyLevels.tp2, 2003.2, 'apercu BUY : TP2 = 1,6 R');
+eq(buyLevels.tp3, 2004.4, 'apercu BUY : TP3 = 2,2 R');
+
+const sellLevels = engine.levelsFor({ direction: 'SELL', entry: 2000, stopUsd: 2, settings: settingsEngine });
+eq(sellLevels.stopLoss, 2002, 'apercu SELL : stop au-dessus');
+eq(sellLevels.tp3, 1995.6, 'apercu SELL : TP3 = 2,2 R');
+
+/* Equivalence exacte avec la formule de HEAD sur un grand nombre de tirages. */
+let seedA = 987654321;
+const rand = () => {
+  seedA = (seedA * 1664525 + 1013904223) >>> 0;
+  return seedA / 4294967296;
+};
+let ecarts = 0;
+for (let i = 0; i < 4000; i++) {
+  const args = {
+    direction: i % 2 === 0 ? 'BUY' : 'SELL',
+    entry: 1500 + rand() * 1200,
+    stopUsd: 0.0001 + rand() * 40,
+    settings: { ...settingsEngine, tp1Ratio: rand() * 3, tp2Ratio: rand() * 4, tp3Ratio: rand() * 6 },
+  };
+  const a = headLevels(args);
+  const b = engine.levelsFor(args);
+  if (a.entry !== b.entry || a.stopLoss !== b.stopLoss || a.tp1 !== b.tp1 || a.tp2 !== b.tp2 || a.tp3 !== b.tp3) ecarts++;
+}
+eq(ecarts, 0, 'levelsFor identique a la formule HEAD sur 4000 tirages');
+
+ok(engineSrc.includes('export function levelsFor'), 'formule de niveaux exportee, une seule fois');
+ok(engineSrc.includes('const levels = levelsFor({ direction, entry: quote.price, stopUsd, settings });'), 'signal confirme utilise levelsFor');
+ok(engineSrc.includes('previewLevels: levelsFor('), 'refus de score joint un apercu');
+
+const analysisSrc2 = read('js/analysis.js');
+ok(analysisSrc2.includes('decision.snapshot.previewLevels'), 'analyse lit les niveaux d apercu');
+ok(analysisSrc2.includes('potentialLevels,'), 'analyse expose potentialLevels');
+
+ok(indexHtml.includes('id="notify-risky"'), 'reglage notification des entrees risquees present');
+ok(appSrc.includes('notifyRiskyEntry: false'), 'reglage desactive par defaut');
+ok(indexHtml.includes('Notifier les entrées risquées'), 'libelle du reglage');
+ok(appSrc.includes('SL ${nf(levels.stopLoss)}'), 'notification avec stop loss');
+ok(appSrc.includes('TP1 ${nf(levels.tp1)}'), 'notification avec TP1');
+ok(appSrc.includes('state.settings.notifyRiskyEntry'), 'notification soumise au reglage');
+ok(appSrc.includes('state.lastRiskyKey !== key'), 'une notification par sens et par bougie');
+ok(appSrc.includes("state.lastRiskyKey = null;"), 'cle remise a zero a la reprise');
 
 /* -------------------------------------------------------------- resultat */
 

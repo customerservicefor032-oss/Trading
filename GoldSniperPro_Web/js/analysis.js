@@ -492,6 +492,11 @@ export function analyze({
       }))
     : [];
 
+  /* Apercu joint par le moteur au refus de score : entree, stop, TP1-3.
+     Jamais un ordre, jamais un lot. */
+  const potentialLevels =
+    !signal && potential && decision && decision.snapshot ? decision.snapshot.previewLevels || null : null;
+
   const smc = smcReading({ candles: entry, atrValue, adxValue, direction, structure });
   const session = sessionOf(last.epochSeconds);
   const reasons = decision && decision.reasons ? [...decision.reasons] : [];
@@ -506,6 +511,7 @@ export function analyze({
     score: Math.min(100, Math.max(0, Math.round(score))),
     factors: usedFactors,
     levels: tradeLevels,
+    potentialLevels,
     price: last.close,
     spread,
     atr: atrValue,

@@ -62,6 +62,7 @@ const state = {
   journal: [],
   tracking: [],
   lastAlertKey: null,
+  lastRiskyKey: null,
   counters: { lastCandle: null, byCode: {}, scoreBuckets: {} },
   quotaWarned: false,
   robotMutedDay: null,
@@ -72,6 +73,7 @@ const state = {
     notif: false,
     alertConfirmed: true,
     alertPotential: false,
+    notifyRiskyEntry: false,
     voice: false,
     sessionFilter: true,
     sessionMode: 'ALL',
@@ -523,8 +525,25 @@ function alertOn(snapshot) {
       reason: `${snapshot.state === 'ATTENDRE' ? 'Attente' : 'Potentiel non confirmé'} : ${snapshot.reasons[0] || 'configuration incomplète'}`,
       title: `${snapshot.mode.label} · ${snapshot.direction}`,
     };
-    if (snapshot.state === 'POTENTIEL' && state.settings.alertPotential) {
-      toast(`${snapshot.direction} potentiel — non confirmé, aucune notification envoyée.`, 'info');
+    if (snapshot.state === 'POTENTIEL') {
+      const levels = snapshot.potentialLevels;
+      if (snapshot.potentialTier === 'risky' && levels && state.settings.notifyRiskyEntry) {
+        /* Une seule notification par sens et par bougie, comme pour les signaux. */
+        const key = `${snapshot.direction}|${snapshot.triggerCandleEpoch}`;
+        if (state.lastRiskyKey !== key) {
+          state.lastRiskyKey = key;
+          const body =
+            `Entrée ${nf(levels.entry)} · SL ${nf(levels.stopLoss)} · ` +
+            `TP1 ${nf(levels.tp1)} · TP2 ${nf(levels.tp2)} · TP3 ${nf(levels.tp3)} · ` +
+            `score ${snapshot.score} · non confirmé`;
+          showNotification(`${snapshot.direction} potentiel — entrée possible avec risque`, body, `gsp-risky-${key}`).catch(
+            () => {},
+          );
+          toast(`${snapshot.direction} potentiel notifié (entrée possible avec risque).`, 'info');
+        }
+      } else if (state.settings.alertPotential) {
+        toast(`${snapshot.direction} potentiel — non confirmé, aucune notification envoyée.`, 'info');
+      }
     }
     return;
   }
@@ -1999,6 +2018,7 @@ function resetJournal() {
   state.tracking = [];
   state.counters = { lastCandle: null, byCode: {}, scoreBuckets: {} };
   state.lastAlertKey = null;
+  state.lastRiskyKey = null;
   persist(STORAGE.journal, state.journal);
   persist(STORAGE.tracking, state.tracking);
   persist(STORAGE.counters, state.counters);
@@ -2499,6 +2519,11 @@ function wire() {
     persist(STORAGE.settings, state.settings);
   });
 
+  el('notify-risky').addEventListener('change', (event) => {
+    state.settings.notifyRiskyEntry = event.target.checked;
+    persist(STORAGE.settings, state.settings);
+  });
+
   el('alert-voice').addEventListener('change', (event) => {
     state.settings.voice = event.target.checked;
     persist(STORAGE.settings, state.settings);
@@ -2618,6 +2643,7 @@ function boot() {
   }
   el('alert-confirmed').checked = state.settings.alertConfirmed;
   el('alert-potential').checked = state.settings.alertPotential;
+  el('notify-risky').checked = Boolean(state.settings.notifyRiskyEntry);
   el('alert-voice').checked = state.settings.voice;
   el('wake-lock').checked = Boolean(state.settings.wakeLock);
   el('session-filter').checked = state.settings.sessionFilter !== false;

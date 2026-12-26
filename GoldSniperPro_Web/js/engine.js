@@ -689,7 +689,14 @@ export function evaluate({ symbol, m5, m15, quote, now, settings = DEFAULT_SETTI
     return noSignal(
       [`Qualité du setup insuffisante : ${score.total}/100 (minimum ${settings.minScore}).`],
       'SCORE',
-      { ...snapshot, score: score.total },
+      {
+        ...snapshot,
+        score: score.total,
+        direction,
+        /* Apercu seul : ces niveaux servent a annoncer un potentiel, jamais a
+           ouvrir une position. Le lot n'est pas calcule. */
+        previewLevels: levelsFor({ direction, entry: quote.price, stopUsd, settings }),
+      },
     );
   }
 
@@ -721,16 +728,7 @@ export function evaluate({ symbol, m5, m15, quote, now, settings = DEFAULT_SETTI
     );
   }
 
-  const riskDistance = stopUsd;
-  const entry = quote.price;
-  const sign = direction === 'BUY' ? 1 : -1;
-  const levels = {
-    entry,
-    stopLoss: entry - sign * riskDistance,
-    tp1: entry + sign * settings.tp1Ratio * riskDistance,
-    tp2: entry + sign * settings.tp2Ratio * riskDistance,
-    tp3: entry + sign * settings.tp3Ratio * riskDistance,
-  };
+  const levels = levelsFor({ direction, entry: quote.price, stopUsd, settings });
 
   return {
     type: 'signal',
@@ -760,6 +758,19 @@ export function evaluate({ symbol, m5, m15, quote, now, settings = DEFAULT_SETTI
         ...warnings,
       ],
     },
+  };
+}
+
+/* Niveaux derives du stop : une seule formule, partagee par le signal confirme
+   et par l'apercu joint a un refus de score. Aucun autre module ne la recalcule. */
+export function levelsFor({ direction, entry, stopUsd, settings }) {
+  const sign = direction === 'BUY' ? 1 : -1;
+  return {
+    entry,
+    stopLoss: entry - sign * stopUsd,
+    tp1: entry + sign * settings.tp1Ratio * stopUsd,
+    tp2: entry + sign * settings.tp2Ratio * stopUsd,
+    tp3: entry + sign * settings.tp3Ratio * stopUsd,
   };
 }
 

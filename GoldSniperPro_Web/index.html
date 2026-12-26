@@ -25,7 +25,7 @@
     <header class="topbar">
       <div>
         <h1>GOLD SNIPER PRO</h1>
-        <p>XAUUSD &nbsp;•&nbsp; <span id="freshness" class="freshness idle">flux inactif</span> &nbsp;•&nbsp; <span id="build">v29.5.4</span></p>
+        <p>XAUUSD &nbsp;•&nbsp; <span id="freshness" class="freshness idle">flux inactif</span> &nbsp;•&nbsp; <span id="build">v29.5.5</span></p>
       </div>
       <button id="install-btn" class="icon-btn" title="Installer l'application" aria-label="Installer l'application" hidden>⬇️</button>
       <button id="voice" class="icon-btn" title="Annonce vocale" aria-label="Annonce vocale">🔊</button>
@@ -235,9 +235,15 @@
             <span>Potentiels à l'écran seulement</span>
             <input id="alert-potential" type="checkbox" />
           </label>
+          <label class="switch">
+            <span>Notifier les entrées risquées (avec TP et SL)</span>
+            <input id="notify-risky" type="checkbox" />
+          </label>
           <p class="muted tiny" style="margin:2px 0 10px">
             Seuls les signaux <strong>CONFIRMÉS</strong> déclenchent une notification BUY ou SELL.
-            Les attentes et les potentiels n'envoient rien.
+            L'option ci-dessus ajoute une notification pour les potentiels
+            <strong>ENTRÉE RISQUÉE</strong> (score à 5 points du seuil), avec entrée, SL et TP1/2/3.
+            Les potentiels <strong>NE PAS ENTRER</strong> et les attentes n'envoient rien.
           </p>
           <label class="switch">
             <span>Annonce vocale</span>
@@ -341,6 +347,6 @@
 
     <div id="toast" class="toast"></div>
     <script type="module" src="js/pwa.js?v=30"></script>
-    <script type="module" src="js/app.js?v=29.5.4"></script>
+    <script type="module" src="js/app.js?v=29.5.5"></script>
   </body>
 </html>
