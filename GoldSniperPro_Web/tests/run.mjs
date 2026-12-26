@@ -567,7 +567,7 @@ function stalledClient() {
 
 section = 'G. integration';
 
-ok(swSrc.includes("const CACHE = 'gsp-v38';"), 'cache gsp-v38');
+ok(swSrc.includes("const CACHE = 'gsp-v39';"), 'cache gsp-v39');
 ok(swSrc.includes("'./js/ui.js'"), 'ui.js dans les assets du SW');
 ok(swSrc.includes("'./tests/'") === false, 'les tests ne sont pas precaches');
 ok(indexHtml.includes('id="freshness"'), 'index: emplacement de l\'age');
@@ -576,7 +576,7 @@ ok(indexHtml.includes('inputmode="decimal"'), 'index: inputmode decimal');
 ok(indexHtml.includes('inputmode="numeric"'), 'index: inputmode numeric');
 ok(!/id="capital"[^>]*type="number"/.test(indexHtml), 'capital n\'est plus type=number');
 ok(!/id="slippage"[^>]*type="number"/.test(indexHtml), 'slippage n\'est plus type=number');
-ok(indexHtml.includes('js/app.js?v=29.5.3'), 'app.js versionne v29.5.3');
+ok(indexHtml.includes('js/app.js?v=29.5.4'), 'app.js versionne v29.5.4');
 ok(stylesCss.includes('font-size: 16px'), 'champs a 16 px');
 ok(/min-height: 44px/.test(stylesCss), 'cibles tactiles 44 px');
 ok(stylesCss.includes('.live[hidden]'), 'badge LIVE masquable');
@@ -589,42 +589,45 @@ ok(/isMarketClosed, manageSignal/.test(appSrc), 'isMarketClosed importe depuis s
 ok(appSrc.includes('client.markStalled(state.stallStreak);'), 'backoff branche sur la serie');
 
 function orGuard() {
-  const match = /if \(snapshot\.state !== 'CONFIRMÉ' \|\| !snapshot\.levels\) \{/.test(appSrc);
-  return match;
+  return /if \(snapshot\.state !== 'CONFIRMÉ' \|\| !snapshot\.levels\) \{/.test(appSrc);
 }
 
-/* ================================= I. potentiel : entree possible avec risque */
+/* ================================= I. potentiel : ne pas entrer / entree risquee */
 
 section = 'I. potentiel';
 
 const analysis = await load('js/analysis.js');
 const analysisSrc = read('js/analysis.js');
+const mkDecision = (code, score, side) => ({ type: 'none', code, snapshot: { score, trend: { side } } });
+const opts = { minScore: 50 };
 
-eq(analysis.POTENTIAL_MIN_SCORE, 55, 'plancher d\'affichage a 55');
-eq(
-  analysis.potentialOf({ type: 'none', code: 'SCORE', snapshot: { score: 62, trend: { side: 'HAUSSIERE' } } }),
-  { direction: 'BUY', score: 62 },
-  'score 62 haussier -> BUY potentiel',
-);
-eq(
-  analysis.potentialOf({ type: 'none', code: 'SCORE', snapshot: { score: 58, trend: { side: 'BAISSIERE' } } }),
-  { direction: 'SELL', score: 58 },
-  'score 58 baissier -> SELL potentiel',
-);
-eq(analysis.potentialOf({ type: 'none', code: 'SCORE', snapshot: { score: 41, trend: { side: 'HAUSSIERE' } } }), null, 'score 41 -> attente');
-eq(analysis.potentialOf({ type: 'none', code: 'M15', snapshot: { score: 90, trend: { side: 'HAUSSIERE' } } }), null, 'confirmation M15 manquante -> attente');
-eq(analysis.potentialOf({ type: 'none', code: 'MARCHE_FERME', snapshot: { score: 90, trend: { side: 'HAUSSIERE' } } }), null, 'marche ferme -> attente');
-eq(analysis.potentialOf({ type: 'none', code: 'SPREAD', snapshot: { score: 90, trend: { side: 'HAUSSIERE' } } }), null, 'spread excessif -> attente');
-eq(analysis.potentialOf({ type: 'signal', signal: { direction: 'BUY' } }), null, 'signal confirme -> pas un potentiel');
-eq(analysis.potentialOf({ type: 'none', code: 'SCORE', snapshot: { score: 80, trend: { side: 'INDECISE' } } }), null, 'tendance indecise -> attente');
+eq(analysis.POTENTIAL_RISK_MARGIN, 5, 'marge entree risquee : 5 points');
+eq(analysis.POTENTIAL_BLOCK_MARGIN, 15, 'marge ne pas entrer : 15 points');
+
+eq(analysis.potentialOf(mkDecision('SCORE', 47, 'HAUSSIERE'), opts), { direction: 'BUY', score: 47, tier: 'risky' }, 'score 47/50 haussier -> entree risquee');
+eq(analysis.potentialOf(mkDecision('SCORE', 45, 'BAISSIERE'), opts), { direction: 'SELL', score: 45, tier: 'risky' }, 'bord a 45/50 -> entree risquee');
+eq(analysis.potentialOf(mkDecision('SCORE', 44, 'BAISSIERE'), opts), { direction: 'SELL', score: 44, tier: 'blocked' }, '44/50 -> ne pas entrer');
+eq(analysis.potentialOf(mkDecision('SCORE', 35, 'HAUSSIERE'), opts), { direction: 'BUY', score: 35, tier: 'blocked' }, 'bord a 35/50 -> ne pas entrer');
+eq(analysis.potentialOf(mkDecision('SCORE', 34, 'HAUSSIERE'), opts), null, '34/50 -> pas de potentiel');
+
+eq(analysis.potentialOf(mkDecision('M15', undefined, 'HAUSSIERE'), opts), { direction: 'BUY', score: null, tier: 'blocked' }, 'confirmation M15 manquante -> ne pas entrer');
+eq(analysis.potentialOf(mkDecision('CROISEMENT', undefined, 'BAISSIERE'), opts), { direction: 'SELL', score: null, tier: 'blocked' }, 'croisement manquant -> ne pas entrer');
+eq(analysis.potentialOf(mkDecision('MARCHE_FERME', 90, 'HAUSSIERE'), opts), null, 'marche ferme -> aucun potentiel');
+eq(analysis.potentialOf(mkDecision('SPREAD', 90, 'HAUSSIERE'), opts), null, 'spread excessif -> aucun potentiel');
+eq(analysis.potentialOf(mkDecision('HORS_SESSION', 90, 'HAUSSIERE'), opts), null, 'hors session -> aucun potentiel');
+eq(analysis.potentialOf(mkDecision('CAPITAL_INSUFFISANT', 90, 'HAUSSIERE'), opts), null, 'capital insuffisant -> aucun potentiel');
+eq(analysis.potentialOf(mkDecision('SCORE', 90, 'INDECISE'), opts), null, 'tendance indecise -> aucun potentiel');
+eq(analysis.potentialOf({ type: 'signal', signal: { direction: 'BUY' } }, opts), null, 'signal confirme -> pas un potentiel');
 
 ok(analysisSrc.includes('potential ? STATE.POTENTIEL'), 'analyze bascule en POTENTIEL');
-ok(analysisSrc.includes('riskEntry: Boolean(potential)'), 'drapeau riskEntry expose');
-ok(appSrc.includes('Entrée possible avec risque'), 'libelle affiche onglet Signaux');
-ok(appSrc.includes("['ENTRÉE RISQUÉE', 'warn']"), 'badge Scalp');
-ok(appSrc.includes('ne journalise rien et n\'envoie aucune alerte'), 'texte rappelle les garde-fous');
-/* Garde-fou : un potentiel ne doit jamais entrer dans le journal ni declencher d'alerte. */
-ok(orGuard(), 'alertOn filtre sur CONFIRMÉ');
+ok(analysisSrc.includes("potentialTier: potential ? potential.tier : null"), 'niveau expose');
+ok(analysisSrc.includes("riskEntry: Boolean(potential && potential.tier === 'risky')"), 'riskEntry reserve au niveau risquee');
+ok(appSrc.includes("'Potentiel · entrée possible mais risquée'"), 'libelle entree risquee');
+ok(appSrc.includes("'Potentiel · ne pas entrer'"), 'libelle ne pas entrer');
+ok(appSrc.includes("['ENTRÉE RISQUÉE', 'warn']"), 'badge entree risquee');
+ok(appSrc.includes("['NE PAS ENTRER', 'bad']"), 'badge ne pas entrer');
+ok(appSrc.includes('minScore: DEFAULT_SETTINGS.minScore'), 'seuil du moteur transmis a l analyse');
+ok(orGuard(), 'alertOn filtre sur CONFIRMÉ : un potentiel ne va jamais au journal');
 
 /* -------------------------------------------------------------- resultat */
 

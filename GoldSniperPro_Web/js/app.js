@@ -724,6 +724,7 @@ function recompute() {
       riskPercent: state.settings.risk,
       settings: analysisSettings(),
       decision: state.decision,
+      minScore: DEFAULT_SETTINGS.minScore,
     });
     state.analysis[modeKey] = snapshot;
     alertOn(snapshot);
@@ -988,10 +989,14 @@ function renderDecision() {
   const scalpLabel = (scalp && scalp.mode && scalp.mode.entryLabel) || 'M5';
   const showDir = Boolean(scalp && scalp.direction !== 'NEUTRE' && scalp.state !== 'ATTENDRE');
   const potential = Boolean(scalp && scalp.state === 'POTENTIEL');
+  const potentialLabel =
+    scalp && scalp.potentialTier === 'risky'
+      ? 'Potentiel · entrée possible mais risquée'
+      : 'Potentiel · ne pas entrer';
   const dirLine = showDir
     ? `<div class="direction ${scalp.direction === 'BUY' ? 'buy' : 'sell'}" style="margin:10px 0 0">
          <strong>${scalp.direction}${potential ? ' potentiel' : ''}</strong>
-         <span>${potential ? 'Entrée possible avec risque · non confirmée' : 'Confirmé'} · score ${scalp.score}/100</span>
+         <span>${potential ? potentialLabel : 'Confirmé'} · score ${scalp.score}/100</span>
        </div>`
     : '';
   box.innerHTML = `
@@ -1076,7 +1081,9 @@ function renderScalp() {
   const badge = (() => {
     if (snapshot.state === 'CONFIRMÉ' && snapshot.executionBlocked) return ['RISQUE REFUSÉ', 'bad'];
     if (snapshot.state === 'CONFIRMÉ') return ['CONFIRMÉ', 'ok'];
-    if (snapshot.state === 'POTENTIEL') return ['ENTRÉE RISQUÉE', 'warn'];
+    if (snapshot.state === 'POTENTIEL') {
+      return snapshot.potentialTier === 'risky' ? ['ENTRÉE RISQUÉE', 'warn'] : ['NE PAS ENTRER', 'bad'];
+    }
     return ['ATTENDRE', ''];
   })();
 
@@ -1085,12 +1092,19 @@ function renderScalp() {
       return 'Signal techniquement confirmé, mais NON EXÉCUTABLE dans ce budget.';
     }
     if (snapshot.state === 'CONFIRMÉ') return "Toutes les conditions d'entrée sont réunies.";
-    if (snapshot.state === 'POTENTIEL') {
+    if (snapshot.state === 'POTENTIEL' && snapshot.potentialTier === 'risky') {
       return (
         `Potentiel ${snapshot.direction} : toutes les conditions techniques sont réunies, ` +
-        `seule la qualité du setup passait sous le seuil (${snapshot.score}/100). ` +
+        `la note du setup reste sous le seuil (${snapshot.score}/100). ` +
         "Une entrée reste possible avec un risque assumé, mais elle n'est pas confirmée : " +
         "l'app ne propose ni niveau ni volume, ne journalise rien et n'envoie aucune alerte."
+      );
+    }
+    if (snapshot.state === 'POTENTIEL') {
+      return (
+        `Potentiel ${snapshot.direction} mais ne pas entrer : ` +
+        `${snapshot.reasons[0] || 'configuration incomplète'}. ` +
+        "Il manque une brique, ou la note est trop basse : aucun niveau, aucun volume, aucune alerte."
       );
     }
     return "Aucune entrée autorisée dans l'état actuel des données.";

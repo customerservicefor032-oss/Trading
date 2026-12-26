@@ -68,23 +68,34 @@ export const SELL = 'SELL';
 
 export const STATE = { POTENTIEL: 'POTENTIEL', CONFIRME: 'CONFIRMÉ', ATTENDRE: 'ATTENDRE' };
 
-/* Refus de qualite : le moteur a trouve une direction et un score, seule la
-   note du setup passe sous le seuil demande. Les autres refus (donnees, spread,
-   session, marche ferme, capital, M15) ne sont jamais des potentiels : il y
-   manque une brique, pas seulement des points.
-   POTENTIAL_MIN_SCORE ne filtre aucun signal : c'est un plancher d'affichage. */
-export const POTENTIAL_CODES = new Set(['SCORE']);
-export const POTENTIAL_MIN_SCORE = 55;
+/* Potentiel : le moteur a trouve une direction lisible, mais il manque quelque
+   chose pour en faire un signal. Deux niveaux seulement.
+   - « risque » : toutes les briques techniques sont reunies, la note du setup
+     tombe a moins de POTENTIAL_RISK_MARGIN points du seuil du moteur.
+   - « ne pas entrer » : la note est plus bas, ou il manque une brique
+     (confirmation M15, croisement, filtre ADX/DI/RSI/MACD, tendance).
+   Les refus d'execution (donnees, spread, session, marche ferme, capital) ne
+   sont jamais des potentiels. Ces marges n'interpretent aucun signal : ce sont
+   des bornes d'affichage, exprimees en points autour du seuil du moteur. */
+export const POTENTIAL_CODES = new Set(['SCORE', 'M15', 'CROISEMENT', 'ADX', 'DI', 'RSI', 'MACD', 'TENDANCE', 'VOLATILITE_FAIBLE']);
+export const POTENTIAL_RISK_MARGIN = 5;
+export const POTENTIAL_BLOCK_MARGIN = 15;
 
-export function potentialOf(decision) {
+export function potentialOf(decision, { minScore = 50 } = {}) {
   if (!decision || decision.type === 'signal') return null;
   if (!POTENTIAL_CODES.has(decision.code)) return null;
   const snapshot = decision.snapshot || {};
-  const score = Math.round(Number(snapshot.score) || 0);
-  if (score < POTENTIAL_MIN_SCORE) return null;
   const side = snapshot.trend && snapshot.trend.side;
   if (side !== 'HAUSSIERE' && side !== 'BAISSIERE') return null;
-  return { direction: side === 'HAUSSIERE' ? BUY : SELL, score };
+  const direction = side === 'HAUSSIERE' ? BUY : SELL;
+
+  if (decision.code !== 'SCORE') {
+    return { direction, score: null, tier: 'blocked' };
+  }
+  const score = Math.round(Number(snapshot.score) || 0);
+  if (score >= minScore - POTENTIAL_RISK_MARGIN) return { direction, score, tier: 'risky' };
+  if (score >= minScore - POTENTIAL_BLOCK_MARGIN) return { direction, score, tier: 'blocked' };
+  return null;
 }
 
 const TREND = { HAUSSIERE: 'HH / HL', BAISSIERE: 'LH / LL', INDECISE: 'Indécise' };
@@ -375,6 +386,7 @@ export function analyze({
   riskPercent = 0.5,
   settings = DEFAULT_ANALYSIS_SETTINGS,
   decision = null,
+  minScore = 50,
 }) {
   const mode = MODES[modeKey];
   const entry = closedOnly(entryCandles, mode.entrySeconds, nowEpochSeconds);
@@ -448,7 +460,7 @@ export function analyze({
      locales (structure, price action, SMC, confirmation) restent un detail
      d'affichage, jamais une decision. */
   const signal = decision && decision.type === 'signal' ? decision.signal : null;
-  const potential = signal ? null : potentialOf(decision);
+  const potential = signal ? null : potentialOf(decision, { minScore });
   const direction = signal ? signal.direction : potential ? potential.direction : NEUTRE;
   const score = signal
     ? signal.score.total
@@ -488,8 +500,9 @@ export function analyze({
     mode,
     direction,
     state: signal ? STATE.CONFIRME : potential ? STATE.POTENTIEL : STATE.ATTENDRE,
-    /* Direction lisible mais setup sous le seuil : entree possible, non confirmee. */
-    riskEntry: Boolean(potential),
+    /* 'risky' : entree possible mais risquee ; 'blocked' : ne pas entrer. */
+    potentialTier: potential ? potential.tier : null,
+    riskEntry: Boolean(potential && potential.tier === 'risky'),
     score: Math.min(100, Math.max(0, Math.round(score))),
     factors: usedFactors,
     levels: tradeLevels,
