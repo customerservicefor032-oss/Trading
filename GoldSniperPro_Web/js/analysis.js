@@ -68,6 +68,25 @@ export const SELL = 'SELL';
 
 export const STATE = { POTENTIEL: 'POTENTIEL', CONFIRME: 'CONFIRMÉ', ATTENDRE: 'ATTENDRE' };
 
+/* Refus de qualite : le moteur a trouve une direction et un score, seule la
+   note du setup passe sous le seuil demande. Les autres refus (donnees, spread,
+   session, marche ferme, capital, M15) ne sont jamais des potentiels : il y
+   manque une brique, pas seulement des points.
+   POTENTIAL_MIN_SCORE ne filtre aucun signal : c'est un plancher d'affichage. */
+export const POTENTIAL_CODES = new Set(['SCORE']);
+export const POTENTIAL_MIN_SCORE = 55;
+
+export function potentialOf(decision) {
+  if (!decision || decision.type === 'signal') return null;
+  if (!POTENTIAL_CODES.has(decision.code)) return null;
+  const snapshot = decision.snapshot || {};
+  const score = Math.round(Number(snapshot.score) || 0);
+  if (score < POTENTIAL_MIN_SCORE) return null;
+  const side = snapshot.trend && snapshot.trend.side;
+  if (side !== 'HAUSSIERE' && side !== 'BAISSIERE') return null;
+  return { direction: side === 'HAUSSIERE' ? BUY : SELL, score };
+}
+
 const TREND = { HAUSSIERE: 'HH / HL', BAISSIERE: 'LH / LL', INDECISE: 'Indécise' };
 
 const num = (value) => (value == null ? '—' : value.toFixed(2).replace('.', ','));
@@ -429,7 +448,8 @@ export function analyze({
      locales (structure, price action, SMC, confirmation) restent un detail
      d'affichage, jamais une decision. */
   const signal = decision && decision.type === 'signal' ? decision.signal : null;
-  const direction = signal ? signal.direction : NEUTRE;
+  const potential = signal ? null : potentialOf(decision);
+  const direction = signal ? signal.direction : potential ? potential.direction : NEUTRE;
   const score = signal
     ? signal.score.total
     : Math.round((decision && decision.snapshot && decision.snapshot.score) || 0);
@@ -467,7 +487,9 @@ export function analyze({
   return {
     mode,
     direction,
-    state: signal ? STATE.CONFIRME : STATE.ATTENDRE,
+    state: signal ? STATE.CONFIRME : potential ? STATE.POTENTIEL : STATE.ATTENDRE,
+    /* Direction lisible mais setup sous le seuil : entree possible, non confirmee. */
+    riskEntry: Boolean(potential),
     score: Math.min(100, Math.max(0, Math.round(score))),
     factors: usedFactors,
     levels: tradeLevels,

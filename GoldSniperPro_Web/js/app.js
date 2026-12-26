@@ -991,7 +991,7 @@ function renderDecision() {
   const dirLine = showDir
     ? `<div class="direction ${scalp.direction === 'BUY' ? 'buy' : 'sell'}" style="margin:10px 0 0">
          <strong>${scalp.direction}${potential ? ' potentiel' : ''}</strong>
-         <span>${potential ? 'Non confirmé — ne pas entrer' : 'Confirmé'} · score ${scalp.score}/100</span>
+         <span>${potential ? 'Entrée possible avec risque · non confirmée' : 'Confirmé'} · score ${scalp.score}/100</span>
        </div>`
     : '';
   box.innerHTML = `
@@ -1076,7 +1076,7 @@ function renderScalp() {
   const badge = (() => {
     if (snapshot.state === 'CONFIRMÉ' && snapshot.executionBlocked) return ['RISQUE REFUSÉ', 'bad'];
     if (snapshot.state === 'CONFIRMÉ') return ['CONFIRMÉ', 'ok'];
-    if (snapshot.state === 'POTENTIEL') return ['POTENTIEL', 'warn'];
+    if (snapshot.state === 'POTENTIEL') return ['ENTRÉE RISQUÉE', 'warn'];
     return ['ATTENDRE', ''];
   })();
 
@@ -1085,7 +1085,14 @@ function renderScalp() {
       return 'Signal techniquement confirmé, mais NON EXÉCUTABLE dans ce budget.';
     }
     if (snapshot.state === 'CONFIRMÉ') return "Toutes les conditions d'entrée sont réunies.";
-    if (snapshot.state === 'POTENTIEL') return "Direction détectée, confirmation incomplète : ce n'est pas une entrée.";
+    if (snapshot.state === 'POTENTIEL') {
+      return (
+        `Potentiel ${snapshot.direction} : toutes les conditions techniques sont réunies, ` +
+        `seule la qualité du setup passait sous le seuil (${snapshot.score}/100). ` +
+        "Une entrée reste possible avec un risque assumé, mais elle n'est pas confirmée : " +
+        "l'app ne propose ni niveau ni volume, ne journalise rien et n'envoie aucune alerte."
+      );
+    }
     return "Aucune entrée autorisée dans l'état actuel des données.";
   })();
 

@@ -567,7 +567,7 @@ function stalledClient() {
 
 section = 'G. integration';
 
-ok(swSrc.includes("const CACHE = 'gsp-v37';"), 'cache gsp-v37');
+ok(swSrc.includes("const CACHE = 'gsp-v38';"), 'cache gsp-v38');
 ok(swSrc.includes("'./js/ui.js'"), 'ui.js dans les assets du SW');
 ok(swSrc.includes("'./tests/'") === false, 'les tests ne sont pas precaches');
 ok(indexHtml.includes('id="freshness"'), 'index: emplacement de l\'age');
@@ -576,7 +576,7 @@ ok(indexHtml.includes('inputmode="decimal"'), 'index: inputmode decimal');
 ok(indexHtml.includes('inputmode="numeric"'), 'index: inputmode numeric');
 ok(!/id="capital"[^>]*type="number"/.test(indexHtml), 'capital n\'est plus type=number');
 ok(!/id="slippage"[^>]*type="number"/.test(indexHtml), 'slippage n\'est plus type=number');
-ok(indexHtml.includes('js/app.js?v=29.5.2'), 'app.js versionne v29.5.1');
+ok(indexHtml.includes('js/app.js?v=29.5.3'), 'app.js versionne v29.5.3');
 ok(stylesCss.includes('font-size: 16px'), 'champs a 16 px');
 ok(/min-height: 44px/.test(stylesCss), 'cibles tactiles 44 px');
 ok(stylesCss.includes('.live[hidden]'), 'badge LIVE masquable');
@@ -587,6 +587,44 @@ ok(appSrc.includes('setInterval(tickFreshness, 1000)'), 'horloge 1 s');
 ok(appSrc.includes('requestPersist()') && appSrc.includes('renderStorageState()'), 'stockage protege');
 ok(/isMarketClosed, manageSignal/.test(appSrc), 'isMarketClosed importe depuis stats.js');
 ok(appSrc.includes('client.markStalled(state.stallStreak);'), 'backoff branche sur la serie');
+
+function orGuard() {
+  const match = /if \(snapshot\.state !== 'CONFIRMÉ' \|\| !snapshot\.levels\) \{/.test(appSrc);
+  return match;
+}
+
+/* ================================= I. potentiel : entree possible avec risque */
+
+section = 'I. potentiel';
+
+const analysis = await load('js/analysis.js');
+const analysisSrc = read('js/analysis.js');
+
+eq(analysis.POTENTIAL_MIN_SCORE, 55, 'plancher d\'affichage a 55');
+eq(
+  analysis.potentialOf({ type: 'none', code: 'SCORE', snapshot: { score: 62, trend: { side: 'HAUSSIERE' } } }),
+  { direction: 'BUY', score: 62 },
+  'score 62 haussier -> BUY potentiel',
+);
+eq(
+  analysis.potentialOf({ type: 'none', code: 'SCORE', snapshot: { score: 58, trend: { side: 'BAISSIERE' } } }),
+  { direction: 'SELL', score: 58 },
+  'score 58 baissier -> SELL potentiel',
+);
+eq(analysis.potentialOf({ type: 'none', code: 'SCORE', snapshot: { score: 41, trend: { side: 'HAUSSIERE' } } }), null, 'score 41 -> attente');
+eq(analysis.potentialOf({ type: 'none', code: 'M15', snapshot: { score: 90, trend: { side: 'HAUSSIERE' } } }), null, 'confirmation M15 manquante -> attente');
+eq(analysis.potentialOf({ type: 'none', code: 'MARCHE_FERME', snapshot: { score: 90, trend: { side: 'HAUSSIERE' } } }), null, 'marche ferme -> attente');
+eq(analysis.potentialOf({ type: 'none', code: 'SPREAD', snapshot: { score: 90, trend: { side: 'HAUSSIERE' } } }), null, 'spread excessif -> attente');
+eq(analysis.potentialOf({ type: 'signal', signal: { direction: 'BUY' } }), null, 'signal confirme -> pas un potentiel');
+eq(analysis.potentialOf({ type: 'none', code: 'SCORE', snapshot: { score: 80, trend: { side: 'INDECISE' } } }), null, 'tendance indecise -> attente');
+
+ok(analysisSrc.includes('potential ? STATE.POTENTIEL'), 'analyze bascule en POTENTIEL');
+ok(analysisSrc.includes('riskEntry: Boolean(potential)'), 'drapeau riskEntry expose');
+ok(appSrc.includes('Entrée possible avec risque'), 'libelle affiche onglet Signaux');
+ok(appSrc.includes("['ENTRÉE RISQUÉE', 'warn']"), 'badge Scalp');
+ok(appSrc.includes('ne journalise rien et n\'envoie aucune alerte'), 'texte rappelle les garde-fous');
+/* Garde-fou : un potentiel ne doit jamais entrer dans le journal ni declencher d'alerte. */
+ok(orGuard(), 'alertOn filtre sur CONFIRMÉ');
 
 /* -------------------------------------------------------------- resultat */
 
