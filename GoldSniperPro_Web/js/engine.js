@@ -26,7 +26,7 @@ export const DEFAULT_SETTINGS = {
   m15EmaFast: 21,
   m15EmaSlow: 50,
   crossLookback: 2,
-  sessionMode: 'NY_ONLY',
+  sessionMode: 'ALL',
   adxMin: 20.0,
   adxStrong: 35.0,
   rsiBuyMin: 52.0,
@@ -34,8 +34,12 @@ export const DEFAULT_SETTINGS = {
   rsiSellMin: 30.0,
   rsiSellMax: 48.0,
   maxSpreadUsd: 1.5,
-  /* Point 5 : le spread se juge face au stop, plus face a l'ATR. */
-  maxSpreadStopRatio: 0.15,
+  /* Doctrine MT5 : le spread se juge face a l'ATR (30 %), comme
+     InpMaxSpreadAtrRatio. L'ancienne regle « 15 % du stop » etait
+     incompatible avec le plancher de stop a 3 x spread : refus permanent. */
+  maxSpreadAtrRatio: 0.3,
+  /* Marge de vote entre les deux sens, comme InpDirectionMargin. */
+  directionMargin: 15,
   atrLookback: 100,
   atrPercentileLow: 0.2,
   atrPercentileHigh: 0.95,
@@ -49,7 +53,7 @@ export const DEFAULT_SETTINGS = {
   expiryCandles: 2,
   maxQuoteAgeSeconds: MAX_QUOTE_AGE_SECONDS,
   maxCandleAgeSeconds: MAX_CANDLE_AGE_SECONDS,
-  minScore: 50,
+  minScore: 70,
   /* Point 3 : seuils durs conserves. */
   adxHardMin: 12.0,
   rsiBuyExtendedMin: 48.0,
@@ -573,8 +577,17 @@ export function evaluate({ symbol, m5, m15, quote, now, settings = DEFAULT_SETTI
 
   const trend = trendSnapshot(e.emaSlow, e.emaTrend, lastCandle.close, atrNow);
   const spread = quote.spread ?? null;
+  /* Note d'affichage : calculee des que les indicateurs existent, pour que
+     l'interface montre une vraie note quand un filtre en amont refuse. Elle ne
+     decide de rien : le seuil minScore reste juge sur le score de la direction
+     retenue, calcule plus bas. */
+  const trendDirection = trend.side === 'HAUSSIERE' ? 'BUY' : trend.side === 'BAISSIERE' ? 'SELL' : null;
+  const displayScore = trendDirection
+    ? scoreBreakdown(trendDirection, atrNow, m15Atr, e, settings).total
+    : null;
   const snapshot = {
     atr: atrNow,
+    score: Number.isFinite(displayScore) ? displayScore : null,
     spread,
     adx: e.adx,
     rsi: e.rsi,
@@ -597,11 +610,13 @@ export function evaluate({ symbol, m5, m15, quote, now, settings = DEFAULT_SETTI
     return noSignal(['Spread indisponible (bid/ask absents du flux).'], 'SPREAD', snapshot);
   }
 
-  /* Point 5 : le spread se juge face au stop, qui est donc calcule d'abord.
-     Point 2 : plancher anti-bruit, le stop ne descend jamais sous 3 x spread. */
+  /* Stop de reference, formule inchangee : il sert aux niveaux, au lot et a
+     l'apercu joint a un refus. Il n'entre plus dans le filtrage du spread. */
   let stopUsd = Math.max(settings.slAtrMultiplier * atrNow, settings.slSpreadMultiplier * spread);
   if (stopUsd < 3 * spread) stopUsd = 3 * spread;
 
+  /* Deux plafonds cumulatifs, ceux de l'indicateur MT5 : un plafond absolu
+     et un plafond relatif a la volatilite. */
   if (spread > settings.maxSpreadUsd) {
     return noSignal(
       [`Spread excessif : ${fmt(spread)} USD > ${fmt(settings.maxSpreadUsd)} USD autorise.`],
@@ -609,82 +624,55 @@ export function evaluate({ symbol, m5, m15, quote, now, settings = DEFAULT_SETTI
       snapshot,
     );
   }
-  if (spread > settings.maxSpreadStopRatio * stopUsd) {
+  if (spread > settings.maxSpreadAtrRatio * atrNow) {
     return noSignal(
       [
-        `Spread ${fmt(spread)} USD = ${Math.round((spread / stopUsd) * 100)} % du stop ` +
-          `(${fmt(stopUsd)} USD), au-dela de ${Math.round(settings.maxSpreadStopRatio * 100)} % autorises.`,
+        `Spread ${fmt(spread)} USD > ${Math.round(settings.maxSpreadAtrRatio * 100)} % de l'ATR ` +
+          `(${fmt(atrNow)} USD) : cout de passage trop eleve.`,
       ],
       'SPREAD',
       snapshot,
     );
   }
 
-  const band = atrBand(atrSeries, settings);
-  if (band) {
-    const lowBound = band[0] * (1 - settings.atrBandTolerance);
-    const highBound = band[1] * (1 + settings.atrBandTolerance);
-    snapshot.atrLow = lowBound;
-    snapshot.atrHigh = highBound;
-    if (atrNow < lowBound - ATR_EPSILON) {
-      return noSignal(
-        [`Volatilité trop faible : ATR ${fmt(atrNow)} < ${fmt(lowBound)} (P20 des 100 dernières bougies).`],
-        'VOLATILITE_FAIBLE',
-        snapshot,
-      );
-    }
-    if (atrNow > highBound + ATR_EPSILON) {
-      return noSignal(
-        [`Volatilité extrême : ATR ${fmt(atrNow)} > ${fmt(highBound)} (P95 des 100 dernières bougies).`],
-        'VOLATILITE_EXTREME',
-        snapshot,
-      );
-    }
+  /* Doctrine alignee sur GoldSniperPro.mq5 : la direction sort d'un vote de
+     qualite entre les deux sens, avec la marge de InpDirectionMargin. Aucun
+     croisement EMA n'est exige : un trend deja en place compte, comme sur MT5.
+     RSI, MACD et DI ne bloquent plus, ils pesent sur la note. */
+  const buyScore = scoreBreakdown('BUY', atrNow, m15Atr, e, settings);
+  const sellScore = scoreBreakdown('SELL', atrNow, m15Atr, e, settings);
+  const margin = settings.directionMargin;
+  const buyTotal = Number.isFinite(buyScore.total) ? buyScore.total : null;
+  const sellTotal = Number.isFinite(sellScore.total) ? sellScore.total : null;
+  let direction = null;
+  if (buyTotal !== null && sellTotal !== null) {
+    if (buyTotal - sellTotal >= margin) direction = 'BUY';
+    else if (sellTotal - buyTotal >= margin) direction = 'SELL';
   }
 
-  const bullishM5 = trend.side === 'HAUSSIERE';
-  const bearishM5 = trend.side === 'BAISSIERE';
-  const bullishM15 = m15Fast !== null && m15Fast > m15Slow && m15Close > m15Slow;
-  const bearishM15 = m15Fast !== null && m15Fast < m15Slow && m15Close < m15Slow;
-  const crossUp = crossedRecently(emaFast, emaMid, true, settings.crossLookback);
-  const crossDown = crossedRecently(emaFast, emaMid, false, settings.crossLookback);
-
-  /* Point 3 : ADX et RSI ne sont plus des refus secs, ils pesent sur le score.
-     Restent bloquants : ADX < adxHardMin (marche sans tendance), RSI hors
-     zone elargie, et le DI dominant dans le mauvais sens. */
-  const rsiBuyExtended =
-    e.rsi >= settings.rsiBuyExtendedMin && e.rsi <= settings.rsiBuyExtendedMax;
-  const rsiSellExtended =
-    e.rsi >= settings.rsiSellExtendedMin && e.rsi <= settings.rsiSellExtendedMax;
-
-  const buyOk =
-    bullishM5 && bullishM15 && crossUp &&
-    rsiBuyExtended &&
-    e.macdHist > 0 && e.adx >= settings.adxHardMin && e.plusDi > e.minusDi;
-  const sellOk =
-    bearishM5 && bearishM15 && crossDown &&
-    rsiSellExtended &&
-    e.macdHist < 0 && e.adx >= settings.adxHardMin && e.minusDi > e.plusDi;
-
-  if (!buyOk && !sellOk) {
-    const reasons = rejectionReasons(trend, bullishM15, bearishM15, crossUp, crossDown, e, settings);
+  if (direction === null) {
+    const best = buyTotal === null || sellTotal === null ? null : Math.max(buyTotal, sellTotal);
+    const ecart = buyTotal === null || sellTotal === null ? null : Math.abs(buyTotal - sellTotal);
     return noSignal(
-      reasons,
-      primaryCode(trend, bullishM15, bearishM15, crossUp, crossDown, e, reasons, settings),
-      snapshot,
+      [
+        ecart === null
+          ? 'Note indisponible : le calcul de qualite a produit une valeur non numerique.'
+          : `Aucune direction : ecart de qualite ${fmt(ecart)} point(s), minimum ${margin}.`,
+      ],
+      ecart === null ? 'SCORE_INVALIDE' : 'TENDANCE',
+      { ...snapshot, score: best },
     );
   }
 
-  const direction = buyOk ? 'BUY' : 'SELL';
-  const score = scoreBreakdown(direction, atrNow, m15Atr, e, settings);
-  /* Un score non fini ne doit jamais valider un signal : NaN < seuil est faux. */
+  const score = direction === 'BUY' ? buyScore : sellScore;
   if (!Number.isFinite(score.total)) {
     return noSignal(
-      ['Score invalide : le calcul de qualité a produit une valeur non numérique, signal bloqué par sécurité.'],
+      ['Score invalide : la note de qualite nest pas numerique, signal bloque par securite.'.replace("nest", "n'est")],
       'SCORE_INVALIDE',
-      { ...snapshot, score: score.total },
+      { ...snapshot, score: null, direction },
     );
   }
+
   if (score.total < settings.minScore) {
     return noSignal(
       [`Qualité du setup insuffisante : ${score.total}/100 (minimum ${settings.minScore}).`],
@@ -700,8 +688,24 @@ export function evaluate({ symbol, m5, m15, quote, now, settings = DEFAULT_SETTI
     );
   }
 
-  /* Point 2 : dimensionnement calcule ici, une seule fois. Aucun autre
-     module ne doit recalculer un lot. */
+  /* Portes techniques restantes, celles de MT5 : ADX minimum et une direction
+     M15 existante (pas forcement dans le meme sens, comme InpConfirmStrict=false). */
+  if (e.adx < settings.adxMin) {
+    return noSignal(
+      [`ADX ${fmt(e.adx)} sous ${fmt(settings.adxMin)} : tendance trop faible pour entrer.`],
+      'ADX',
+      { ...snapshot, score: score.total, direction },
+    );
+  }
+  const m15Direction = m15Fast !== null && m15Slow !== null && m15Fast !== m15Slow;
+  if (!m15Direction) {
+    return noSignal(
+      [`M15 sans direction : EMA${settings.m15EmaFast} et EMA${settings.m15EmaSlow} confondues.`],
+      'M15',
+      { ...snapshot, score: score.total, direction },
+    );
+  }
+
   const sizing = sizePosition({
     capital: settings.capital,
     riskPercent: settings.riskPercent,

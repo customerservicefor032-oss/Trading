@@ -8,6 +8,7 @@
 import { WebSocket } from 'ws';
 import webpush from 'web-push';
 import { analyze, prepareInputs } from '../GoldSniperPro_Web/js/analysis.js';
+import { evaluate, DEFAULT_SETTINGS } from '../GoldSniperPro_Web/js/engine.js';
 import { isNewYorkSession, nyDayKey } from '../GoldSniperPro_Web/js/session.js';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -24,14 +25,31 @@ const MAX_DAILY_LOSSES = 2;
 /* Potentiels « entrée possible avec risque » : notifiés par défaut, une fois
    par quart d'heure et par sens. NOTIFY_RISKY=false coupe la fonction. */
 const NOTIFY_RISKY = (process.env.NOTIFY_RISKY ?? 'true') !== 'false';
+const SESSION_MODE = process.env.SESSION_MODE || 'ALL';
+/* La doctrine MT5 confirme a chaque bougie d'une tendance : sans delai, le
+   robot enverrait un signal toutes les 5 minutes. Un envoi par sens et par
+   demi-heure suffit a prevenir d'une entree. */
+const CONFIRM_COOLDOWN_SECONDS = Number(process.env.CONFIRM_COOLDOWN_SECONDS || 1800);
 const RISKY_COOLDOWN_SECONDS = Number(process.env.RISKY_COOLDOWN_SECONDS || 900);
+/* Le moteur exige 201 bougies M5 (EMA200 + 1) : une seule page Deriv ne rend
+   que les bougies de la session en cours, il faut remonter le temps. */
+const REQUIRED_CANDLES = { M5: 260, M15: 120 };
+const MAX_HISTORY_PAGES = 4;
 
 /* ------------------------------------------------------------------ Deriv */
+
+function mergeCandles(previous, batch) {
+  const byEpoch = new Map();
+  for (const c of previous) byEpoch.set(c.epochSeconds, c);
+  for (const c of batch) byEpoch.set(c.epochSeconds, c);
+  return [...byEpoch.values()].sort((a, b) => a.epochSeconds - b.epochSeconds);
+}
 
 function fetchMarket(timeoutMs = 45000) {
   return new Promise((resolve, reject) => {
     const socket = new WebSocket(ENDPOINT);
     const market = { m5: null, m15: null, quote: null };
+    const pages = { M5: 0, M15: 0 };
     const timer = setTimeout(() => {
       socket.terminate();
       reject(new Error('Délai dépassé : le flux Deriv ne répond pas.'));
@@ -39,6 +57,7 @@ function fetchMarket(timeoutMs = 45000) {
 
     const finish = () => {
       if (!market.m5 || !market.m15 || !market.quote) return;
+      if (market.m5.length < REQUIRED_CANDLES.M5 || market.m15.length < REQUIRED_CANDLES.M15) return;
       clearTimeout(timer);
       try {
         socket.close();
@@ -79,15 +98,34 @@ function fetchMarket(timeoutMs = 45000) {
       }
       if (frame.msg_type === 'candles') {
         const tag = frame.echo_req?.passthrough?.tf;
-        const candles = (frame.candles || []).map((c) => ({
+        const batch = (frame.candles || []).map((c) => ({
           epochSeconds: Number(c.epoch),
           open: Number(c.open),
           high: Number(c.high),
           low: Number(c.low),
           close: Number(c.close),
         }));
-        if (tag === 'M5') market.m5 = candles;
-        if (tag === 'M15') market.m15 = candles;
+        const previous = (tag === 'M5' ? market.m5 : market.m15) || [];
+        const merged = mergeCandles(previous, batch);
+        if (tag === 'M5') market.m5 = merged;
+        if (tag === 'M15') market.m15 = merged;
+
+        const needed = REQUIRED_CANDLES[tag] || 0;
+        const older = batch.length > 0
+          && merged[0].epochSeconds < (previous[0]?.epochSeconds ?? Infinity);
+        if (needed && merged.length < needed && older && (pages[tag] || 0) < MAX_HISTORY_PAGES) {
+          pages[tag] = (pages[tag] || 0) + 1;
+          socket.send(
+            JSON.stringify({
+              ticks_history: SYMBOL,
+              granularity: frame.echo_req.granularity,
+              style: 'candles',
+              count: 1000,
+              end: merged[0].epochSeconds - 1,
+              passthrough: { tf: tag },
+            }),
+          );
+        }
       }
       if (frame.msg_type === 'tick' && frame.tick?.quote) {
         const t = frame.tick;
@@ -96,6 +134,7 @@ function fetchMarket(timeoutMs = 45000) {
           bid: t.bid !== undefined ? Number(t.bid) : null,
           ask: t.ask !== undefined ? Number(t.ask) : null,
           epochSeconds: Number(t.epoch),
+          spread: t.bid !== undefined && t.ask !== undefined ? Number(t.ask) - Number(t.bid) : null,
         };
       }
       finish();
@@ -327,10 +366,25 @@ async function runCycle() {
 
   const market = await fetchMarket();
   const quoteAge = now - market.quote.epochSeconds;
+  /* Sans cette decision, analyze() ne voit ni signal ni potentiel :
+     il renvoyait ATTENDRE en silence depuis le refactor du moteur. */
+  const decision = evaluate({
+    symbol: SYMBOL,
+    m5: market.m5,
+    m15: market.m15,
+    quote: market.quote,
+    now,
+    settings: {
+      ...DEFAULT_SETTINGS,
+      capital: process.env.CAPITAL_USD ? Number(process.env.CAPITAL_USD) : DEFAULT_SETTINGS.capital,
+      riskPercent: process.env.RISK_PERCENT ? Number(process.env.RISK_PERCENT) : DEFAULT_SETTINGS.riskPercent,
+      accountType: process.env.ACCOUNT_TYPE || DEFAULT_SETTINGS.accountType,
+    },
+  });
   console.log(
     `Bougies : ${market.m5.length} M5, ${market.m15.length} M15 · ` +
       `prix ${market.quote.price} · spread ${formatNumber((market.quote.ask ?? 0) - (market.quote.bid ?? 0))} · ` +
-      `cotation vieille de ${quoteAge} s`,
+      `cotation vieille de ${quoteAge} s · moteur ${decision.type === 'signal' ? 'SIGNAL' : 'refus ' + decision.code}`,
   );
 
   const newsWindow = await fetchHighImpactEvents(now);
@@ -379,8 +433,9 @@ async function runCycle() {
       ask: market.quote.ask,
       nowEpochSeconds: now,
       quoteAgeSeconds: quoteAge,
-      capitalUsd: Number(process.env.CAPITAL_USD || 50),
-      riskPercent: Number(process.env.RISK_PERCENT || 0.5),
+      capitalUsd: process.env.CAPITAL_USD ? Number(process.env.CAPITAL_USD) : DEFAULT_SETTINGS.capital,
+      riskPercent: process.env.RISK_PERCENT ? Number(process.env.RISK_PERCENT) : DEFAULT_SETTINGS.riskPercent,
+      decision,
     });
 
     console.log(
@@ -409,8 +464,9 @@ async function runCycle() {
     // Un signal confirmé sans plan complet n'est pas actionnable : on n'alerte pas.
     if (snapshot.state !== 'CONFIRMÉ' || !snapshot.levels) continue;
 
-    // Même règle que l'app : signaux de la session de New York uniquement.
-    if (!isNewYorkSession(snapshot.triggerCandleEpoch)) {
+    /* Session pilotee par SESSION_MODE, meme reglage que le moteur : ALL par
+       defaut, comme l'indicateur MT5 (InpNyOnly=false). */
+    if (SESSION_MODE === 'NY_ONLY' && !isNewYorkSession(snapshot.triggerCandleEpoch)) {
       console.log(`${modeKey} : confirmé hors session de New York, alerte ignorée.`);
       continue;
     }
@@ -419,6 +475,17 @@ async function runCycle() {
       console.log(`${modeKey} : confirmé mais annonce USD en cours, alerte retenue.`);
       continue;
     }
+
+    const cooldownKey = `${modeKey}-${snapshot.direction}`;
+    const lastSameSide = (state.confirmedAt && state.confirmedAt[cooldownKey]) || 0;
+    if (now - lastSameSide < CONFIRM_COOLDOWN_SECONDS) {
+      console.log(
+        `${modeKey} : ${snapshot.direction} deja alerte il y a moins de ` +
+          `${Math.round(CONFIRM_COOLDOWN_SECONDS / 60)} min, envoi retenu.`,
+      );
+      continue;
+    }
+    state.confirmedAt = { ...(state.confirmedAt || {}), [cooldownKey]: now };
 
     const key = `${modeKey}-${snapshot.triggerCandleEpoch}`;
     if (state.alerted[key]) {

@@ -81,7 +81,7 @@ export const POTENTIAL_CODES = new Set(['SCORE', 'M15', 'CROISEMENT', 'ADX', 'DI
 export const POTENTIAL_RISK_MARGIN = 5;
 export const POTENTIAL_BLOCK_MARGIN = 15;
 
-export function potentialOf(decision, { minScore = 50 } = {}) {
+export function potentialOf(decision, { minScore = 70 } = {}) {
   if (!decision || decision.type === 'signal') return null;
   if (!POTENTIAL_CODES.has(decision.code)) return null;
   const snapshot = decision.snapshot || {};
@@ -386,7 +386,8 @@ export function analyze({
   riskPercent = 0.5,
   settings = DEFAULT_ANALYSIS_SETTINGS,
   decision = null,
-  minScore = 50,
+  minScore = 70,
+  smcGuard = true,
 }) {
   const mode = MODES[modeKey];
   const entry = closedOnly(entryCandles, mode.entrySeconds, nowEpochSeconds);
@@ -462,29 +463,43 @@ export function analyze({
   const signal = decision && decision.type === 'signal' ? decision.signal : null;
   const potential = signal ? null : potentialOf(decision, { minScore });
   const direction = signal ? signal.direction : potential ? potential.direction : NEUTRE;
-  const score = signal
+  const rawScore = signal
     ? signal.score.total
-    : Math.round((decision && decision.snapshot && decision.snapshot.score) || 0);
+    : decision && decision.snapshot
+      ? decision.snapshot.score
+      : null;
+  /* null = note non calculee par le moteur, jamais 0 : afficher 0/100
+     laissait croire a une mauvaise note alors que rien n'etait mesure. */
+  const score = rawScore == null || !Number.isFinite(Number(rawScore))
+    ? null
+    : Math.round(Number(rawScore));
 
-  const tradeLevels = signal
+  const smc = smcReading({ candles: entry, atrValue, adxValue, direction, structure });
+  /* Garde smart money : des qu'au moins deux modules contredisent le sens, le
+     signal n'est plus confirme. Il devient un potentiel « ne pas entrer », sans
+     niveaux : rien d'actionnable ne sort, rien n'est journalise comme entree. */
+  const smcConflict = Boolean(smc && smc.conflict);
+  const effectiveSignal = smcGuard && smcConflict ? null : signal;
+
+  const tradeLevels = effectiveSignal
     ? {
-        direction: signal.direction,
-        entry: signal.levels.entry,
-        stopLoss: signal.levels.stopLoss,
-        tp1: signal.levels.tp1,
-        tp2: signal.levels.tp2,
-        tp3: signal.levels.tp3,
-        riskPerUnit: Math.abs(signal.levels.entry - signal.levels.stopLoss),
+        direction: effectiveSignal.direction,
+        entry: effectiveSignal.levels.entry,
+        stopLoss: effectiveSignal.levels.stopLoss,
+        tp1: effectiveSignal.levels.tp1,
+        tp2: effectiveSignal.levels.tp2,
+        tp3: effectiveSignal.levels.tp3,
+        riskPerUnit: Math.abs(effectiveSignal.levels.entry - effectiveSignal.levels.stopLoss),
         rewardRisk1: 1.0,
         rewardRisk2: 1.6,
         rewardRisk3: 2.2,
-        lots: signal.sizing ? signal.sizing.lots : null,
-        sizing: signal.sizing || null,
+        lots: effectiveSignal.sizing ? effectiveSignal.sizing.lots : null,
+        sizing: effectiveSignal.sizing || null,
       }
     : null;
 
-  const usedFactors = signal
-    ? signal.score.components.map((c) => ({
+  const usedFactors = effectiveSignal
+    ? effectiveSignal.score.components.map((c) => ({
         label: c.label,
         points: c.points,
         maxPoints: c.maxPoints,
@@ -495,20 +510,29 @@ export function analyze({
   /* Apercu joint par le moteur au refus de score : entree, stop, TP1-3.
      Jamais un ordre, jamais un lot. */
   const potentialLevels =
-    !signal && potential && decision && decision.snapshot ? decision.snapshot.previewLevels || null : null;
+    !effectiveSignal && potential && decision && decision.snapshot ? decision.snapshot.previewLevels || null : null;
 
-  const smc = smcReading({ candles: entry, atrValue, adxValue, direction, structure });
   const session = sessionOf(last.epochSeconds);
   const reasons = decision && decision.reasons ? [...decision.reasons] : [];
+  if (smcConflict) {
+    reasons.unshift(
+      `Lecture smart money contraire : ${smc.opposing} module(s) contre le sens ` +
+        `(biais ${String(smc.bias).toLowerCase()}).`,
+    );
+  }
 
   return {
     mode,
     direction,
-    state: signal ? STATE.CONFIRME : potential ? STATE.POTENTIEL : STATE.ATTENDRE,
+    state: effectiveSignal
+      ? STATE.CONFIRME
+      : potential || smcConflict
+        ? STATE.POTENTIEL
+        : STATE.ATTENDRE,
     /* 'risky' : entree possible mais risquee ; 'blocked' : ne pas entrer. */
-    potentialTier: potential ? potential.tier : null,
-    riskEntry: Boolean(potential && potential.tier === 'risky'),
-    score: Math.min(100, Math.max(0, Math.round(score))),
+    potentialTier: effectiveSignal ? null : smcConflict ? 'blocked' : potential ? potential.tier : null,
+    riskEntry: Boolean(!effectiveSignal && !smcConflict && potential && potential.tier === 'risky'),
+    score: score == null ? null : Math.min(100, Math.max(0, score)),
     factors: usedFactors,
     levels: tradeLevels,
     potentialLevels,
@@ -523,7 +547,7 @@ export function analyze({
     /* La bougie declencheuse est celle du moteur (M5), pas la derniere bougie
        du mode : sans ca, M5 et M15 n'ont pas la meme cle et le meme signal
        serait journalise deux fois. */
-    triggerCandleEpoch: signal ? signal.triggerCandleEpochSeconds : last.epochSeconds,
+    triggerCandleEpoch: effectiveSignal ? effectiveSignal.triggerCandleEpochSeconds : last.epochSeconds,
     analyzedAtEpoch: nowEpochSeconds,
     reasons,
     executionBlocked: !signal,

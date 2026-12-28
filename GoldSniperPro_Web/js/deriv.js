@@ -8,12 +8,24 @@ export const GOLD_SYMBOL = 'frxXAUUSD';
 const GRANULARITY_M5 = 300;
 const GRANULARITY_M15 = 900;
 const CANDLE_COUNT = 1000;
+/* Le moteur exige 201 bougies M5 (EMA200 + 1). Apres une ouverture de marche,
+   Deriv ne renvoie que les bougies disponibles depuis cette ouverture : il faut
+   donc remonter le temps page par page jusqu'a l'objectif. */
+const REQUIRED_CANDLES = { M5: 260, M15: 120 };
+const MAX_HISTORY_PAGES = 4;
 /* Paliers de reconnexion : 1, 2, 4, 8, 16 puis 30 s. */
 export const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 16000, 30000];
 
 function reconnectDelay(attempt) {
   const index = Math.min(Math.max(attempt, 1) - 1, RECONNECT_DELAYS_MS.length - 1);
   return RECONNECT_DELAYS_MS[index];
+}
+
+function mergeCandles(previous, batch) {
+  const byEpoch = new Map();
+  for (const c of previous) byEpoch.set(c.epochSeconds, c);
+  for (const c of batch) byEpoch.set(c.epochSeconds, c);
+  return [...byEpoch.values()].sort((a, b) => a.epochSeconds - b.epochSeconds);
 }
 
 export class DerivClient {
@@ -31,6 +43,8 @@ export class DerivClient {
     this.stopped = false;
     this.pingTimer = null;
     this.reconnectTimer = null;
+    this.candles = { M5: [], M15: [] };
+    this.pages = { M5: 0, M15: 0 };
   }
 
   status(state, detail = '') {
@@ -71,27 +85,15 @@ export class DerivClient {
     ws.onopen = () => {
       this.attempt = 0;
       this.status('CONNECTED');
+      this.candles = { M5: [], M15: [] };
+      this.pages = { M5: 0, M15: 0 };
       this.send({ active_symbols: 'brief' });
-      this.send({
-        ticks_history: this.symbol,
-        granularity: GRANULARITY_M5,
-        style: 'candles',
-        count: CANDLE_COUNT,
-        end: 'latest',
-        passthrough: { tf: 'M5' },
-      });
-      this.send({
-        ticks_history: this.symbol,
-        granularity: GRANULARITY_M15,
-        style: 'candles',
-        count: CANDLE_COUNT,
-        end: 'latest',
-        passthrough: { tf: 'M15' },
-      });
+      this.requestCandles(GRANULARITY_M5, 'M5');
+      this.requestCandles(GRANULARITY_M15, 'M15');
       this.send({ ticks: this.symbol, subscribe: 1 });
       clearInterval(this.pingTimer);
       this.pingTimer = setInterval(() => this.send({ ping: 1 }), 30000);
-    };
+  };
 
     ws.onmessage = (event) => this.handle(JSON.parse(event.data));
 
@@ -142,16 +144,21 @@ export class DerivClient {
 
   /** Redemande l'historique : corrige les bougies manquées après une coupure. */
   requestHistory() {
-    for (const granularity of [GRANULARITY_M5, GRANULARITY_M15]) {
-      this.send({
-        ticks_history: this.symbol,
-        granularity,
-        style: 'candles',
-        count: CANDLE_COUNT,
-        end: 'latest',
-        passthrough: { tf: granularity === GRANULARITY_M5 ? 'M5' : 'M15' },
-      });
+    for (const [granularity, tag] of [[GRANULARITY_M5, 'M5'], [GRANULARITY_M15, 'M15']]) {
+      this.pages[tag] = 0;
+      this.requestCandles(granularity, tag);
     }
+  }
+
+  requestCandles(granularity, tag, end = 'latest') {
+    this.send({
+      ticks_history: this.symbol,
+      granularity,
+      style: 'candles',
+      count: CANDLE_COUNT,
+      end,
+      passthrough: { tf: tag },
+    });
   }
 
   send(payload) {
@@ -180,8 +187,10 @@ export class DerivClient {
         break;
       }
       case 'candles': {
-        const tag = frame.echo_req?.passthrough?.tf || 'M5';
-        const candles = (frame.candles || [])
+        const granularity = frame.echo_req?.granularity;
+        const tag = frame.echo_req?.passthrough?.tf
+          || (granularity === GRANULARITY_M15 ? 'M15' : 'M5');
+        const batch = (frame.candles || [])
           .map((c) => ({
             epochSeconds: Number(c.epoch),
             open: Number(c.open),
@@ -190,7 +199,23 @@ export class DerivClient {
             close: Number(c.close),
           }))
           .filter((c) => Number.isFinite(c.epochSeconds) && Number.isFinite(c.close));
-        this.onCandles(tag, candles);
+
+        const previous = this.candles[tag] || [];
+        const merged = mergeCandles(previous, batch);
+        this.candles[tag] = merged;
+        this.onCandles(tag, merged);
+
+        /* Une page ne suffit pas quand le marche vient de rouvrir : on remonte
+           tant que l'objectif n'est pas atteint et que la page apporte bien des
+           bougies plus anciennes. */
+        const needed = REQUIRED_CANDLES[tag] || 0;
+        const pages = this.pages[tag] || 0;
+        const older = batch.length > 0
+          && merged[0].epochSeconds < (previous[0]?.epochSeconds ?? Infinity);
+        if (Number.isFinite(granularity) && merged.length < needed && older && pages < MAX_HISTORY_PAGES) {
+          this.pages[tag] = pages + 1;
+          this.requestCandles(granularity, tag, merged[0].epochSeconds - 1);
+        }
         break;
       }
       case 'tick': {

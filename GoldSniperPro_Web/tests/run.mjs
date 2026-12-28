@@ -567,7 +567,7 @@ function stalledClient() {
 
 section = 'G. integration';
 
-ok(swSrc.includes("const CACHE = 'gsp-v41';"), 'cache gsp-v41');
+ok(swSrc.includes("const CACHE = 'gsp-v46';"), 'cache gsp-v46');
 ok(swSrc.includes("'./js/ui.js'"), 'ui.js dans les assets du SW');
 ok(swSrc.includes("'./tests/'") === false, 'les tests ne sont pas precaches');
 ok(indexHtml.includes('id="freshness"'), 'index: emplacement de l\'age');
@@ -576,7 +576,7 @@ ok(indexHtml.includes('inputmode="decimal"'), 'index: inputmode decimal');
 ok(indexHtml.includes('inputmode="numeric"'), 'index: inputmode numeric');
 ok(!/id="capital"[^>]*type="number"/.test(indexHtml), 'capital n\'est plus type=number');
 ok(!/id="slippage"[^>]*type="number"/.test(indexHtml), 'slippage n\'est plus type=number');
-ok(indexHtml.includes('js/app.js?v=29.5.6'), 'app.js versionne v29.5.6');
+ok(indexHtml.includes('js/app.js?v=29.5.11'), 'app.js versionne v29.5.11');
 ok(stylesCss.includes('font-size: 16px'), 'champs a 16 px');
 ok(/min-height: 44px/.test(stylesCss), 'cibles tactiles 44 px');
 ok(stylesCss.includes('.live[hidden]'), 'badge LIVE masquable');
@@ -619,9 +619,11 @@ eq(analysis.potentialOf(mkDecision('CAPITAL_INSUFFISANT', 90, 'HAUSSIERE'), opts
 eq(analysis.potentialOf(mkDecision('SCORE', 90, 'INDECISE'), opts), null, 'tendance indecise -> aucun potentiel');
 eq(analysis.potentialOf({ type: 'signal', signal: { direction: 'BUY' } }, opts), null, 'signal confirme -> pas un potentiel');
 
-ok(analysisSrc.includes('potential ? STATE.POTENTIEL'), 'analyze bascule en POTENTIEL');
-ok(analysisSrc.includes("potentialTier: potential ? potential.tier : null"), 'niveau expose');
-ok(analysisSrc.includes("riskEntry: Boolean(potential && potential.tier === 'risky')"), 'riskEntry reserve au niveau risquee');
+ok(analysisSrc.includes('potential || smcConflict'), 'analyze bascule en POTENTIEL');
+ok(analysisSrc.includes('const effectiveSignal = smcGuard && smcConflict ? null : signal;'), 'garde smart money branchee');
+ok(analysisSrc.includes('smcGuard = true,'), 'garde smart money activee par defaut');
+ok(analysisSrc.includes("potentialTier: effectiveSignal ? null : smcConflict ? 'blocked' : potential ? potential.tier : null"), 'niveau expose');
+ok(analysisSrc.includes("riskEntry: Boolean(!effectiveSignal && !smcConflict && potential && potential.tier === 'risky')"), 'riskEntry reserve au niveau risquee');
 ok(appSrc.includes("'Potentiel · entrée possible mais risquée'"), 'libelle entree risquee');
 ok(appSrc.includes("'Potentiel · ne pas entrer'"), 'libelle ne pas entrer');
 ok(appSrc.includes("['ENTRÉE RISQUÉE', 'warn']"), 'badge entree risquee');
@@ -803,6 +805,14 @@ section = 'L. robot 24/7';
 const monitor = await load('../push/monitor.mjs');
 const monitorSrc = read('../push/monitor.mjs');
 
+/* L0 : le robot doit alimenter analyze() avec la decision du moteur et remonter
+   assez d'historique. Sans les deux, il tournait mais n'alertait jamais. */
+ok(monitorSrc.includes('decision,'), 'L0 decision transmise a analyze');
+ok(monitorSrc.includes("import { evaluate, DEFAULT_SETTINGS } from '../GoldSniperPro_Web/js/engine.js';"), 'L0 moteur importe');
+ok(monitorSrc.includes('const decision = evaluate({'), 'L0 decision calculee par le moteur');
+ok(monitorSrc.includes('REQUIRED_CANDLES'), 'L0 historique minimal exige');
+ok(/end: merged\[0\]\.epochSeconds - 1/.test(monitorSrc), 'L0 pagination vers le passe');
+
 /* Bougie alignee sur le debut d'un quart d'heure, pour tester les bornes. */
 const riskySnapshot = {
   direction: 'BUY',
@@ -848,6 +858,38 @@ ok(monitorSrc.includes('arrêt de la boucle'), 'robot : boucle coupee quand le m
 
 const watchSrc = read('../.github/workflows/watch.yml');
 ok(watchSrc.includes('NOTIFY_RISKY'), 'workflow : variable NOTIFY_RISKY transmise');
+
+/* ========================== M. historique pagine (v29.5.7) === */
+
+section = 'M. historique pagine';
+
+/* M1 : une premiere page trop courte declenche une demande vers le passe.
+   Contexte : au 28/12, une seule requete ne rendait que 75 bougies M5 la ou le
+   moteur en exige 201, et l'app ne produisait plus aucun signal. */
+{
+  const sent = [];
+  const client = new deriv.DerivClient({});
+  client.send = (payload) => sent.push(payload);
+  const page = (n, oldest) =>
+    Array.from({ length: n }, (_, i) => ({ epoch: oldest + i * 300, open: 1, high: 2, low: 0, close: 1 }));
+  const frame = (candles) => ({ msg_type: 'candles', echo_req: { granularity: 300, passthrough: { tf: 'M5' } }, candles });
+
+  client.handle(frame(page(75, 1700000000)));
+  eq(client.candles.M5.length, 75, 'M1 premiere page conservee');
+  eq(sent.length, 1, 'M1 une page supplementaire demandee');
+  eq(sent[0].end, 1700000000 - 1, 'M1 pagination vers le passe');
+  eq(sent[0].granularity, 300, 'M1 granularite conservee');
+
+  /* M2 : la page suivante rend l'historique suffisant pour EMA200. */
+  client.handle(frame(page(965, 1700000000 - 965 * 300)));
+  ok(client.candles.M5.length >= 201, 'M2 historique suffisant pour EMA200');
+  eq(sent.length, 1, 'M2 plus de demande une fois l objectif atteint');
+
+  /* M3 : une page deja vue ne relance aucune demande (pas de boucle). */
+  const before = sent.length;
+  client.handle(frame(page(75, 1700000000)));
+  eq(sent.length, before, 'M3 pas de boucle sur une page deja vue');
+}
 
 /* -------------------------------------------------------------- resultat */
 

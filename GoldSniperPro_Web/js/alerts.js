@@ -37,7 +37,7 @@ export function buildAlert(snapshot) {
   const score = Math.round(snapshot.score);
   const mode = snapshot.mode?.label || 'XAUUSD';
 
-  const title = `${snapshot.direction} XAUUSD · ${mode} · ${score}/100`;
+  const title = `${snapshot.direction} XAUUSD · ${mode} · ${score == null || !Number.isFinite(Number(score)) ? '—' : Math.round(Number(score))}/100`;
   const lot = levels.lots ? ` · ${num(levels.lots)} lot` : '';
   const body =
     `Entrée ${num(entryLow)}–${num(entryHigh)} · SL ${num(levels.stopLoss)} · ` +
@@ -46,7 +46,7 @@ export function buildAlert(snapshot) {
     `${buy ? 'Achat confirmé' : 'Vente confirmée'}. XAUUSD, ${mode}. ` +
     `Entrée ${num(entryLow)} à ${num(entryHigh)}. ` +
     `Stop ${num(levels.stopLoss)}. Objectif ${num(levels.tp1)}. ` +
-    `Score ${score} sur 100.` +
+    `Score ${score == null || !Number.isFinite(Number(score)) ? '—' : Math.round(Number(score))} sur 100.` +
     (levels.lots ? ` Volume ${num(levels.lots)} lot.` : '');
 
   return { title, body, voice, direction: snapshot.direction };

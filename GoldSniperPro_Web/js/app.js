@@ -91,6 +91,14 @@ const state = {
 const el = (id) => document.getElementById(id);
 const now = () => Math.floor(Date.now() / 1000);
 const nf = (value, digits = 2) => (value == null || Number.isNaN(value) ? '—' : Number(value).toFixed(digits).replace('.', ','));
+/* Une note absente s'affiche « — », pas « 0 » : l'absence de mesure n'est pas
+   une mauvaise note. */
+/* Deux confirmations dans le meme sens a moins de 30 min d'ecart decrivent la
+   meme entree, pas une nouvelle. */
+const CONFIRM_ALERT_COOLDOWN_MS = 30 * 60 * 1000;
+
+const scoreLabel = (value) =>
+  value == null || !Number.isFinite(Number(value)) ? '—' : String(Math.round(Number(value)));
 
 let toastTimer = null;
 function toast(message, kind = 'info') {
@@ -536,7 +544,7 @@ function alertOn(snapshot) {
           const body =
             `Entrée ${nf(levels.entry)} · SL ${nf(levels.stopLoss)} · ` +
             `TP1 ${nf(levels.tp1)} · TP2 ${nf(levels.tp2)} · TP3 ${nf(levels.tp3)} · ` +
-            `score ${snapshot.score} · non confirmé`;
+            `score ${scoreLabel(snapshot.score)} · non confirmé`;
           showNotification(`${snapshot.direction} potentiel — entrée possible avec risque`, body, `gsp-risky-${key}`).catch(
             () => {},
           );
@@ -549,10 +557,14 @@ function alertOn(snapshot) {
     return;
   }
 
-  /* Anti-doublon : sens + bougie déclencheuse, sans le mode. */
+  /* Anti-doublon : sens + bougie déclencheuse, sans le mode. Le moteur confirme
+     à chaque bougie d'une tendance : les envois sont aussi bornés par sens. */
   const key = `${snapshot.direction}|${snapshot.triggerCandleEpoch}`;
   if (state.lastAlertKey === key) return;
+  const sameSideAt = (state.lastAlertAt && state.lastAlertAt[snapshot.direction]) || 0;
+  if (now() - sameSideAt < CONFIRM_ALERT_COOLDOWN_MS) return;
   state.lastAlertKey = key;
+  state.lastAlertAt = { ...(state.lastAlertAt || {}), [snapshot.direction]: now() };
 
   const news = blackoutAt(now(), state.settings.newsWindow ?? 30);
   const blocked = dailyBlocked();
@@ -579,7 +591,7 @@ function alertOn(snapshot) {
             : state.settings.sessionFilter && session === SESSIONS.ASIE
               ? 'Session asiatique'
               : snapshot.score < (state.settings.minScore || 0)
-                ? `Score ${snapshot.score} < ${state.settings.minScore}`
+                ? `Score ${scoreLabel(snapshot.score)} < ${state.settings.minScore}`
                 : 'Alertes désactivées';
 
   /* Tout signal valide est journalisé et suivi, même si l'alerte est refusée :
@@ -993,7 +1005,7 @@ function renderDecision() {
       <article class="signal-card ${s.direction === 'BUY' ? 'buy' : 'sell'}">
         <div class="signal-head">
           <span class="signal-dir ${s.direction === 'BUY' ? 'buy' : 'sell'}">${s.direction} XAUUSD</span>
-          <span class="signal-score">score ${s.score}/100</span>
+          <span class="signal-score">score ${scoreLabel(s.score)}/100</span>
         </div>
         <div class="levels">
           <div class="row"><span>Entrée</span><span>${nf(s.levels.entry)}</span></div>
@@ -1016,7 +1028,7 @@ function renderDecision() {
   const dirLine = showDir
     ? `<div class="direction ${scalp.direction === 'BUY' ? 'buy' : 'sell'}" style="margin:10px 0 0">
          <strong>${scalp.direction}${potential ? ' potentiel' : ''}</strong>
-         <span>${potential ? potentialLabel : 'Confirmé'} · score ${scalp.score}/100</span>
+         <span>${potential ? potentialLabel : 'Confirmé'} · score ${scoreLabel(scalp.score)}/100</span>
        </div>`
     : '';
   box.innerHTML = `
@@ -1063,7 +1075,7 @@ function renderSignals() {
     <article class="signal-card ${s.direction === 'BUY' ? 'buy' : 'sell'}">
       <div class="signal-head">
         <span class="signal-dir ${s.direction === 'BUY' ? 'buy' : 'sell'}">${s.direction}</span>
-        <span class="signal-score">${s.score}/100</span>
+        <span class="signal-score">${scoreLabel(s.score)}/100</span>
       </div>
       <p class="muted tiny">Bougie ${stamp(s.triggerCandleEpochSeconds)} · expire ${stamp(s.expiresAtEpochSeconds)}</p>
       ${newsWarning}
@@ -1115,7 +1127,7 @@ function renderScalp() {
     if (snapshot.state === 'POTENTIEL' && snapshot.potentialTier === 'risky') {
       return (
         `Potentiel ${snapshot.direction} : toutes les conditions techniques sont réunies, ` +
-        `la note du setup reste sous le seuil (${snapshot.score}/100). ` +
+        `la note du setup reste sous le seuil (${scoreLabel(snapshot.score)}/100). ` +
         "Une entrée reste possible avec un risque assumé, mais elle n'est pas confirmée : " +
         "l'app ne propose ni niveau ni volume, ne journalise rien et n'envoie aucune alerte."
       );
@@ -1258,7 +1270,7 @@ function renderScalp() {
   const dirText = snapshot.direction === 'NEUTRE' ? 'PAS DE DIRECTION' : snapshot.direction;
   const dirNote = snapshot.direction === 'NEUTRE'
     ? 'Écart de preuves insuffisant pour trancher.'
-    : `${snapshot.state} · score ${snapshot.score}/100`;
+    : `${snapshot.state} · score ${scoreLabel(snapshot.score)}/100`;
 
   box.innerHTML = `
     <div class="direction ${dirClass}">
@@ -1277,8 +1289,8 @@ function renderScalp() {
     </article>
 
     <article class="card">
-      <h3>SCORE DE CONFIANCE ${snapshot.score}/100</h3>
-      <div class="progress"><i style="width:${snapshot.score}%"></i></div>
+      <h3>SCORE DE CONFIANCE ${scoreLabel(snapshot.score)}/100</h3>
+      <div class="progress"><i style="width:${snapshot.score == null ? 0 : Math.min(100, Math.max(0, snapshot.score))}%"></i></div>
       <p class="muted tiny">Indice de qualité de la configuration. Ce n'est pas une probabilité de gain.</p>
     </article>
 
