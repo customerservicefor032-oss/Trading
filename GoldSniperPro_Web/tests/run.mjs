@@ -573,7 +573,7 @@ function stalledClient() {
 
 section = 'G. integration';
 
-ok(swSrc.includes("const CACHE = 'gsp-v51';"), 'cache gsp-v51');
+ok(swSrc.includes("const CACHE = 'gsp-v52';"), 'cache gsp-v52');
 ok(swSrc.includes("'./js/ui.js'"), 'ui.js dans les assets du SW');
 ok(swSrc.includes("'./tests/'") === false, 'les tests ne sont pas precaches');
 ok(indexHtml.includes('id="freshness"'), 'index: emplacement de l\'age');
@@ -582,7 +582,7 @@ ok(indexHtml.includes('inputmode="decimal"'), 'index: inputmode decimal');
 ok(indexHtml.includes('inputmode="numeric"'), 'index: inputmode numeric');
 ok(!/id="capital"[^>]*type="number"/.test(indexHtml), 'capital n\'est plus type=number');
 ok(!/id="slippage"[^>]*type="number"/.test(indexHtml), 'slippage n\'est plus type=number');
-ok(indexHtml.includes('js/app.js?v=29.5.16'), 'app.js versionne v29.5.16');
+ok(indexHtml.includes('js/app.js?v=29.5.17'), 'app.js versionne v29.5.17');
 ok(stylesCss.includes('font-size: 16px'), 'champs a 16 px');
 ok(/min-height: 44px/.test(stylesCss), 'cibles tactiles 44 px');
 ok(stylesCss.includes('.live[hidden]'), 'badge LIVE masquable');
@@ -1042,6 +1042,112 @@ section = 'M. historique pagine';
     ok(appSrc.includes("'SIGNAL TEST'"), 'O27 notification de test SIGNAL TEST');
     ok(appSrc.includes("document.visibilityState === 'visible'"), 'O28 son seulement au premier plan');
     ok(appSrc.includes('state.lastPrKey === key'), 'O29 une seule alerte par signal');
+  }
+
+  /* ------------------------------ notifications d'etat Pullback + Rejet (P) */
+
+  section = 'P. notifs d etat';
+  {
+    const { PR_STATES } = await load('js/pullback_rejet.js');
+    const { PR_NOTIF_MODES, PR_NOTIF_TAG, createPrNotifState, nextPrNotification, prNotificationText } = await load('js/pr_notify.js');
+
+    const T0 = 1700000000000;
+    let box = createPrNotifState();
+    let count = 0;
+    const step = (state, at, options) => {
+      const decision = nextPrNotification(box, state, at, options);
+      box = decision.next;
+      if (decision.notify) count += 1;
+      return decision;
+    };
+
+    /* P1 : quatre transitions = quatre notifications */
+    count = 0;
+    box = createPrNotifState();
+    step(PR_STATES.MILIEU, T0);
+    step(PR_STATES.PULLBACK, T0 + 1000);
+    step(PR_STATES.REJET, T0 + 2000);
+    step(PR_STATES.SIGNAL_BUY, T0 + 3000);
+    eq(count, 4, 'P1 MILIEU, PULLBACK, REJET, SIGNAL = 4 notifications');
+
+    /* P2 : etat inchange = aucune repetition */
+    const same = step(PR_STATES.SIGNAL_BUY, T0 + 4000);
+    ok(!same.notify, 'P2 etat inchange = 0 notification');
+    eq(count, 4, 'P2 le compteur ne bouge pas');
+    step(PR_STATES.SIGNAL_BUY, T0 + 5000);
+    step(PR_STATES.SIGNAL_BUY, T0 + 6000);
+    eq(count, 4, 'P2 trois passages identiques = toujours 4');
+
+    /* P3 : oscillation MILIEU <-> PULLBACK au-dela de 3 fois = silence */
+    count = 0;
+    box = createPrNotifState();
+    step(PR_STATES.MILIEU, T0);
+    step(PR_STATES.PULLBACK, T0 + 1000);
+    step(PR_STATES.MILIEU, T0 + 2000);
+    step(PR_STATES.PULLBACK, T0 + 3000);
+    const avantSilence = count;
+    const silenced = step(PR_STATES.MILIEU, T0 + 4000);
+    ok(!silenced.notify, 'P3 4e bascule = silence anti-spam');
+    ok(silenced.next.silencedUntil >= T0 + 4000, 'P3 silence programme');
+    ok(avantSilence <= 4, 'P3 les transitions avant silence passent');
+
+    /* P4 : SIGNAL passe toujours, meme pendant le silence */
+    const sig = step(PR_STATES.SIGNAL_SELL, T0 + 5000);
+    ok(sig.notify, 'P4 SIGNAL 4/4 passe pendant le silence');
+
+    /* P5 : mode « signal seulement » */
+    count = 0;
+    box = createPrNotifState();
+    step(PR_STATES.MILIEU, T0, { mode: PR_NOTIF_MODES.SIGNAL });
+    step(PR_STATES.PULLBACK, T0 + 1000, { mode: PR_NOTIF_MODES.SIGNAL });
+    step(PR_STATES.REJET, T0 + 2000, { mode: PR_NOTIF_MODES.SIGNAL });
+    eq(count, 0, 'P5 mode signal : aucun autre etat notifie');
+    step(PR_STATES.SIGNAL_BUY, T0 + 3000, { mode: PR_NOTIF_MODES.SIGNAL });
+    eq(count, 1, 'P5 mode signal : une seule notification');
+
+    /* P6 : textes imposes */
+    const zone = { support: 3583.46, resistance: 3592.08, buy: [3583.46, 3584.96], sell: [3590.58, 3592.08] };
+    const mk = (state, extra = {}) => ({
+      state,
+      direction: 'SELL',
+      checklist: { sensH1: true, zone: false, rejet: false, bos: false },
+      zone,
+      price: 3587.5,
+      m1: 3587.5,
+      reason: 'Prix entre les zones.',
+      levels: { entry: 3591, stopLoss: 3593.5, tp: 3583.46 },
+      ...extra,
+    });
+
+    const tMilieu = prNotificationText(mk(PR_STATES.MILIEU));
+    eq(tMilieu.title, '⚠️ MILIEU : NE PAS ENTRER', 'P6 titre MILIEU');
+    ok(tMilieu.body.includes('zone SELL à 3590.58') && tMilieu.body.includes('checklist 1/4'), 'P6 texte MILIEU');
+    ok(!tMilieu.sound, 'P6 MILIEU silencieux');
+
+    const tPull = prNotificationText(mk(PR_STATES.PULLBACK, { checklist: { sensH1: true, zone: true, rejet: false, bos: false } }));
+    eq(tPull.title, '👀 DANS LA ZONE SELL', 'P6 titre PULLBACK');
+    eq(tPull.body, 'Attendre rejet M1 · checklist 2/4', 'P6 texte PULLBACK');
+    ok(!tPull.sound, 'P6 PULLBACK silencieux');
+
+    const tRejet = prNotificationText(mk(PR_STATES.REJET, { checklist: { sensH1: true, zone: true, rejet: true, bos: false } }));
+    eq(tRejet.title, '🔥 REJET M1', 'P6 titre REJET');
+    eq(tRejet.body, '3/4 · attendre BOS', 'P6 texte REJET');
+
+    const tSignal = prNotificationText(mk(PR_STATES.SIGNAL_SELL, { checklist: { sensH1: true, zone: true, rejet: true, bos: true }, riskAmount: 2.5, riskUnit: '$' }));
+    eq(tSignal.title, '✅ SIGNAL SELL CONFIRMÉ 4/4', 'P6 titre SIGNAL');
+    ok(tSignal.body.includes('Entrée 3591.00') && tSignal.body.includes('SL 3593.50') && tSignal.body.includes('TP 3583.46') && tSignal.body.includes('Risque 2.50 $'), 'P6 texte SIGNAL');
+    ok(tSignal.sound, 'P6 SIGNAL avec son');
+
+    const tRange = prNotificationText(mk(PR_STATES.RANGE_H1));
+    eq(tRange.title, '⛔ RANGE H1 : PAS DE TRADE', 'P6 titre RANGE');
+    ok(tRange.body.length > 0 && !tRange.sound, 'P6 RANGE avec raison et sans son');
+
+    /* P7 : branchement dans l'application */
+    eq(PR_NOTIF_TAG, 'pullback-rejet', 'P7 tag unique pullback-rejet');
+    ok(appSrc.includes('publishPrNotification(state.pr)'), 'P7 notification publiee a chaque calcul');
+    ok(appSrc.includes('data-pr-mode="all"') && appSrc.includes('data-pr-mode="signal"'), 'P7 deux choix de reglage dans la carte');
+    ok(appSrc.includes("state.settings.prNotifMode = PR_NOTIF_MODES.ALL"), 'P7 defaut : tous les etats');
+    ok(appSrc.includes('prNotifMode'), 'P7 reglage memorise avec les autres');
   }
 
 /* -------------------------------------------------------------- resultat */

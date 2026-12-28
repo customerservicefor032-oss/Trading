@@ -3,6 +3,7 @@ import { DerivClient, GOLD_SYMBOL } from './deriv.js';
 import { DEFAULT_SETTINGS, REFUSAL_LABELS, ema, evaluate, fmt, sizePosition } from './engine.js';
 import { detectPullback, pullbackKey } from './pullback.js';
 import { PR_STATES, evaluatePullbackRejet, prAlertKey } from './pullback_rejet.js';
+import { PR_NOTIF_MODES, PR_NOTIF_TAG, createPrNotifState, nextPrNotification, prNotificationText } from './pr_notify.js';
 import { blackoutAt, formatCountdown, stampMada, upcomingEvents } from './news.js';
 import { BREAKEVEN, TRACK_HORIZON, divergenceFor, isMarketClosed, manageSignal, replay, resolveTrade, summarizeTracking } from './stats.js';
 import { SESSIONS, nyDayKey, nyLabel, sessionOf } from './session.js';
@@ -38,6 +39,7 @@ const STORAGE = {
   journal: 'gsp.journal.v2',
   tracking: 'gsp.tracking.v2',
   counters: 'gsp.counters.v2',
+  prNotif: 'gsp.prnotif.v1',
 };
 
 const state = {
@@ -58,6 +60,7 @@ const state = {
   h1: [],
   pr: null,
   lastPrKey: null,
+  prNotif: createPrNotifState(),
   symbols: [],
   decision: null,
   analysis: {},
@@ -153,8 +156,10 @@ function load() {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE.settings) || 'null');
     if (saved) state.settings = { ...state.settings, ...saved };
+    if (!state.settings.prNotifMode) state.settings.prNotifMode = PR_NOTIF_MODES.ALL;
     state.journal = JSON.parse(localStorage.getItem(STORAGE.journal) || '[]');
     state.tracking = JSON.parse(localStorage.getItem(STORAGE.tracking) || '[]');
+    state.prNotif = createPrNotifState(JSON.parse(localStorage.getItem(STORAGE.prNotif) || 'null'));
     const counters = JSON.parse(localStorage.getItem(STORAGE.counters) || 'null');
     if (counters) state.counters = { lastCandle: null, byCode: {}, scoreBuckets: {}, ...counters };
     state.robotMutedDay = JSON.parse(localStorage.getItem('gsp.robot.muted') || 'null');
@@ -202,7 +207,7 @@ function notifBlocker(ctx) {
   return null;
 }
 
-async function showNotification(title, body, tag = 'gsp') {
+async function showNotification(title, body, tag = 'gsp', extra = {}) {
   const ctx = notifContext();
   const blocker = notifBlocker(ctx);
   if (blocker) throw new Error(blocker);
@@ -215,6 +220,7 @@ async function showNotification(title, body, tag = 'gsp') {
     badge: 'icons/icon-192.png',
     vibrate: [140, 70, 140],
     data: { url: './' },
+    ...extra,
   };
 
   if (ctx.hasSw) {
@@ -817,6 +823,7 @@ function prCard() {
       ${validity}
       <p class="muted tiny">${r.reason}</p>
       <p class="tiny" style="margin-top:6px">Source Deriv, vérifier prix sur MT5 avant entrée. Écart Deriv/MT5 possible.</p>
+      ${prNotifModeBar()}
       ${notifButton()}
     </article>`;
 }
@@ -848,6 +855,44 @@ async function testPrNotification() {
     toast(error.message, 'bad');
   }
   render();
+}
+
+
+/** Une notification par transition d'etat, meme tag, silence anti-spam. */
+function publishPrNotification(result) {
+  if (!result) return;
+  const decision = nextPrNotification(state.prNotif, result.state, Date.now(), {
+    mode: state.settings.prNotifMode || PR_NOTIF_MODES.ALL,
+  });
+  state.prNotif = decision.next;
+  persist(STORAGE.prNotif, state.prNotif);
+  if (!decision.notify) return;
+  if (!state.settings.notif) return;
+
+  let riskAmount = null;
+  let riskUnit = '$';
+  if (result.levels) {
+    const risk = riskFor001(result);
+    riskAmount = risk.amount;
+    riskUnit = risk.unit;
+  }
+  const text = prNotificationText({ ...result, riskAmount, riskUnit });
+  showNotification(text.title, text.body, PR_NOTIF_TAG, {
+    silent: !text.sound,
+    vibrate: text.sound ? [140, 70, 140] : [],
+  }).catch((error) => {
+    state.notifError = error.message;
+  });
+  if (text.sound && document.visibilityState === 'visible') beep('signal');
+}
+
+function prNotifModeBar() {
+  const mode = state.settings.prNotifMode || PR_NOTIF_MODES.ALL;
+  return `
+    <div class="row-buttons" id="pr-mode-bar">
+      <button class="${mode === 'all' ? 'primary' : 'ghost'}" data-pr-mode="all">Notif : Tous les états</button>
+      <button class="${mode === 'signal' ? 'primary' : 'ghost'}" data-pr-mode="signal">Notif : Signal 4/4 seulement</button>
+    </div>`;
 }
 
 function handlePullbackRejet(result) {
@@ -898,15 +943,8 @@ function handlePullbackRejet(result) {
      suivi existant mesure un resultat au lieu de lire un niveau absent. */
   trackStart({ ...added, tp2: entry.tp1, tp3: entry.tp1 });
 
-  const title = `SIGNAL ${result.direction} — PULLBACK + REJET`;
   const body = `Entrée ${nf(result.levels.entry)} · SL ${nf(result.levels.stopLoss)} · TP ${nf(result.levels.tp)} · ${nf(result.levels.ratio)} R · risque ${nf(risk.amount)} ${risk.unit} pour 0,01 lot`;
-  if (document.visibilityState === 'visible') beep('signal');
-  toast(`${title} — ${body}`, result.direction === 'BUY' ? 'ok' : 'bad');
-  if (state.settings.notif) {
-    showNotification(title, body, `gsp-pr-${key}`).catch((error) => {
-      state.notifError = error.message;
-    });
-  }
+  toast(`SIGNAL ${result.direction} — PULLBACK + REJET — ${body}`, result.direction === 'BUY' ? 'ok' : 'bad');
 }
 
 function recompute() {
@@ -934,6 +972,7 @@ function recompute() {
   const mid = state.quote ? (state.quote.bid + state.quote.ask) / 2 : null;
   state.pr = evaluatePullbackRejet({ h1: state.h1, m15: state.m15, m1: state.m1, price: mid });
   handlePullbackRejet(state.pr);
+  publishPrNotification(state.pr);
 
   for (const modeKey of Object.keys(MODES)) {
     const prepared = prepareInputs(modeKey, state.m5, state.m15, nowSeconds);
@@ -2630,6 +2669,14 @@ function wire() {
   el('start').addEventListener('click', startWatch);
   el('stop').addEventListener('click', stopWatch);
   document.addEventListener('click', (event) => {
+    const modeButton = event.target.closest && event.target.closest('[data-pr-mode]');
+    if (modeButton) {
+      state.settings.prNotifMode = modeButton.dataset.prMode === 'signal' ? PR_NOTIF_MODES.SIGNAL : PR_NOTIF_MODES.ALL;
+      persist(STORAGE.settings, state.settings);
+      toast(`Notifications : ${state.settings.prNotifMode === 'signal' ? 'signal 4/4 seulement' : 'tous les états'}.`, 'ok');
+      render();
+      return;
+    }
     const button = event.target.closest && event.target.closest('#pr-notif-on, #pr-notif-test');
     if (!button) return;
     if (button.id === 'pr-notif-on') enableNotifications();
