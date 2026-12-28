@@ -573,7 +573,7 @@ function stalledClient() {
 
 section = 'G. integration';
 
-ok(swSrc.includes("const CACHE = 'gsp-v54';"), 'cache gsp-v54');
+ok(swSrc.includes("const CACHE = 'gsp-v55';"), 'cache gsp-v55');
 ok(swSrc.includes("'./js/ui.js'"), 'ui.js dans les assets du SW');
 ok(swSrc.includes("'./tests/'") === false, 'les tests ne sont pas precaches');
 ok(indexHtml.includes('id="freshness"'), 'index: emplacement de l\'age');
@@ -582,7 +582,7 @@ ok(indexHtml.includes('inputmode="decimal"'), 'index: inputmode decimal');
 ok(indexHtml.includes('inputmode="numeric"'), 'index: inputmode numeric');
 ok(!/id="capital"[^>]*type="number"/.test(indexHtml), 'capital n\'est plus type=number');
 ok(!/id="slippage"[^>]*type="number"/.test(indexHtml), 'slippage n\'est plus type=number');
-ok(indexHtml.includes('js/app.js?v=29.5.19'), 'app.js versionne v29.5.19');
+ok(indexHtml.includes('js/app.js?v=29.5.20'), 'app.js versionne v29.5.20');
 ok(stylesCss.includes('font-size: 16px'), 'champs a 16 px');
 ok(/min-height: 44px/.test(stylesCss), 'cibles tactiles 44 px');
 ok(stylesCss.includes('.live[hidden]'), 'badge LIVE masquable');
@@ -1354,6 +1354,57 @@ section = 'M. historique pagine';
     ok(analysisSrc.includes('h4Direct'), 'T4 H4 direct prefere a l agregation');
     ok(analysisSrc.includes('prepareInputs(modeKey, m5, m15, nowEpochSeconds, h4 = null)'), 'T5 H4 passe a prepareInputs');
     ok(read('js/app.js').includes('prepareInputs(modeKey, state.m5, state.m15, nowSeconds, state.h4)'), 'T6 contexte H4 branche dans le calcul');
+  }
+
+  /* ------------------------- correctif v29.5.20 : range, expiration, journal (U) */
+
+  section = 'U. correctif tp et expiration';
+  {
+    const { createScalpNotifState, nextScalpNotification, scalpNotificationText } = await load('js/scalp_notify.js');
+    const T0 = 1700000000000;
+
+    /* TP milieu par defaut, bord en TP2 seulement */
+    const levels = { entry: 3600, stopLoss: 3602.5, tp1: 3590 };
+    const rangeText = scalpNotificationText({ event: 'range_signal', direction: 'SELL', levels: { entry: 3596, stopLoss: 3598.5, tp1: 3592, tp2: 3584 } });
+    ok(rangeText.body.includes('TP1 milieu 3592.00'), 'U1 le milieu est le TP1');
+    ok(rangeText.body.includes('TP2 bord 3584.00'), 'U2 le bord oppose passe en TP2');
+    ok(!rangeText.body.includes('TP milieu'), 'U3 plus de « TP milieu » comme objectif principal');
+
+    /* expiration sur prix : 50 % du chemin entree -> TP1 */
+    let box = createScalpNotifState();
+    box = nextScalpNotification(box, { kind: 'confirme', direction: 'SELL', triggerEpoch: 1, levels, price: 3600 }, T0, {}).next;
+    const moitie = nextScalpNotification(box, { kind: 'rien', price: 3595 }, T0 + 30000, {});
+    ok(moitie.notify && moitie.event === 'expire' && moitie.why === 'prix', 'U4 50 % du chemin = signal expire');
+
+    /* pas d'expiration avant la moitie */
+    let box2 = createScalpNotifState();
+    box2 = nextScalpNotification(box2, { kind: 'confirme', direction: 'SELL', triggerEpoch: 1, levels, price: 3600 }, T0, {}).next;
+    const presque = nextScalpNotification(box2, { kind: 'rien', price: 3595.2 }, T0 + 30000, {});
+    ok(!presque.notify, 'U5 49 % du chemin : pas encore expire');
+
+    /* expiration si le stop est touche */
+    let box3 = createScalpNotifState();
+    box3 = nextScalpNotification(box3, { kind: 'confirme', direction: 'SELL', triggerEpoch: 1, levels, price: 3600 }, T0, {}).next;
+    const stop = nextScalpNotification(box3, { kind: 'rien', price: 3602.5 }, T0 + 30000, {});
+    ok(stop.notify && stop.why === 'prix', 'U6 stop touche = signal expire');
+
+    /* une seule fois */
+    const apres = nextScalpNotification(stop.next, { kind: 'rien', price: 3580 }, T0 + 60000, {});
+    ok(!apres.notify, 'U7 expiration sur prix notifiee une seule fois');
+
+    const textePrix = scalpNotificationText({ event: 'expire', why: 'prix' });
+    eq(textePrix.title, '⏰ SIGNAL EXPIRÉ, prix déjà parti', 'U8 texte prix deja parti');
+    const texteTemps = scalpNotificationText({ event: 'expire', why: 'temps' });
+    eq(texteTemps.title, '⏰ SIGNAL EXPIRÉ', 'U9 texte expiration par le temps');
+
+    /* journal : regime et mode separes */
+    ok(appSrc.includes("mode: 'CONFIRMÉ'"), 'U10 signaux journalises en mode CONFIRME');
+    ok(appSrc.includes("regime: Number.isFinite(state.adxM15) ? (state.adxM15 < 20 ? 'RANGE' : 'TENDANCE')"), 'U11 regime ecrit dans le journal');
+    ok(appSrc.includes("mode: 'OMBRE 65-69',\n    regime: view.regime"), 'U12 ombre avec regime');
+    ok(appSrc.includes('Par stratégie'), 'U13 resume par strategie dans le journal');
+    ok(appSrc.includes("${entry.regime || 'RÉGIME ?'} · ${entry.mode || '—'}"), 'U14 regroupement regime + mode');
+    ok(appSrc.includes('regime: entry.regime ??'), 'U15 regime exporte avec le journal');
+    ok(appSrc.includes('function journalRangeSignal'), 'U16 rejets en range journalises');
   }
 
 /* -------------------------------------------------------------- resultat */

@@ -384,7 +384,9 @@ function buildJournalEntry(snapshot, eligible, rejectReason) {
     id: `${snapshot.direction}|${snapshot.triggerCandleEpoch}`,
     at: now(),
     trigger: snapshot.triggerCandleEpoch,
-    mode: snapshot.mode.label,
+    mode: 'CONFIRMÉ',
+    engineMode: snapshot.mode.label,
+    regime: Number.isFinite(state.adxM15) ? (state.adxM15 < 20 ? 'RANGE' : 'TENDANCE') : 'RÉGIME ?',
     direction: snapshot.direction,
     state: snapshot.state,
     score: snapshot.score,
@@ -1042,6 +1044,7 @@ function journalShadow(view) {
     at: now(),
     trigger: snap.lastCandleEpoch,
     mode: 'OMBRE 65-69',
+    regime: view.regime || 'RÉGIME ?',
     direction: view.direction,
     state: 'OMBRE',
     score: view.score,
@@ -1071,14 +1074,55 @@ function journalShadow(view) {
   trackStart(entry);
 }
 
+function journalRangeSignal(view) {
+  if (!view || view.kind !== 'range_signal' || !view.levels) return;
+  const l = view.levels;
+  const id = `RANGE|${view.direction}|${view.triggerEpoch}`;
+  if (state.journal.some((e) => e.id === id)) return;
+  const entry = {
+    id,
+    at: now(),
+    trigger: view.triggerEpoch,
+    mode: 'CONFIRMÉ',
+    regime: 'RANGE',
+    direction: view.direction,
+    state: 'SIGNAL',
+    score: view.score,
+    scoreV2: view.scoreV2,
+    factors: [],
+    entry: l.entry,
+    stop: l.stopLoss,
+    tp1: l.tp1,
+    tp2: l.tp2,
+    tp3: l.tp2,
+    adx: view.adx ?? null,
+    rsi: null,
+    atr: null,
+    spread: state.quote ? state.quote.spread : null,
+    lot: null,
+    riskUsd: null,
+    riskPct: null,
+    capital: null,
+    capitalReal: null,
+    unit: null,
+    accountType: null,
+    contractSize: null,
+    alertEligible: true,
+    alertRejectReason: '',
+  };
+  addJournal(entry);
+  trackStart(entry);
+}
+
 function updateScalpState(adxM15) {
   const view = scalpView(adxM15);
   state.scalp = view;
   journalShadow(view);
+  journalRangeSignal(view);
 
   const decision = nextScalpNotification(
     state.scalpNotif,
-    { kind: view.kind, direction: view.direction, triggerEpoch: view.triggerEpoch },
+    { kind: view.kind, direction: view.direction, triggerEpoch: view.triggerEpoch, price: view.price, levels: view.levels },
     Date.now(),
     { mode: state.settings.scalpNotifMode || SCALP_MODES.ALL },
   );
@@ -1087,7 +1131,7 @@ function updateScalpState(adxM15) {
   if (!decision.notify) return;
   if (!state.settings.notif) return;
 
-  const payload = { ...view, event: decision.event };
+  const payload = { ...view, event: decision.event, why: decision.why };
   if (decision.event === 'invalide') payload.direction = state.scalpNotif.lastDirection || view.direction;
   if (decision.event === 'expire') payload.direction = view.direction;
   const text = scalpNotificationText(payload);
@@ -1178,6 +1222,7 @@ function recompute() {
   state.m15Atr = m15AtrSeries[m15AtrSeries.length - 1];
   const adxM15Series = adx(state.m15, 14).adx;
   const adxM15 = adxM15Series[adxM15Series.length - 1];
+  state.adxM15 = adxM15;
   state.range = evaluateRangeRejet({ m5: state.m5, m15: state.m15, adxM15, price: mid });
   updateScalpState(adxM15);
   publishPrNotification(state.pr);
@@ -2369,10 +2414,25 @@ function renderJournalStats() {
   /* Le risque journalisé est en dollars réels : le pourcentage doit l'être aussi. */
   const capitalReal = state.settings.accountType === 'cent' ? state.settings.capital / 100 : state.settings.capital;
   const { all, alertable } = summarizeTracking(state.tracking, { capital: capitalReal });
+  /* Chaque strategie se lit seule : regime et mode, jamais melanges. */
+  const groups = new Map();
+  for (const entry of state.journal) {
+    const key = `${entry.regime || 'RÉGIME ?'} · ${entry.mode || '—'}`;
+    if (!groups.has(key)) groups.set(key, new Set());
+    groups.get(key).add(entry.id);
+  }
+  const perStrategy = [...groups.entries()]
+    .map(([key, ids]) => {
+      const tracked = state.tracking.filter((t) => ids.has(t.id));
+      const group = summarizeTracking(tracked, { capital: capitalReal });
+      return `<h4>${key}</h4>${statsRows(group.all)}`;
+    })
+    .join('') || '<p class="muted small">Aucune entrée classée pour le moment.</p>';
   box.innerHTML = `
     ${row('Entrées journalisées', `${state.journal.length}`)}
     ${row('Trades résolus', `${all.resolved} / 50`)}
     ${row('Signaux en cours', `${all.open}`)}
+    <h4>Par stratégie</h4>${perStrategy}
     <h4>Tous les signaux</h4>${statsRows(all)}
     <h4>Seulement les alertes envoyées</h4>${statsRows(alertable)}`;
 }
@@ -2403,6 +2463,7 @@ function journalRows() {
       at: iso(entry.at),
       trigger: iso(entry.trigger),
       mode: entry.mode,
+      regime: entry.regime ?? '',
       direction: entry.direction,
       score: entry.score,
       scoreV2: entry.scoreV2 ?? '',

@@ -28,6 +28,9 @@ export const createScalpNotifState = (saved = null) => ({
   lastPotential: saved?.lastPotential ?? null,
   lastConfirmedKey: saved?.lastConfirmedKey ?? null,
   confirmedAt: saved?.confirmedAt ?? 0,
+  confirmedEntry: saved?.confirmedEntry ?? null,
+  confirmedStop: saved?.confirmedStop ?? null,
+  confirmedTp1: saved?.confirmedTp1 ?? null,
   expiredKey: saved?.expiredKey ?? null,
   lastRangeKey: saved?.lastRangeKey ?? null,
   flips: Array.isArray(saved?.flips) ? saved.flips : [],
@@ -64,12 +67,14 @@ export function scalpNotificationText(view) {
     };
   }
   if (view.event === 'expire') {
-    return { title: '⏰ SIGNAL EXPIRÉ', body: 'Ne pas chasser le prix.', sound: false };
+    return view.why === 'prix'
+      ? { title: '⏰ SIGNAL EXPIRÉ, prix déjà parti', body: 'Ne pas chasser le prix.', sound: false }
+      : { title: '⏰ SIGNAL EXPIRÉ', body: 'Ne pas chasser le prix.', sound: false };
   }
   if (view.event === 'range_signal') {
     return {
       title: `✅ REJET ${side} EN RANGE`,
-      body: `Entrée ${usd(l.entry)} · SL ${usd(l.stopLoss)} · TP milieu ${usd(l.tp1)} · TP bord ${usd(l.tp2)}`,
+      body: `Entrée ${usd(l.entry)} · SL ${usd(l.stopLoss)} · TP1 milieu ${usd(l.tp1)} · TP2 bord ${usd(l.tp2)}`,
       sound: false,
     };
   }
@@ -89,20 +94,31 @@ export function nextScalpNotification(prev, view, nowMs, options = {}) {
   const mode = options.mode === SCALP_MODES.CONFIRM ? SCALP_MODES.CONFIRM : SCALP_MODES.ALL;
   const limits = { ...SCALP_NOTIF_LIMITS, ...(options.limits || {}) };
   const next = { ...prev, flips: (prev.flips || []).filter((t) => nowMs - t <= limits.windowMs) };
-  const finish = (event, reason) => {
+  const finish = (event, reason, why = null) => {
     next.lastKind = view.kind;
     next.lastDirection = view.direction || null;
-    return { notify: Boolean(event), event: event || null, next, reason };
+    return { notify: Boolean(event), event: event || null, next, reason, why };
   };
 
-  /* EXPIRÉ : un confirmé devenu caduc après 3 bougies M5, ou remplacé. */
+  /* EXPIRÉ : prix déjà parti, plus de 3 bougies M5, ou signal remplacé. */
   if (prev.confirmedAt && prev.lastConfirmedKey && prev.expiredKey !== prev.lastConfirmedKey) {
+    const buy = prev.confirmedDirection === 'BUY';
+    const price = Number.isFinite(view.price) ? view.price : null;
+    let moved = false;
+    if (price !== null && Number.isFinite(prev.confirmedEntry) && Number.isFinite(prev.confirmedStop) && Number.isFinite(prev.confirmedTp1)) {
+      const hitStop = buy ? price <= prev.confirmedStop : price >= prev.confirmedStop;
+      const distance = Math.abs(prev.confirmedTp1 - prev.confirmedEntry);
+      const progress = distance > 0
+        ? (buy ? price - prev.confirmedEntry : prev.confirmedEntry - price) / distance
+        : 0;
+      moved = hitStop || progress >= 0.5;
+    }
     const stale = nowMs - prev.confirmedAt >= limits.expireMs;
     const replaced = view.kind === 'confirme' && `${view.direction}|${view.triggerEpoch}` !== prev.lastConfirmedKey;
-    if (stale || replaced) {
+    if (moved || stale || replaced) {
       next.expiredKey = prev.lastConfirmedKey;
       next.confirmedAt = 0;
-      return finish('expire', 'confirmé expiré');
+      return finish('expire', moved ? 'prix déjà parti' : 'confirmé expiré', moved ? 'prix' : 'temps');
     }
   }
 
@@ -124,6 +140,11 @@ export function nextScalpNotification(prev, view, nowMs, options = {}) {
     if (key !== prev.lastConfirmedKey) {
       next.lastConfirmedKey = key;
       next.confirmedAt = nowMs;
+      const l = view.levels || {};
+      next.confirmedDirection = view.direction || null;
+      next.confirmedEntry = Number.isFinite(l.entry) ? l.entry : null;
+      next.confirmedStop = Number.isFinite(l.stopLoss) ? l.stopLoss : null;
+      next.confirmedTp1 = Number.isFinite(l.tp1) ? l.tp1 : null;
       return finish('confirme', 'signal confirmé');
     }
     return finish(null, 'confirmé déjà notifié');
