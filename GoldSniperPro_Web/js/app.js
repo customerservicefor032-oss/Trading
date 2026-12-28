@@ -564,7 +564,6 @@ function alertOn(snapshot) {
   const sameSideAt = (state.lastAlertAt && state.lastAlertAt[snapshot.direction]) || 0;
   if (now() - sameSideAt < CONFIRM_ALERT_COOLDOWN_MS) return;
   state.lastAlertKey = key;
-  state.lastAlertAt = { ...(state.lastAlertAt || {}), [snapshot.direction]: now() };
 
   const news = blackoutAt(now(), state.settings.newsWindow ?? 30);
   const blocked = dailyBlocked();
@@ -607,6 +606,10 @@ function alertOn(snapshot) {
     };
     return;
   }
+
+  /* Le delai ne court qu'a partir d'une alerte reellement envoyee : un refus
+     (annonce, position ouverte, session) ne doit pas bloquer les 30 min suivantes. */
+  state.lastAlertAt = { ...(state.lastAlertAt || {}), [snapshot.direction]: now() };
 
   const alert = buildAlert(snapshot);
   state.lastAlert = { title: alert.title, body: alert.body, at: now(), direction: alert.direction };
@@ -1107,6 +1110,12 @@ function renderSignals() {
 }
 
 function renderScalp() {
+  /* Un signal confirme peut ne pas partir : annonce, position deja ouverte,
+     session, note trop basse, alertes coupees. On l'affiche au lieu de le taire. */
+  const skipped = state.lastSkipped;
+  const skippedHtml = skipped
+    ? `<p class="muted tiny" style="margin-top:8px">Dernier signal non envoyé : ${skipped.title} · ${skipped.reason} · il y a ${Math.max(1, Math.round((now() - skipped.at) / 60000))} min</p>`
+    : '';
   const snapshot = state.analysis[state.mode];
   const box = el('scalp');
   if (!snapshot) {
@@ -1290,6 +1299,7 @@ function renderScalp() {
       <p class="small" style="margin:8px 0 10px">${stateText}</p>
       <div class="kv">${dirRows.join('')}</div>
       <ul class="reasons">${snapshot.reasons.map((r) => `<li>${r}</li>`).join('')}</ul>
+      ${skippedHtml}
     </article>
 
     <article class="card">
