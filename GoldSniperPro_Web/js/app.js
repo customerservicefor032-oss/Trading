@@ -1,6 +1,7 @@
 import { trailingStop } from './trailing.js';
 import { DerivClient, GOLD_SYMBOL } from './deriv.js';
 import { DEFAULT_SETTINGS, REFUSAL_LABELS, ema, evaluate, fmt } from './engine.js';
+import { detectPullback, pullbackKey } from './pullback.js';
 import { blackoutAt, formatCountdown, stampMada, upcomingEvents } from './news.js';
 import { BREAKEVEN, TRACK_HORIZON, divergenceFor, isMarketClosed, manageSignal, replay, resolveTrade, summarizeTracking } from './stats.js';
 import { SESSIONS, nyDayKey, nyLabel, sessionOf } from './session.js';
@@ -725,6 +726,39 @@ function countRefusal(decision, nowSeconds) {
   persist(STORAGE.counters, state.counters);
 }
 
+function pullbackCard() {
+  const setup = state.pullback;
+  if (!setup) return '';
+  const side = setup.direction === 'BUY' ? 'ok' : 'bad';
+  return `
+    <article class="card">
+      <div class="card-head"><h3>SETUP PULLBACK M5</h3><span class="badge ${side}">${setup.direction}</span></div>
+      <p class="muted tiny">${setup.reason} Déclenchement il y a ${setup.ageCandles} bougie(s).</p>
+      <div class="levels">
+        <div class="row"><span>Entrée</span><span>${nf(setup.entry)}</span></div>
+        <div class="row"><span>Stop</span><span>${nf(setup.stopLoss)}</span></div>
+        <div class="row"><span>TP1 (1,5 R)</span><span>${nf(setup.tp1)}</span></div>
+        <div class="row"><span>TP2 (3 R)</span><span>${nf(setup.tp2)}</span></div>
+        <div class="row"><span>ATR M5</span><span>${nf(setup.atr)} USD</span></div>
+      </div>
+      <p class="muted tiny" style="margin-top:8px">Setup mesuré à part du moteur : 44 % de réussite pour 1,5 R sur 37 signaux. Pas encore journalisé.</p>
+    </article>`;
+}
+
+function alertPullback(setup) {
+  if (!setup || !state.settings.notif) return;
+  if (state.decision && state.decision.type === 'signal') return;
+  const key = pullbackKey(setup);
+  if (!key || state.lastPullbackKey === key) return;
+  state.lastPullbackKey = key;
+  const title = `PULLBACK ${setup.direction} M5`;
+  const body = `Entrée ${nf(setup.entry)} · SL ${nf(setup.stopLoss)} · TP1 ${nf(setup.tp1)} · TP2 ${nf(setup.tp2)}`;
+  toast(`${title} — ${body}`, setup.direction === 'BUY' ? 'ok' : 'bad');
+  showNotification(title, body, `gsp-pb-${key}`).catch((error) => {
+    state.notifError = error.message;
+  });
+}
+
 function recompute() {
   const nowSeconds = now();
   const quoteAge = state.quote ? nowSeconds - state.quote.epochSeconds : null;
@@ -743,6 +777,9 @@ function recompute() {
       accountType: state.settings.accountType,
     },
   });
+
+  state.pullback = detectPullback({ m5: state.m5 });
+  alertPullback(state.pullback);
 
   for (const modeKey of Object.keys(MODES)) {
     const prepared = prepareInputs(modeKey, state.m5, state.m15, nowSeconds);
@@ -1067,7 +1104,8 @@ function renderSignals() {
           <div class="row"><span>Risque par trade</span><span>${nf(state.settings.risk, 1)} % = ${nf(budget, 2)} ${state.settings.accountType === 'cent' ? 'cent' : 'USD'}</span></div>
         </div>
         <p class="muted tiny" style="margin-top:6px">Budget prêt pour le prochain signal confirmé.</p>
-      </article>`;
+      </article>
+      ${pullbackCard()}`;
     return;
   }
   const s = decision.signal;
