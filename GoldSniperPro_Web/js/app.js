@@ -1025,10 +1025,14 @@ function renderDecision() {
     scalp && scalp.potentialTier === 'risky'
       ? 'Potentiel · entrée possible mais risquée'
       : 'Potentiel · ne pas entrer';
+  /* Un seul moteur : la note et les niveaux viennent du M5, quelle que soit la
+     lecture affichee. On le dit plutot que de laisser croire a deux notes. */
+  const lectureM15 = Boolean(scalp && scalp.mode && scalp.mode.entryLabel !== 'M5');
+  const noteOrigine = lectureM15 ? ' · note moteur M5' : '';
   const dirLine = showDir
     ? `<div class="direction ${scalp.direction === 'BUY' ? 'buy' : 'sell'}" style="margin:10px 0 0">
          <strong>${scalp.direction}${potential ? ' potentiel' : ''}</strong>
-         <span>${potential ? potentialLabel : 'Confirmé'} · score ${scoreLabel(scalp.score)}/100</span>
+         <span>${potential ? potentialLabel : 'Confirmé'} · score ${scoreLabel(scalp.score)}/100${noteOrigine}</span>
        </div>`
     : '';
   box.innerHTML = `
@@ -1282,7 +1286,7 @@ function renderScalp() {
         <h3>ANALYSE DIRECTIONNELLE ${snapshot.mode.entryLabel}</h3>
         <span class="badge ${badge[1]}">${badge[0]}</span>
       </div>
-      <p class="muted tiny">Entrée ${snapshot.mode.entryLabel} · Confirmation ${snapshot.mode.confirmLabel} · Contexte ${snapshot.mode.contextLabel}</p>
+      <p class="muted tiny">Entrée ${snapshot.mode.entryLabel} · Confirmation ${snapshot.mode.confirmLabel} · Contexte ${snapshot.mode.contextLabel}${snapshot.mode.entryLabel === 'M5' ? '' : ' · note et niveaux : moteur M5'}</p>
       <p class="small" style="margin:8px 0 10px">${stateText}</p>
       <div class="kv">${dirRows.join('')}</div>
       <ul class="reasons">${snapshot.reasons.map((r) => `<li>${r}</li>`).join('')}</ul>
@@ -1291,11 +1295,11 @@ function renderScalp() {
     <article class="card">
       <h3>SCORE DE CONFIANCE ${scoreLabel(snapshot.score)}/100</h3>
       <div class="progress"><i style="width:${snapshot.score == null ? 0 : Math.min(100, Math.max(0, snapshot.score))}%"></i></div>
-      <p class="muted tiny">Indice de qualité de la configuration. Ce n'est pas une probabilité de gain.</p>
+      <p class="muted tiny">Indice de qualité de la configuration, calculé par le moteur M5. La lecture ${snapshot.mode.entryLabel} affiche la même note : ce n'est pas une seconde mesure. Ce n'est pas une probabilité de gain.</p>
     </article>
 
     <article class="card">
-      <h3>SIGNAL D'ENTRÉE</h3>
+      <h3>SIGNAL D'ENTRÉE${snapshot.mode.entryLabel === 'M5' ? '' : ' · MOTEUR M5'}</h3>
       <div class="levels">${levelsHtml}</div>
       ${levels?.message ? `<p class="muted tiny" style="margin-top:8px">${levels.message}</p>` : ''}
     </article>

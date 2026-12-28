@@ -362,6 +362,8 @@ ok(stylesCss.includes('.journal-tools .link.danger'), 'style de separation de Vi
 ok(indexHtml.includes('Safari a un journal séparé'), 'avertissement journal present');
 ok(appSrc.includes("row('Entrées journalisées'"), 'compteur entrees journalisees');
 ok(appSrc.includes("row('Trades résolus'"), 'compteur trades resolus');
+ok(appSrc.includes("const noteOrigine = lectureM15 ? ' · note moteur M5' : '';"), 'origine de la note affichee');
+ok(appSrc.includes("' · note et niveaux : moteur M5'"), 'origine des niveaux affichee');
 
 /* ================================================ F. journal : regression */
 
@@ -567,7 +569,7 @@ function stalledClient() {
 
 section = 'G. integration';
 
-ok(swSrc.includes("const CACHE = 'gsp-v46';"), 'cache gsp-v46');
+ok(swSrc.includes("const CACHE = 'gsp-v47';"), 'cache gsp-v47');
 ok(swSrc.includes("'./js/ui.js'"), 'ui.js dans les assets du SW');
 ok(swSrc.includes("'./tests/'") === false, 'les tests ne sont pas precaches');
 ok(indexHtml.includes('id="freshness"'), 'index: emplacement de l\'age');
@@ -576,7 +578,7 @@ ok(indexHtml.includes('inputmode="decimal"'), 'index: inputmode decimal');
 ok(indexHtml.includes('inputmode="numeric"'), 'index: inputmode numeric');
 ok(!/id="capital"[^>]*type="number"/.test(indexHtml), 'capital n\'est plus type=number');
 ok(!/id="slippage"[^>]*type="number"/.test(indexHtml), 'slippage n\'est plus type=number');
-ok(indexHtml.includes('js/app.js?v=29.5.11'), 'app.js versionne v29.5.11');
+ok(indexHtml.includes('js/app.js?v=29.5.12'), 'app.js versionne v29.5.12');
 ok(stylesCss.includes('font-size: 16px'), 'champs a 16 px');
 ok(/min-height: 44px/.test(stylesCss), 'cibles tactiles 44 px');
 ok(stylesCss.includes('.live[hidden]'), 'badge LIVE masquable');
