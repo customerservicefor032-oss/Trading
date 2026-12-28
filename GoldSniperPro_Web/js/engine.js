@@ -387,7 +387,9 @@ function scoreBreakdown(direction, atrValue, m15Atr, e, settings) {
   const trendSeparation = (sign * (e.emaSlow - e.emaTrend)) / Math.max(atrValue * 1.5, 1e-9);
   const m15Reference = (m15Atr ?? atrValue) * 0.75;
   const m15Separation = (sign * (e.m15Fast - e.m15Slow)) / Math.max(m15Reference, 1e-9);
-  const macdRatio = Math.abs(e.macdHist) / Math.max(atrValue * 0.5, 1e-9);
+  /* Sens du momentum : l'histogramme ne doit crediter que le cote qu'il pousse.
+     En valeur absolue, BUY et SELL empilaient les 20 points, meme contre le sens. */
+  const macdRatio = Math.max(0, sign * e.macdHist) / Math.max(atrValue * 0.5, 1e-9);
   const [rsiMin, rsiMax] = direction === 'BUY'
     ? [settings.rsiBuyMin, settings.rsiBuyMax]
     : [settings.rsiSellMin, settings.rsiSellMax];
@@ -413,9 +415,13 @@ function scoreBreakdown(direction, atrValue, m15Atr, e, settings) {
   if (adxPenalty > 0) {
     components.push({ label: `ADX faible (${fmt(e.adx)})`, points: -adxPenalty, maxPoints: 0 });
   }
+  /* Le sens doit etre porte par la tendance rapide, pas seulement par la lente :
+     une vente au milieu d'un rebond plafonne a 60 et ne se confirme pas. */
+  const fastAgrees = sign * (e.emaFast - e.emaSlow) > 0;
+  if (!fastAgrees) components.push({ label: 'Tendance rapide contraire', points: 0, maxPoints: 0 });
   const total = Math.min(
     Math.max(components.reduce((s, c) => s + c.points, 0), 0),
-    100,
+    fastAgrees ? 100 : 60,
   );
   return { total, components, adxPenalty };
 }

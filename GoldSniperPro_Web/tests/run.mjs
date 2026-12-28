@@ -366,6 +366,8 @@ ok(appSrc.includes("const noteOrigine = lectureM15 ? ' · note moteur M5' : '';"
 ok(appSrc.includes("' · note et niveaux : moteur M5'"), 'origine des niveaux affichee');
 ok(appSrc.indexOf('state.lastAlertAt = {') > appSrc.indexOf('if (!eligible) {'), 'delai consomme seulement si l alerte part');
 ok(appSrc.includes('Dernier signal non envoyé'), 'motif du signal non envoye affiche');
+ok(read('js/engine.js').includes('Math.max(0, sign * e.macdHist)'), 'MACD credite seulement le sens de l histogramme');
+ok(read('js/engine.js').includes('fastAgrees ? 100 : 60'), 'note plafonnee si la tendance rapide contredit');
 
 /* ================================================ F. journal : regression */
 
@@ -571,7 +573,7 @@ function stalledClient() {
 
 section = 'G. integration';
 
-ok(swSrc.includes("const CACHE = 'gsp-v48';"), 'cache gsp-v48');
+ok(swSrc.includes("const CACHE = 'gsp-v49';"), 'cache gsp-v49');
 ok(swSrc.includes("'./js/ui.js'"), 'ui.js dans les assets du SW');
 ok(swSrc.includes("'./tests/'") === false, 'les tests ne sont pas precaches');
 ok(indexHtml.includes('id="freshness"'), 'index: emplacement de l\'age');
@@ -580,7 +582,7 @@ ok(indexHtml.includes('inputmode="decimal"'), 'index: inputmode decimal');
 ok(indexHtml.includes('inputmode="numeric"'), 'index: inputmode numeric');
 ok(!/id="capital"[^>]*type="number"/.test(indexHtml), 'capital n\'est plus type=number');
 ok(!/id="slippage"[^>]*type="number"/.test(indexHtml), 'slippage n\'est plus type=number');
-ok(indexHtml.includes('js/app.js?v=29.5.13'), 'app.js versionne v29.5.13');
+ok(indexHtml.includes('js/app.js?v=29.5.14'), 'app.js versionne v29.5.14');
 ok(stylesCss.includes('font-size: 16px'), 'champs a 16 px');
 ok(/min-height: 44px/.test(stylesCss), 'cibles tactiles 44 px');
 ok(stylesCss.includes('.live[hidden]'), 'badge LIVE masquable');
