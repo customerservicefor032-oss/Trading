@@ -573,7 +573,7 @@ function stalledClient() {
 
 section = 'G. integration';
 
-ok(swSrc.includes("const CACHE = 'gsp-v53';"), 'cache gsp-v53');
+ok(swSrc.includes("const CACHE = 'gsp-v54';"), 'cache gsp-v54');
 ok(swSrc.includes("'./js/ui.js'"), 'ui.js dans les assets du SW');
 ok(swSrc.includes("'./tests/'") === false, 'les tests ne sont pas precaches');
 ok(indexHtml.includes('id="freshness"'), 'index: emplacement de l\'age');
@@ -582,7 +582,7 @@ ok(indexHtml.includes('inputmode="decimal"'), 'index: inputmode decimal');
 ok(indexHtml.includes('inputmode="numeric"'), 'index: inputmode numeric');
 ok(!/id="capital"[^>]*type="number"/.test(indexHtml), 'capital n\'est plus type=number');
 ok(!/id="slippage"[^>]*type="number"/.test(indexHtml), 'slippage n\'est plus type=number');
-ok(indexHtml.includes('js/app.js?v=29.5.18'), 'app.js versionne v29.5.18');
+ok(indexHtml.includes('js/app.js?v=29.5.19'), 'app.js versionne v29.5.19');
 ok(stylesCss.includes('font-size: 16px'), 'champs a 16 px');
 ok(/min-height: 44px/.test(stylesCss), 'cibles tactiles 44 px');
 ok(stylesCss.includes('.live[hidden]'), 'badge LIVE masquable');
@@ -1232,60 +1232,114 @@ section = 'M. historique pagine';
     eq(petit.total, Math.min(Math.max(somme, 0), 100), 'R7 total = somme des composantes');
     eq(scoreV2({ direction: 'BUY', atrValue: 0, m15Atr: 4, snapshot: snap(), settings }).total, null, 'R8 ATR nul : note indisponible');
 
-    ok(appSrc.includes('scoreV2({ direction, atrValue: snap.atr'), 'R9 score v2 calcule a cote de v1');
+    ok(appSrc.includes('scoreV2({ direction: snap.direction, atrValue: snap.atr'), 'R9 score v2 calcule a cote de v1');
     ok(appSrc.includes("mode: 'OMBRE 65-69'"), 'R10 ombre journalisee en mode distinct');
     ok(appSrc.includes('scoreV2: view.scoreV2'), 'R11 score v2 journalise avec v1');
-    ok(appSrc.includes('Note moteur (v1)') && appSrc.includes('Score v2 (ombre)'), 'R12 les deux notes affichees');
+    ok(appSrc.includes('Score v2 (ombre)') && appSrc.includes('scoreV2: view.scoreV2'), 'R12 les deux notes affichees et journalisees');
   }
 
   /* ------------------------------------- notifications du scalp (S) */
 
   section = 'S. notifs scalp';
   {
-    const { SCALP_NOTIF_TAG, SCALP_STATES, createScalpNotifState, nextScalpNotification, scalpNotificationText } = await load('js/scalp_notify.js');
+    const { SCALP_MODES, SCALP_NOTIF_TAG, createScalpNotifState, nextScalpNotification, scalpNotificationText } = await load('js/scalp_notify.js');
     const T0 = 1700000000000;
+    const MIN = 60 * 1000;
     let box = createScalpNotifState();
-    let count = 0;
-    const step = (state, at) => {
-      const decision = nextScalpNotification(box, state, at, {});
+    let events = [];
+    const step = (view, at, options) => {
+      const decision = nextScalpNotification(box, view, at, options || {});
       box = decision.next;
-      if (decision.notify) count += 1;
+      if (decision.notify) events.push(decision.event);
       return decision;
     };
+    const potentiel = (d = 'SELL', epoch = 100) => ({ kind: 'potentiel', direction: d, triggerEpoch: epoch });
+    const confirme = (d = 'SELL', epoch = 100) => ({ kind: 'confirme', direction: d, triggerEpoch: epoch });
 
-    eq(SCALP_NOTIF_TAG, 'scalp', 'S1 tag scalp separe de pullback-rejet');
-    ok(SCALP_NOTIF_TAG !== 'pullback-rejet', 'S2 les deux tags ne se melangent pas');
+    eq(SCALP_NOTIF_TAG, 'scalp', 'S1 tag scalp, separe de pullback-rejet');
 
-    step(SCALP_STATES.FORMATION, T0);
-    step(SCALP_STATES.SIGNAL_BUY, T0 + 1000);
-    step(SCALP_STATES.SIGNAL_BUY, T0 + 2000);
-    eq(count, 2, 'S3 formation puis signal, sans repetition');
+    /* potentiel puis confirmé */
+    const p1 = step(potentiel(), T0);
+    ok(p1.notify && p1.event === 'potentiel', 'S2 potentiel notifie');
+    const p2 = step(potentiel(), T0 + 1000);
+    ok(!p2.notify, 'S3 potentiel repete : rien');
+    const c1 = step(confirme(), T0 + 2000);
+    ok(c1.notify && c1.event === 'confirme', 'S4 confirme notifie');
+    const c2 = step(confirme(), T0 + 3000);
+    ok(!c2.notify, 'S5 meme sens et meme bougie : une seule notification');
+    const c3 = step(confirme('SELL', 101), T0 + 4000);
+    ok(c3.event === 'expire', 'S6 nouvelle bougie : l ancien signal expire');
 
-    const inchange = step(SCALP_STATES.SIGNAL_BUY, T0 + 3000);
-    ok(!inchange.notify, 'S4 etat identique = aucune notification');
-
-    count = 0;
+    /* invalidation */
     box = createScalpNotifState();
-    step(SCALP_STATES.RANGE_VEILLE, T0);
-    step(SCALP_STATES.FORMATION, T0 + 1000);
-    step(SCALP_STATES.RANGE_VEILLE, T0 + 2000);
-    step(SCALP_STATES.FORMATION, T0 + 3000);
-    const silence = step(SCALP_STATES.RANGE_VEILLE, T0 + 4000);
-    ok(!silence.notify, 'S5 oscillation = silence anti-spam');
-    const pendantSilence = step(SCALP_STATES.SIGNAL_SELL, T0 + 5000);
-    ok(pendantSilence.notify, 'S6 le signal passe pendant le silence');
+    events = [];
+    step(potentiel('SELL'), T0);
+    const inv = step({ kind: 'rien' }, T0 + 1000);
+    ok(inv.notify && inv.event === 'invalide', 'S7 potentiel retire = annulation');
+    ok(inv.next.lastDirection === 'SELL', 'S8 sens annule conserve');
 
-    const texte = scalpNotificationText({ state: SCALP_STATES.SIGNAL_SELL, score: 72, scoreV2: 41, levels: { entry: 3600, stopLoss: 3602.5, tp1: 3603.75 } });
-    ok(texte.title.includes('SIGNAL SELL'), 'S7 titre du signal scalp');
-    ok(texte.body.includes('Entrée 3600.00') && texte.body.includes('SL 3602.50'), 'S8 niveaux dans le texte');
-    ok(texte.sound, 'S9 son sur signal');
+    /* expiration par le temps : 3 bougies M5 */
+    box = createScalpNotifState();
+    step(confirme(), T0);
+    const pasEncore = step({ kind: 'rien' }, T0 + 14 * MIN);
+    ok(!pasEncore.notify, 'S9 pas d expiration avant 15 minutes');
+    const expire = step({ kind: 'rien' }, T0 + 15 * MIN + 1);
+    ok(expire.notify && expire.event === 'expire', 'S10 expiration apres 3 bougies M5');
+    const apres = step({ kind: 'rien' }, T0 + 16 * MIN);
+    ok(!apres.notify, 'S11 expiration notifiee une seule fois');
 
-    const texteFormation = scalpNotificationText({ state: SCALP_STATES.FORMATION, score: 67, scoreV2: 30 });
-    ok(texteFormation.title.includes('EN FORMATION'), 'S10 titre en formation');
-    ok(!texteFormation.sound, 'S11 pas de son en formation');
+    /* mode confirmé seulement */
+    box = createScalpNotifState();
+    events = [];
+    step(potentiel(), T0, { mode: SCALP_MODES.CONFIRM });
+    step({ kind: 'rien' }, T0 + 1000, { mode: SCALP_MODES.CONFIRM });
+    eq(events.filter((e) => e === 'potentiel' || e === 'invalide').length, 0, 'S12 mode confirmé : ni potentiel ni annulation');
+    step(confirme(), T0 + 2000, { mode: SCALP_MODES.CONFIRM });
+    eq(events.length, 1, 'S13 mode confirmé : une seule notification, le confirmé');
 
-    ok(appSrc.includes('SCALP_NOTIF_TAG'), 'S12 notifications scalp branchees');
-    ok(appSrc.includes('nextScalpNotification(state.scalpNotif'), 'S13 transitions seulement');
+    /* oscillation = silence, le confirmé passe toujours */
+    box = createScalpNotifState();
+    events = [];
+    /* Bascule toutes les 30 s : 4 allers-retours tiennent dans 5 minutes. */
+    for (let i = 0; i < 4; i++) {
+      step(potentiel(), T0 + i * MIN);
+      step({ kind: 'rien' }, T0 + i * MIN + MIN / 2);
+    }
+    const potentiels = events.filter((e) => e === 'potentiel').length;
+    ok(potentiels <= 3, 'S14 oscillation : au plus 3 potentiels avant silence');
+    const silence = step(potentiel(), T0 + 4 * MIN + 30 * 1000);
+    ok(!silence.notify, 'S15 oscillation au-dela de 3 : silence');
+    const pendant = step(confirme(), T0 + 5 * MIN);
+    ok(pendant.notify && pendant.event === 'confirme', 'S16 le confirmé passe pendant le silence');
+
+    /* textes imposés */
+    const tPot = scalpNotificationText({ event: 'potentiel', direction: 'SELL', score: 67, price: 3589.5, levels: { entry: 3589.0, stopLoss: 3591.7, tp1: 3584.9 } });
+    eq(tPot.title, '👀 POTENTIEL SELL · score 67/100 · prix 3589.50', 'S17 titre potentiel');
+    ok(tPot.body.includes('Entrée prévue 3589.00 · SL 3591.70 · TP 3584.90'), 'S18 niveaux prévus');
+    ok(tPot.body.includes('NE PAS ENTRER, attendre confirmation 70+'), 'S19 avertissement');
+    ok(!tPot.sound, 'S20 potentiel silencieux');
+
+    const tConf = scalpNotificationText({ event: 'confirme', direction: 'SELL', score: 74, regime: 'TENDANCE', risk: 2.7, adx: 23, levels: { entry: 3589.0, stopLoss: 3591.7, tp1: 3584.9, tp2: 3580.8 } });
+    eq(tConf.title, '✅ SELL CONFIRMÉ · score 74/100 · régime TENDANCE', 'S21 titre confirmé');
+    ok(tConf.body.includes('Entrée 3589.00 · SL 3591.70 · TP1 3584.90 · TP2 3580.80'), 'S22 les deux objectifs');
+    ok(tConf.body.includes('Risque 0.01 lot : 2.70$') && tConf.body.includes('ADX 23'), 'S23 risque et ADX');
+    ok(tConf.sound, 'S24 confirmé avec son');
+
+    const tInv = scalpNotificationText({ event: 'invalide', direction: 'SELL', score: 61 });
+    eq(tInv.title, '❌ POTENTIEL SELL ANNULÉ', 'S25 titre annulation');
+    ok(tInv.body.includes('61') && !tInv.sound, 'S26 score retombé, silencieux');
+
+    const tExp = scalpNotificationText({ event: 'expire' });
+    eq(tExp.title, '⏰ SIGNAL EXPIRÉ', 'S27 titre expiration');
+    ok(tExp.body.includes('Ne pas chasser'), 'S28 consigne');
+    ok(!tExp.sound, 'S29 expiration silencieuse');
+
+    /* carte et réglage */
+    ok(appSrc.includes('data-scalp-mode="all"') && appSrc.includes('data-scalp-mode="confirm"'), 'S30 deux choix dans la carte scalp');
+    ok(appSrc.includes('if (!state.settings.scalpNotifMode) state.settings.scalpNotifMode = SCALP_MODES.ALL;'), 'S31 defaut : potentiel + confirmé');
+    ok(appSrc.includes('`✅ CONFIRMÉ ${v.direction} ${v.score ?? \'—\'}/100`'), 'S32 etat confirme affiche en gros');
+    ok(appSrc.includes('`👀 POTENTIEL ${v.direction} ${v.score ?? \'—\'}/100`'), 'S33 etat potentiel affiche en gros');
+    ok(appSrc.includes('Entrée prévue'), 'S34 niveaux visibles dans la carte');
   }
 
   /* ------------------------------------------- contexte H4 direct (T) */

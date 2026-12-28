@@ -6,7 +6,7 @@ import { PR_STATES, evaluatePullbackRejet, prAlertKey } from './pullback_rejet.j
 import { PR_NOTIF_MODES, PR_NOTIF_TAG, createPrNotifState, nextPrNotification, prNotificationText } from './pr_notify.js';
 import { RANGE_STATES, evaluateRangeRejet } from './range_rejet.js';
 import { scoreV2 } from './score_v2.js';
-import { SCALP_NOTIF_TAG, SCALP_STATES, createScalpNotifState, nextScalpNotification, scalpNotificationText } from './scalp_notify.js';
+import { SCALP_MODES, SCALP_NOTIF_TAG, createScalpNotifState, nextScalpNotification, scalpNotificationText } from './scalp_notify.js';
 import { blackoutAt, formatCountdown, stampMada, upcomingEvents } from './news.js';
 import { BREAKEVEN, TRACK_HORIZON, divergenceFor, isMarketClosed, manageSignal, replay, resolveTrade, summarizeTracking } from './stats.js';
 import { SESSIONS, nyDayKey, nyLabel, sessionOf } from './session.js';
@@ -165,6 +165,7 @@ function load() {
     const saved = JSON.parse(localStorage.getItem(STORAGE.settings) || 'null');
     if (saved) state.settings = { ...state.settings, ...saved };
     if (!state.settings.prNotifMode) state.settings.prNotifMode = PR_NOTIF_MODES.ALL;
+    if (!state.settings.scalpNotifMode) state.settings.scalpNotifMode = SCALP_MODES.ALL;
     state.journal = JSON.parse(localStorage.getItem(STORAGE.journal) || '[]');
     state.tracking = JSON.parse(localStorage.getItem(STORAGE.tracking) || '[]');
     state.prNotif = createPrNotifState(JSON.parse(localStorage.getItem(STORAGE.prNotif) || 'null'));
@@ -958,58 +959,84 @@ function handlePullbackRejet(result) {
 
 /* ------------------------------------- moteur scalp : trois niveaux et régime */
 
-function scalpView(adxM15) {
-  const d = state.decision;
-  const snap = (d && d.snapshot) || {};
-  const score = Number.isFinite(snap.score) ? snap.score : null;
-  const direction = snap.direction || null;
-  let v2 = null;
-  if (direction && Number.isFinite(snap.atr) && Number.isFinite(snap.emaSlow)) {
-    v2 = scoreV2({ direction, atrValue: snap.atr, m15Atr: state.m15Atr, snapshot: snap, settings: DEFAULT_SETTINGS });
-  }
-  const engineSignal = d && d.type === 'signal';
-  const range = state.range;
-  const rangeSignal = Boolean(range) && (range.state === RANGE_STATES.SIGNAL_BUY || range.state === RANGE_STATES.SIGNAL_SELL);
-
-  let stateKey = SCALP_STATES.RIEN;
-  let levels = null;
-  let reason = '';
-
-  if (engineSignal) {
-    stateKey = d.signal.direction === 'BUY' ? SCALP_STATES.SIGNAL_BUY : SCALP_STATES.SIGNAL_SELL;
-    levels = d.signal.levels;
-    reason = `Note ${score}/100 : signal confirmé.`;
-  } else if (rangeSignal) {
-    stateKey = range.state === RANGE_STATES.SIGNAL_BUY ? SCALP_STATES.RANGE_SIGNAL_BUY : SCALP_STATES.RANGE_SIGNAL_SELL;
-    levels = range.levels;
-    reason = range.reason;
-  } else if (direction && score !== null && score >= 65 && score < 70) {
-    stateKey = SCALP_STATES.FORMATION;
-    reason = `Note ${score}/100 : en formation, il manque ${70 - score} point(s). Aucune entrée.`;
-  } else if (range && range.state === RANGE_STATES.VEILLE) {
-    stateKey = SCALP_STATES.RANGE_VEILLE;
-    reason = range.reason;
-  } else {
-    reason = (d && d.reasons && d.reasons[0]) || 'Aucun signal.';
-  }
-
-  return { state: stateKey, score, scoreV2: v2 ? v2.total : null, direction, levels, reason, adxM15, range };
-}
-
-/** Mode ombre : les 65-69 sont journalisés à part, jamais présentés comme signaux. */
-function journalShadow(view) {
-  if (!view || view.state !== SCALP_STATES.FORMATION) return;
-  const snap = state.decision && state.decision.snapshot;
-  if (!snap || !view.direction) return;
-  const id = `OMBRE|${view.direction}|${snap.lastCandleEpoch}`;
-  if (state.journal.some((e) => e.id === id)) return;
+function plannedLevels(direction, snap, price) {
   const spread = state.quote ? state.quote.spread : 0.3;
   const stopUsd = Math.max(
     DEFAULT_SETTINGS.slAtrMultiplier * snap.atr,
     DEFAULT_SETTINGS.slSpreadMultiplier * spread,
     3 * spread,
   );
-  const levels = levelsFor({ direction: view.direction, entry: state.quote ? (state.quote.bid + state.quote.ask) / 2 : snap.atr, stopUsd, settings: DEFAULT_SETTINGS });
+  const entry = Number.isFinite(price) ? price : snap.atr;
+  return levelsFor({ direction, entry, stopUsd, settings: DEFAULT_SETTINGS });
+}
+
+function scalpView(adxM15) {
+  const d = state.decision;
+  const snap = (d && d.snapshot) || {};
+  const score = Number.isFinite(snap.score) ? snap.score : null;
+  const price = state.quote ? (state.quote.bid + state.quote.ask) / 2 : null;
+  const regime = Number.isFinite(adxM15) ? (adxM15 < 20 ? 'RANGE' : 'TENDANCE') : null;
+  let v2 = null;
+  if (snap.direction && Number.isFinite(snap.atr) && Number.isFinite(snap.emaSlow)) {
+    v2 = scoreV2({ direction: snap.direction, atrValue: snap.atr, m15Atr: state.m15Atr, snapshot: snap, settings: DEFAULT_SETTINGS });
+  }
+
+  const range = state.range;
+  const rangeSignal = Boolean(range) && (range.state === RANGE_STATES.SIGNAL_BUY || range.state === RANGE_STATES.SIGNAL_SELL);
+
+  let kind = 'rien';
+  let direction = snap.direction || null;
+  let levels = null;
+  let reason = (d && d.reasons && d.reasons[0]) || 'Aucun signal.';
+  let triggerEpoch = snap.lastCandleEpoch ?? null;
+
+  if (d && d.type === 'signal') {
+    kind = 'confirme';
+    direction = d.signal.direction;
+    levels = d.signal.levels;
+    reason = `Note ${score}/100 : signal confirmé.`;
+  } else if (direction && score !== null && score >= 65 && score < 70) {
+    kind = 'potentiel';
+    levels = plannedLevels(direction, snap, price);
+    reason = `Note ${score}/100 : potentiel, il manque ${70 - score} point(s). Aucune entrée.`;
+  } else if (rangeSignal) {
+    kind = 'range_signal';
+    direction = range.levels.direction;
+    levels = range.levels;
+    triggerEpoch = range.levels.triggerCandleEpoch ?? triggerEpoch;
+    reason = range.reason;
+  } else if (range && range.state === RANGE_STATES.VEILLE) {
+    kind = 'range_veille';
+    direction = null;
+    reason = range.reason;
+  }
+
+  const risk = kind === 'confirme' && levels ? riskFor001({ levels }).amount : null;
+
+  return {
+    kind,
+    direction,
+    score,
+    scoreV2: v2 ? v2.total : null,
+    levels,
+    reason,
+    regime,
+    adxM15,
+    adx: Number.isFinite(snap.adx) ? snap.adx : null,
+    price,
+    triggerEpoch,
+    risk,
+  };
+}
+
+/** Mode ombre : les 65-69 sont journalisés à part, jamais présentés comme signaux. */
+function journalShadow(view) {
+  if (!view || view.kind !== 'potentiel' || !view.direction) return;
+  const snap = state.decision && state.decision.snapshot;
+  if (!snap) return;
+  const id = `OMBRE|${view.direction}|${snap.lastCandleEpoch}`;
+  if (state.journal.some((e) => e.id === id)) return;
+  const levels = view.levels || plannedLevels(view.direction, snap, view.price);
   const entry = {
     id,
     at: now(),
@@ -1028,7 +1055,7 @@ function journalShadow(view) {
     adx: snap.adx ?? null,
     rsi: snap.rsi ?? null,
     atr: snap.atr ?? null,
-    spread: spread ?? null,
+    spread: state.quote ? state.quote.spread : null,
     lot: null,
     riskUsd: null,
     riskPct: null,
@@ -1049,13 +1076,21 @@ function updateScalpState(adxM15) {
   state.scalp = view;
   journalShadow(view);
 
-  const decision = nextScalpNotification(state.scalpNotif, view.state, Date.now(), {});
+  const decision = nextScalpNotification(
+    state.scalpNotif,
+    { kind: view.kind, direction: view.direction, triggerEpoch: view.triggerEpoch },
+    Date.now(),
+    { mode: state.settings.scalpNotifMode || SCALP_MODES.ALL },
+  );
   state.scalpNotif = decision.next;
   persist(STORAGE.scalpNotif, state.scalpNotif);
   if (!decision.notify) return;
   if (!state.settings.notif) return;
 
-  const text = scalpNotificationText(view);
+  const payload = { ...view, event: decision.event };
+  if (decision.event === 'invalide') payload.direction = state.scalpNotif.lastDirection || view.direction;
+  if (decision.event === 'expire') payload.direction = view.direction;
+  const text = scalpNotificationText(payload);
   showNotification(text.title, text.body, SCALP_NOTIF_TAG, {
     silent: !text.sound,
     vibrate: text.sound ? [140, 70, 140] : [],
@@ -1065,47 +1100,51 @@ function updateScalpState(adxM15) {
   if (text.sound && document.visibilityState === 'visible') beep('signal');
 }
 
+function scalpNotifModeBar() {
+  const mode = state.settings.scalpNotifMode || SCALP_MODES.ALL;
+  return `
+    <div class="row-buttons" id="scalp-mode-bar">
+      <button class="${mode === 'all' ? 'primary' : 'ghost'}" data-scalp-mode="all">Notif : Potentiel + Confirmé</button>
+      <button class="${mode === 'confirm' ? 'primary' : 'ghost'}" data-scalp-mode="confirm">Notif : Confirmé seulement</button>
+    </div>`;
+}
+
 function scalpStateCard() {
   const v = state.scalp;
   if (!v) return '';
-  const tone = v.state === SCALP_STATES.SIGNAL_BUY || v.state === SCALP_STATES.RANGE_SIGNAL_BUY
-    ? 'buy'
-    : v.state === SCALP_STATES.SIGNAL_SELL || v.state === SCALP_STATES.RANGE_SIGNAL_SELL
-      ? 'sell'
-      : v.state === SCALP_STATES.FORMATION ? 'idle' : '';
-  const labels = {
-    [SCALP_STATES.SIGNAL_BUY]: '✅ SIGNAL BUY',
-    [SCALP_STATES.SIGNAL_SELL]: '✅ SIGNAL SELL',
-    [SCALP_STATES.FORMATION]: '🟡 EN FORMATION',
-    [SCALP_STATES.RANGE_SIGNAL_BUY]: RANGE_STATES.SIGNAL_BUY,
-    [SCALP_STATES.RANGE_SIGNAL_SELL]: RANGE_STATES.SIGNAL_SELL,
-    [SCALP_STATES.RANGE_VEILLE]: RANGE_STATES.VEILLE,
-    [SCALP_STATES.RIEN]: '⏳ RIEN À FAIRE',
-  };
-  const regime = Number.isFinite(v.adxM15)
-    ? `ADX M15 ${nf(v.adxM15, 1)} · ${v.adxM15 < 20 ? 'RANGE' : 'TENDANCE'}`
-    : 'ADX M15 indisponible';
-  const notes = `<div class="levels" style="margin-top:8px">
-      <div class="row"><span>Note moteur (v1)</span><span>${v.score === null ? '—' : `${v.score}/100`}</span></div>
-      <div class="row"><span>Score v2 (ombre)</span><span>${v.scoreV2 === null ? '—' : `${v.scoreV2}/100`}</span></div>
-      <div class="row"><span>Régime</span><span>${regime}</span></div>
-    </div>`;
+  const tone = v.kind === 'confirme' || v.kind === 'range_signal'
+    ? (v.direction === 'SELL' ? 'sell' : 'buy')
+    : v.kind === 'potentiel' ? 'idle' : '';
+  const head = v.kind === 'confirme'
+    ? `✅ CONFIRMÉ ${v.direction} ${v.score ?? '—'}/100`
+    : v.kind === 'potentiel'
+      ? `👀 POTENTIEL ${v.direction} ${v.score ?? '—'}/100`
+      : v.kind === 'range_signal'
+        ? (v.direction === 'BUY' ? RANGE_STATES.SIGNAL_BUY : RANGE_STATES.SIGNAL_SELL)
+        : v.kind === 'range_veille' ? RANGE_STATES.VEILLE : '⏳ RIEN À FAIRE';
+  const nf2 = (x) => (Number.isFinite(x) ? x.toFixed(2) : '—');
   const l = v.levels
-    ? `<div class="levels">
-         <div class="row"><span>Entrée</span><span>${nf(v.levels.entry)}</span></div>
-         <div class="row"><span>Stop</span><span>${nf(v.levels.stopLoss)}</span></div>
-         <div class="row"><span>TP</span><span>${nf(v.levels.tp1 ?? v.levels.tp)}</span></div>
-         ${v.levels.tp2 ? `<div class="row"><span>TP bord opposé</span><span>${nf(v.levels.tp2)}</span></div>` : ''}
+    ? `<div class="levels" style="margin-top:6px">
+         <div class="row"><span>${v.kind === 'potentiel' ? 'Entrée prévue' : 'Entrée'}</span><span>${nf2(v.levels.entry)}</span></div>
+         <div class="row"><span>Stop</span><span>${nf2(v.levels.stopLoss)}</span></div>
+         <div class="row"><span>TP1</span><span>${nf2(v.levels.tp1)}</span></div>
+         <div class="row"><span>TP2</span><span>${nf2(v.levels.tp2)}</span></div>
        </div>`
     : '';
+  const contexte = `<div class="levels" style="margin-top:6px">
+      <div class="row"><span>Régime</span><span>${v.regime || '—'}${Number.isFinite(v.adxM15) ? ` · ADX ${v.adxM15.toFixed(1)}` : ''}</span></div>
+      <div class="row"><span>Score v2 (ombre)</span><span>${v.scoreV2 === null ? '—' : `${v.scoreV2}/100`}</span></div>
+      ${v.kind === 'confirme' && Number.isFinite(v.risk) ? `<div class="row"><span>Risque 0,01 lot</span><span>${v.risk.toFixed(2)} $</span></div>` : ''}
+    </div>`;
   return `
     <article class="card">
       <div class="card-head"><h3>SCALP M5/M15</h3><span class="badge ${tone === 'buy' ? 'ok' : tone === 'sell' ? 'bad' : 'warn'}">${v.direction || 'M5'}</span></div>
-      <div class="pr-state ${tone}">${labels[v.state] || v.state}</div>
-      ${notes}
+      <div class="pr-state ${tone}">${head}</div>
       ${l}
+      ${contexte}
       <p class="muted tiny">${v.reason}</p>
-      ${v.state === SCALP_STATES.FORMATION ? '<p class="muted tiny">Mode ombre : journalisé pour comparaison, aucune entrée.</p>' : ''}
+      ${v.kind === 'potentiel' ? '<p class="muted tiny">⚠️ NE PAS ENTRER, attendre confirmation 70+</p>' : ''}
+      ${scalpNotifModeBar()}
     </article>`;
 }
 
@@ -2840,6 +2879,14 @@ function wire() {
   el('start').addEventListener('click', startWatch);
   el('stop').addEventListener('click', stopWatch);
   document.addEventListener('click', (event) => {
+    const scalpMode = event.target.closest && event.target.closest('[data-scalp-mode]');
+    if (scalpMode) {
+      state.settings.scalpNotifMode = scalpMode.dataset.scalpMode === 'confirm' ? SCALP_MODES.CONFIRM : SCALP_MODES.ALL;
+      persist(STORAGE.settings, state.settings);
+      toast(`Notifications scalp : ${state.settings.scalpNotifMode === 'confirm' ? 'confirmé seulement' : 'potentiel + confirmé'}.`, 'ok');
+      render();
+      return;
+    }
     const modeButton = event.target.closest && event.target.closest('[data-pr-mode]');
     if (modeButton) {
       state.settings.prNotifMode = modeButton.dataset.prMode === 'signal' ? PR_NOTIF_MODES.SIGNAL : PR_NOTIF_MODES.ALL;
