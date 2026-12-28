@@ -573,7 +573,7 @@ function stalledClient() {
 
 section = 'G. integration';
 
-ok(swSrc.includes("const CACHE = 'gsp-v52';"), 'cache gsp-v52');
+ok(swSrc.includes("const CACHE = 'gsp-v53';"), 'cache gsp-v53');
 ok(swSrc.includes("'./js/ui.js'"), 'ui.js dans les assets du SW');
 ok(swSrc.includes("'./tests/'") === false, 'les tests ne sont pas precaches');
 ok(indexHtml.includes('id="freshness"'), 'index: emplacement de l\'age');
@@ -582,7 +582,7 @@ ok(indexHtml.includes('inputmode="decimal"'), 'index: inputmode decimal');
 ok(indexHtml.includes('inputmode="numeric"'), 'index: inputmode numeric');
 ok(!/id="capital"[^>]*type="number"/.test(indexHtml), 'capital n\'est plus type=number');
 ok(!/id="slippage"[^>]*type="number"/.test(indexHtml), 'slippage n\'est plus type=number');
-ok(indexHtml.includes('js/app.js?v=29.5.17'), 'app.js versionne v29.5.17');
+ok(indexHtml.includes('js/app.js?v=29.5.18'), 'app.js versionne v29.5.18');
 ok(stylesCss.includes('font-size: 16px'), 'champs a 16 px');
 ok(/min-height: 44px/.test(stylesCss), 'cibles tactiles 44 px');
 ok(stylesCss.includes('.live[hidden]'), 'badge LIVE masquable');
@@ -1148,6 +1148,158 @@ section = 'M. historique pagine';
     ok(appSrc.includes('data-pr-mode="all"') && appSrc.includes('data-pr-mode="signal"'), 'P7 deux choix de reglage dans la carte');
     ok(appSrc.includes("state.settings.prNotifMode = PR_NOTIF_MODES.ALL"), 'P7 defaut : tous les etats');
     ok(appSrc.includes('prNotifMode'), 'P7 reglage memorise avec les autres');
+  }
+
+  /* ----------------------------------------- regime RANGE du scalp (Q) */
+
+  section = 'Q. regime range';
+  {
+    const { RANGE_STATES, evaluateRangeRejet, m15Range } = await load('js/range_rejet.js');
+
+    const zig = (pivots, leg, stepSeconds, start = 1700000000) => {
+      const out = [];
+      let epoch = start;
+      for (let i = 0; i < pivots.length - 1; i++) {
+        for (let j = 0; j < leg; j++) {
+          const close = pivots[i] + ((pivots[i + 1] - pivots[i]) * j) / leg;
+          out.push({ epochSeconds: epoch, open: close, high: close + 0.05, low: close - 0.05, close });
+          epoch += stepSeconds;
+        }
+      }
+      return out;
+    };
+
+    const m15Large = zig([105, 100, 110, 100, 110, 100.5], 8, 900);
+    const m15Etroit = zig([101, 100, 102.5, 100, 102.5, 100.5], 8, 900);
+    const flatM5 = (last) => Array.from({ length: 60 }, (_, i) => ({ epochSeconds: i, open: 105, high: 105.2, low: 104.8, close: 105 })).concat([last]);
+
+    const box = m15Range(m15Large, 2);
+    ok(Math.abs(box.support - 100) < 0.2 && Math.abs(box.resistance - 110) < 0.2, 'Q1 support et resistance M15');
+    ok(Math.abs(box.mid - 105) < 0.2, 'Q2 milieu du range');
+
+    const tendance = evaluateRangeRejet({ m5: flatM5({ epochSeconds: 99, open: 105, high: 105.2, low: 104.8, close: 105 }), m15: m15Large, adxM15: 24 });
+    eq(tendance.state, RANGE_STATES.TENDANCE, 'Q3 ADX M15 >= 20 : regime tendance');
+
+    const etroit = evaluateRangeRejet({ m5: flatM5({ epochSeconds: 99, open: 101, high: 101.2, low: 100.9, close: 101 }), m15: m15Etroit, adxM15: 14 });
+    eq(etroit.state, RANGE_STATES.RANGE_ETROIT, 'Q4 range trop etroit : aucun signal');
+
+    const veille = evaluateRangeRejet({ m5: flatM5({ epochSeconds: 99, open: 105, high: 105.4, low: 104.9, close: 105.2 }), m15: m15Large, adxM15: 14 });
+    eq(veille.state, RANGE_STATES.VEILLE, 'Q5 pas de rejet : surveillance');
+
+    const achat = evaluateRangeRejet({ m5: flatM5({ epochSeconds: 99, open: 100.9, high: 101.3, low: 100.3, close: 101.2 }), m15: m15Large, adxM15: 14 });
+    eq(achat.state, RANGE_STATES.SIGNAL_BUY, 'Q6 rejet du support = BUY');
+    ok(achat.levels.stopLoss < box.support, 'Q7 stop hors du range');
+    ok(Math.abs(achat.levels.tp1 - box.mid) < 0.01, 'Q8 TP milieu du range');
+    ok(Math.abs(achat.levels.tp2 - box.resistance) < 0.01, 'Q9 TP bord oppose');
+
+    const vente = evaluateRangeRejet({ m5: flatM5({ epochSeconds: 99, open: 109.1, high: 109.7, low: 108.7, close: 108.8 }), m15: m15Large, adxM15: 14 });
+    eq(vente.state, RANGE_STATES.SIGNAL_SELL, 'Q10 rejet de la resistance = SELL');
+    ok(vente.levels.stopLoss > box.resistance, 'Q11 stop au-dessus du range');
+    ok(Math.abs(vente.levels.tp2 - box.support) < 0.01, 'Q12 TP bord oppose en SELL');
+
+    const donnees = evaluateRangeRejet({ m5: [], m15: [], adxM15: null });
+    eq(donnees.state, RANGE_STATES.DONNEES, 'Q13 donnees insuffisantes signalees');
+
+    ok(appSrc.includes('evaluateRangeRejet({ m5: state.m5'), 'Q14 module branche sur M5/M15');
+    ok(appSrc.includes("const adxM15Series = adx(state.m15, 14)"), 'Q15 ADX M15 calcule sur M15');
+  }
+
+  /* ------------------------------------------------ score v2 en ombre (R) */
+
+  section = 'R. score v2';
+  {
+    const { scoreV2 } = await load('js/score_v2.js');
+    const settings = { rsiBuyMin: 52, rsiBuyMax: 70, rsiSellMin: 30, rsiSellMax: 48, adxMin: 20, adxHardMin: 12 };
+    const snap = (over = {}) => ({
+      emaFast: 101, emaSlow: 102, emaTrend: 100, m15Fast: 101, m15Slow: 100,
+      macdHist: 0.4, rsi: 61, adx: 25, ...over,
+    });
+
+    const petit = scoreV2({ direction: 'BUY', atrValue: 3, m15Atr: 4, snapshot: snap({ emaSlow: 102, emaTrend: 100, m15Fast: 101, m15Slow: 100 }), settings });
+    /* v1 : 2 / (1,5 x 3) = 0,44 -> 18 points ; v2 : 2 / (3 x 3) = 0,22 -> 9 points */
+    eq(petit.components[0].points, 9, 'R1 tendance v2 deux fois plus dure');
+    ok(petit.components[0].points < 18, 'R2 v2 ne sature plus comme v1');
+
+    const grand = scoreV2({ direction: 'BUY', atrValue: 3, m15Atr: 4, snapshot: snap({ emaSlow: 120, emaTrend: 100, m15Fast: 112, m15Slow: 100 }), settings });
+    eq(grand.components[0].points, 40, 'R3 une vraie pente remplit toujours la tendance');
+    eq(grand.components[1].points, 30, 'R4 confirmation M15 pleine sur pente nette');
+
+    const plat = scoreV2({ direction: 'BUY', atrValue: 3, m15Atr: 4, snapshot: snap({ emaSlow: 100.4, emaTrend: 100, m15Fast: 100.2, m15Slow: 100, adx: 10 }), settings });
+    ok(plat.total < 30, 'R5 marche plat : note v2 basse');
+    ok(plat.components.some((c) => c.label.startsWith('ADX faible')), 'R6 penalite ADX presente');
+
+    const somme = petit.components.reduce((s, c) => s + c.points, 0);
+    eq(petit.total, Math.min(Math.max(somme, 0), 100), 'R7 total = somme des composantes');
+    eq(scoreV2({ direction: 'BUY', atrValue: 0, m15Atr: 4, snapshot: snap(), settings }).total, null, 'R8 ATR nul : note indisponible');
+
+    ok(appSrc.includes('scoreV2({ direction, atrValue: snap.atr'), 'R9 score v2 calcule a cote de v1');
+    ok(appSrc.includes("mode: 'OMBRE 65-69'"), 'R10 ombre journalisee en mode distinct');
+    ok(appSrc.includes('scoreV2: view.scoreV2'), 'R11 score v2 journalise avec v1');
+    ok(appSrc.includes('Note moteur (v1)') && appSrc.includes('Score v2 (ombre)'), 'R12 les deux notes affichees');
+  }
+
+  /* ------------------------------------- notifications du scalp (S) */
+
+  section = 'S. notifs scalp';
+  {
+    const { SCALP_NOTIF_TAG, SCALP_STATES, createScalpNotifState, nextScalpNotification, scalpNotificationText } = await load('js/scalp_notify.js');
+    const T0 = 1700000000000;
+    let box = createScalpNotifState();
+    let count = 0;
+    const step = (state, at) => {
+      const decision = nextScalpNotification(box, state, at, {});
+      box = decision.next;
+      if (decision.notify) count += 1;
+      return decision;
+    };
+
+    eq(SCALP_NOTIF_TAG, 'scalp', 'S1 tag scalp separe de pullback-rejet');
+    ok(SCALP_NOTIF_TAG !== 'pullback-rejet', 'S2 les deux tags ne se melangent pas');
+
+    step(SCALP_STATES.FORMATION, T0);
+    step(SCALP_STATES.SIGNAL_BUY, T0 + 1000);
+    step(SCALP_STATES.SIGNAL_BUY, T0 + 2000);
+    eq(count, 2, 'S3 formation puis signal, sans repetition');
+
+    const inchange = step(SCALP_STATES.SIGNAL_BUY, T0 + 3000);
+    ok(!inchange.notify, 'S4 etat identique = aucune notification');
+
+    count = 0;
+    box = createScalpNotifState();
+    step(SCALP_STATES.RANGE_VEILLE, T0);
+    step(SCALP_STATES.FORMATION, T0 + 1000);
+    step(SCALP_STATES.RANGE_VEILLE, T0 + 2000);
+    step(SCALP_STATES.FORMATION, T0 + 3000);
+    const silence = step(SCALP_STATES.RANGE_VEILLE, T0 + 4000);
+    ok(!silence.notify, 'S5 oscillation = silence anti-spam');
+    const pendantSilence = step(SCALP_STATES.SIGNAL_SELL, T0 + 5000);
+    ok(pendantSilence.notify, 'S6 le signal passe pendant le silence');
+
+    const texte = scalpNotificationText({ state: SCALP_STATES.SIGNAL_SELL, score: 72, scoreV2: 41, levels: { entry: 3600, stopLoss: 3602.5, tp1: 3603.75 } });
+    ok(texte.title.includes('SIGNAL SELL'), 'S7 titre du signal scalp');
+    ok(texte.body.includes('Entrée 3600.00') && texte.body.includes('SL 3602.50'), 'S8 niveaux dans le texte');
+    ok(texte.sound, 'S9 son sur signal');
+
+    const texteFormation = scalpNotificationText({ state: SCALP_STATES.FORMATION, score: 67, scoreV2: 30 });
+    ok(texteFormation.title.includes('EN FORMATION'), 'S10 titre en formation');
+    ok(!texteFormation.sound, 'S11 pas de son en formation');
+
+    ok(appSrc.includes('SCALP_NOTIF_TAG'), 'S12 notifications scalp branchees');
+    ok(appSrc.includes('nextScalpNotification(state.scalpNotif'), 'S13 transitions seulement');
+  }
+
+  /* ------------------------------------------- contexte H4 direct (T) */
+
+  section = 'T. contexte h4';
+  {
+    const derivSrc = read('js/deriv.js');
+    const analysisSrc = read('js/analysis.js');
+    ok(derivSrc.includes('GRANULARITY_H4 = 14400'), 'T1 granularite H4 declaree');
+    ok(derivSrc.includes("requestCandles(GRANULARITY_H4, 'H4')"), 'T2 H4 demande a la source');
+    ok(derivSrc.includes("if (tag === 'H4') state.h4 = candles;") || read('js/app.js').includes("tag === 'H4'"), 'T3 flux H4 recu par l application');
+    ok(analysisSrc.includes('h4Direct'), 'T4 H4 direct prefere a l agregation');
+    ok(analysisSrc.includes('prepareInputs(modeKey, m5, m15, nowEpochSeconds, h4 = null)'), 'T5 H4 passe a prepareInputs');
+    ok(read('js/app.js').includes('prepareInputs(modeKey, state.m5, state.m15, nowSeconds, state.h4)'), 'T6 contexte H4 branche dans le calcul');
   }
 
 /* -------------------------------------------------------------- resultat */

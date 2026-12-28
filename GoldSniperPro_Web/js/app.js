@@ -1,9 +1,12 @@
 import { trailingStop } from './trailing.js';
 import { DerivClient, GOLD_SYMBOL } from './deriv.js';
-import { DEFAULT_SETTINGS, REFUSAL_LABELS, ema, evaluate, fmt, sizePosition } from './engine.js';
+import { DEFAULT_SETTINGS, REFUSAL_LABELS, adx, atr, ema, evaluate, fmt, levelsFor, sizePosition } from './engine.js';
 import { detectPullback, pullbackKey } from './pullback.js';
 import { PR_STATES, evaluatePullbackRejet, prAlertKey } from './pullback_rejet.js';
 import { PR_NOTIF_MODES, PR_NOTIF_TAG, createPrNotifState, nextPrNotification, prNotificationText } from './pr_notify.js';
+import { RANGE_STATES, evaluateRangeRejet } from './range_rejet.js';
+import { scoreV2 } from './score_v2.js';
+import { SCALP_NOTIF_TAG, SCALP_STATES, createScalpNotifState, nextScalpNotification, scalpNotificationText } from './scalp_notify.js';
 import { blackoutAt, formatCountdown, stampMada, upcomingEvents } from './news.js';
 import { BREAKEVEN, TRACK_HORIZON, divergenceFor, isMarketClosed, manageSignal, replay, resolveTrade, summarizeTracking } from './stats.js';
 import { SESSIONS, nyDayKey, nyLabel, sessionOf } from './session.js';
@@ -40,6 +43,7 @@ const STORAGE = {
   tracking: 'gsp.tracking.v2',
   counters: 'gsp.counters.v2',
   prNotif: 'gsp.prnotif.v1',
+  scalpNotif: 'gsp.scalpnotif.v1',
 };
 
 const state = {
@@ -61,6 +65,10 @@ const state = {
   pr: null,
   lastPrKey: null,
   prNotif: createPrNotifState(),
+  h4: [],
+  range: null,
+  scalp: null,
+  scalpNotif: createScalpNotifState(),
   symbols: [],
   decision: null,
   analysis: {},
@@ -160,6 +168,7 @@ function load() {
     state.journal = JSON.parse(localStorage.getItem(STORAGE.journal) || '[]');
     state.tracking = JSON.parse(localStorage.getItem(STORAGE.tracking) || '[]');
     state.prNotif = createPrNotifState(JSON.parse(localStorage.getItem(STORAGE.prNotif) || 'null'));
+    state.scalpNotif = createScalpNotifState(JSON.parse(localStorage.getItem(STORAGE.scalpNotif) || 'null'));
     const counters = JSON.parse(localStorage.getItem(STORAGE.counters) || 'null');
     if (counters) state.counters = { lastCandle: null, byCode: {}, scoreBuckets: {}, ...counters };
     state.robotMutedDay = JSON.parse(localStorage.getItem('gsp.robot.muted') || 'null');
@@ -947,6 +956,159 @@ function handlePullbackRejet(result) {
   toast(`SIGNAL ${result.direction} — PULLBACK + REJET — ${body}`, result.direction === 'BUY' ? 'ok' : 'bad');
 }
 
+/* ------------------------------------- moteur scalp : trois niveaux et régime */
+
+function scalpView(adxM15) {
+  const d = state.decision;
+  const snap = (d && d.snapshot) || {};
+  const score = Number.isFinite(snap.score) ? snap.score : null;
+  const direction = snap.direction || null;
+  let v2 = null;
+  if (direction && Number.isFinite(snap.atr) && Number.isFinite(snap.emaSlow)) {
+    v2 = scoreV2({ direction, atrValue: snap.atr, m15Atr: state.m15Atr, snapshot: snap, settings: DEFAULT_SETTINGS });
+  }
+  const engineSignal = d && d.type === 'signal';
+  const range = state.range;
+  const rangeSignal = Boolean(range) && (range.state === RANGE_STATES.SIGNAL_BUY || range.state === RANGE_STATES.SIGNAL_SELL);
+
+  let stateKey = SCALP_STATES.RIEN;
+  let levels = null;
+  let reason = '';
+
+  if (engineSignal) {
+    stateKey = d.signal.direction === 'BUY' ? SCALP_STATES.SIGNAL_BUY : SCALP_STATES.SIGNAL_SELL;
+    levels = d.signal.levels;
+    reason = `Note ${score}/100 : signal confirmé.`;
+  } else if (rangeSignal) {
+    stateKey = range.state === RANGE_STATES.SIGNAL_BUY ? SCALP_STATES.RANGE_SIGNAL_BUY : SCALP_STATES.RANGE_SIGNAL_SELL;
+    levels = range.levels;
+    reason = range.reason;
+  } else if (direction && score !== null && score >= 65 && score < 70) {
+    stateKey = SCALP_STATES.FORMATION;
+    reason = `Note ${score}/100 : en formation, il manque ${70 - score} point(s). Aucune entrée.`;
+  } else if (range && range.state === RANGE_STATES.VEILLE) {
+    stateKey = SCALP_STATES.RANGE_VEILLE;
+    reason = range.reason;
+  } else {
+    reason = (d && d.reasons && d.reasons[0]) || 'Aucun signal.';
+  }
+
+  return { state: stateKey, score, scoreV2: v2 ? v2.total : null, direction, levels, reason, adxM15, range };
+}
+
+/** Mode ombre : les 65-69 sont journalisés à part, jamais présentés comme signaux. */
+function journalShadow(view) {
+  if (!view || view.state !== SCALP_STATES.FORMATION) return;
+  const snap = state.decision && state.decision.snapshot;
+  if (!snap || !view.direction) return;
+  const id = `OMBRE|${view.direction}|${snap.lastCandleEpoch}`;
+  if (state.journal.some((e) => e.id === id)) return;
+  const spread = state.quote ? state.quote.spread : 0.3;
+  const stopUsd = Math.max(
+    DEFAULT_SETTINGS.slAtrMultiplier * snap.atr,
+    DEFAULT_SETTINGS.slSpreadMultiplier * spread,
+    3 * spread,
+  );
+  const levels = levelsFor({ direction: view.direction, entry: state.quote ? (state.quote.bid + state.quote.ask) / 2 : snap.atr, stopUsd, settings: DEFAULT_SETTINGS });
+  const entry = {
+    id,
+    at: now(),
+    trigger: snap.lastCandleEpoch,
+    mode: 'OMBRE 65-69',
+    direction: view.direction,
+    state: 'OMBRE',
+    score: view.score,
+    scoreV2: view.scoreV2,
+    factors: [],
+    entry: levels.entry,
+    stop: levels.stopLoss,
+    tp1: levels.tp1,
+    tp2: levels.tp2,
+    tp3: levels.tp3,
+    adx: snap.adx ?? null,
+    rsi: snap.rsi ?? null,
+    atr: snap.atr ?? null,
+    spread: spread ?? null,
+    lot: null,
+    riskUsd: null,
+    riskPct: null,
+    capital: null,
+    capitalReal: null,
+    unit: null,
+    accountType: null,
+    contractSize: null,
+    alertEligible: false,
+    alertRejectReason: 'ombre 65-69 : pas d entree',
+  };
+  addJournal(entry);
+  trackStart(entry);
+}
+
+function updateScalpState(adxM15) {
+  const view = scalpView(adxM15);
+  state.scalp = view;
+  journalShadow(view);
+
+  const decision = nextScalpNotification(state.scalpNotif, view.state, Date.now(), {});
+  state.scalpNotif = decision.next;
+  persist(STORAGE.scalpNotif, state.scalpNotif);
+  if (!decision.notify) return;
+  if (!state.settings.notif) return;
+
+  const text = scalpNotificationText(view);
+  showNotification(text.title, text.body, SCALP_NOTIF_TAG, {
+    silent: !text.sound,
+    vibrate: text.sound ? [140, 70, 140] : [],
+  }).catch((error) => {
+    state.notifError = error.message;
+  });
+  if (text.sound && document.visibilityState === 'visible') beep('signal');
+}
+
+function scalpStateCard() {
+  const v = state.scalp;
+  if (!v) return '';
+  const tone = v.state === SCALP_STATES.SIGNAL_BUY || v.state === SCALP_STATES.RANGE_SIGNAL_BUY
+    ? 'buy'
+    : v.state === SCALP_STATES.SIGNAL_SELL || v.state === SCALP_STATES.RANGE_SIGNAL_SELL
+      ? 'sell'
+      : v.state === SCALP_STATES.FORMATION ? 'idle' : '';
+  const labels = {
+    [SCALP_STATES.SIGNAL_BUY]: '✅ SIGNAL BUY',
+    [SCALP_STATES.SIGNAL_SELL]: '✅ SIGNAL SELL',
+    [SCALP_STATES.FORMATION]: '🟡 EN FORMATION',
+    [SCALP_STATES.RANGE_SIGNAL_BUY]: RANGE_STATES.SIGNAL_BUY,
+    [SCALP_STATES.RANGE_SIGNAL_SELL]: RANGE_STATES.SIGNAL_SELL,
+    [SCALP_STATES.RANGE_VEILLE]: RANGE_STATES.VEILLE,
+    [SCALP_STATES.RIEN]: '⏳ RIEN À FAIRE',
+  };
+  const regime = Number.isFinite(v.adxM15)
+    ? `ADX M15 ${nf(v.adxM15, 1)} · ${v.adxM15 < 20 ? 'RANGE' : 'TENDANCE'}`
+    : 'ADX M15 indisponible';
+  const notes = `<div class="levels" style="margin-top:8px">
+      <div class="row"><span>Note moteur (v1)</span><span>${v.score === null ? '—' : `${v.score}/100`}</span></div>
+      <div class="row"><span>Score v2 (ombre)</span><span>${v.scoreV2 === null ? '—' : `${v.scoreV2}/100`}</span></div>
+      <div class="row"><span>Régime</span><span>${regime}</span></div>
+    </div>`;
+  const l = v.levels
+    ? `<div class="levels">
+         <div class="row"><span>Entrée</span><span>${nf(v.levels.entry)}</span></div>
+         <div class="row"><span>Stop</span><span>${nf(v.levels.stopLoss)}</span></div>
+         <div class="row"><span>TP</span><span>${nf(v.levels.tp1 ?? v.levels.tp)}</span></div>
+         ${v.levels.tp2 ? `<div class="row"><span>TP bord opposé</span><span>${nf(v.levels.tp2)}</span></div>` : ''}
+       </div>`
+    : '';
+  return `
+    <article class="card">
+      <div class="card-head"><h3>SCALP M5/M15</h3><span class="badge ${tone === 'buy' ? 'ok' : tone === 'sell' ? 'bad' : 'warn'}">${v.direction || 'M5'}</span></div>
+      <div class="pr-state ${tone}">${labels[v.state] || v.state}</div>
+      ${notes}
+      ${l}
+      <p class="muted tiny">${v.reason}</p>
+      ${v.state === SCALP_STATES.FORMATION ? '<p class="muted tiny">Mode ombre : journalisé pour comparaison, aucune entrée.</p>' : ''}
+    </article>`;
+}
+
 function recompute() {
   const nowSeconds = now();
   const quoteAge = state.quote ? nowSeconds - state.quote.epochSeconds : null;
@@ -972,10 +1134,17 @@ function recompute() {
   const mid = state.quote ? (state.quote.bid + state.quote.ask) / 2 : null;
   state.pr = evaluatePullbackRejet({ h1: state.h1, m15: state.m15, m1: state.m1, price: mid });
   handlePullbackRejet(state.pr);
+
+  const m15AtrSeries = atr(state.m15, 14);
+  state.m15Atr = m15AtrSeries[m15AtrSeries.length - 1];
+  const adxM15Series = adx(state.m15, 14).adx;
+  const adxM15 = adxM15Series[adxM15Series.length - 1];
+  state.range = evaluateRangeRejet({ m5: state.m5, m15: state.m15, adxM15, price: mid });
+  updateScalpState(adxM15);
   publishPrNotification(state.pr);
 
   for (const modeKey of Object.keys(MODES)) {
-    const prepared = prepareInputs(modeKey, state.m5, state.m15, nowSeconds);
+    const prepared = prepareInputs(modeKey, state.m5, state.m15, nowSeconds, state.h4);
     const snapshot = analyze({
       modeKey,
       entryCandles: prepared.entry,
@@ -1248,7 +1417,7 @@ function renderDecision() {
         </div>
         <ul class="reasons">${s.reasons.map((r) => `<li>${r}</li>`).join('')}</ul>
       </article>
-      ${pullbackCard()}${prCard()}`;
+      ${scalpStateCard()}${pullbackCard()}${prCard()}`;
     return;
   }
   const scalp = state.analysis[state.mode] || state.analysis.M5_SCALPING;
@@ -1284,7 +1453,7 @@ function renderSignals() {
   const decision = state.decision;
   const box = el('signals');
   if (!decision) {
-    box.innerHTML = `<article class="card"><p class="muted small">Analyse en attente du flux.</p></article>${pullbackCard()}${prCard()}`;
+    box.innerHTML = `<article class="card"><p class="muted small">Analyse en attente du flux.</p></article>${scalpStateCard()}${pullbackCard()}${prCard()}`;
     return;
   }
   const budget = (state.settings.capital * state.settings.risk) / 100;
@@ -1299,7 +1468,7 @@ function renderSignals() {
         </div>
         <p class="muted tiny" style="margin-top:6px">Budget prêt pour le prochain signal confirmé.</p>
       </article>
-      ${pullbackCard()}${prCard()}`;
+      ${scalpStateCard()}${pullbackCard()}${prCard()}`;
     return;
   }
   const s = decision.signal;
@@ -2197,6 +2366,7 @@ function journalRows() {
       mode: entry.mode,
       direction: entry.direction,
       score: entry.score,
+      scoreV2: entry.scoreV2 ?? '',
       adx: entry.adx,
       rsi: entry.rsi,
       atr: entry.atr,
@@ -2596,6 +2766,7 @@ function startWatch() {
       if (tag === 'M5') state.m5 = candles;
       if (tag === 'M15') state.m15 = candles;
       if (tag === 'H1') state.h1 = candles;
+      if (tag === 'H4') state.h4 = candles;
       log(`Bougies ${tag} : ${candles.length}`);
       recompute();
     },

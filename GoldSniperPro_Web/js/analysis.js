@@ -136,7 +136,7 @@ export function closedOnly(candles, seconds, nowEpochSeconds) {
   return candles.filter((c) => c.epochSeconds + seconds <= nowEpochSeconds);
 }
 
-export function prepareInputs(modeKey, m5, m15, nowEpochSeconds) {
+export function prepareInputs(modeKey, m5, m15, nowEpochSeconds, h4 = null) {
   const mode = MODES[modeKey];
   const h1 = aggregate(m15, 900, 3600);
   if (modeKey === 'M5_SCALPING') {
@@ -147,12 +147,15 @@ export function prepareInputs(modeKey, m5, m15, nowEpochSeconds) {
       context: closedOnly(h1, 3600, nowEpochSeconds),
     };
   }
-  const h4 = aggregate(h1, 3600, 14400);
+  /* H4 direct quand la source le fournit (703 bougies mesurees), sinon
+     agregation locale depuis H1 : 477 bougies M15 ne donnent que ~25 H4. */
+  const h4Direct = Array.isArray(h4) && h4.length >= 40 ? h4 : null;
+  const h4c = h4Direct || aggregate(h1, 3600, 14400);
   return {
     mode,
     entry: closedOnly(m15, 900, nowEpochSeconds),
     confirm: closedOnly(h1, 3600, nowEpochSeconds),
-    context: closedOnly(h4, 14400, nowEpochSeconds),
+    context: closedOnly(h4c, 14400, nowEpochSeconds),
   };
 }
 
