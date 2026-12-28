@@ -1,7 +1,8 @@
 import { trailingStop } from './trailing.js';
 import { DerivClient, GOLD_SYMBOL } from './deriv.js';
-import { DEFAULT_SETTINGS, REFUSAL_LABELS, ema, evaluate, fmt } from './engine.js';
+import { DEFAULT_SETTINGS, REFUSAL_LABELS, ema, evaluate, fmt, sizePosition } from './engine.js';
 import { detectPullback, pullbackKey } from './pullback.js';
+import { PR_STATES, evaluatePullbackRejet, prAlertKey } from './pullback_rejet.js';
 import { blackoutAt, formatCountdown, stampMada, upcomingEvents } from './news.js';
 import { BREAKEVEN, TRACK_HORIZON, divergenceFor, isMarketClosed, manageSignal, replay, resolveTrade, summarizeTracking } from './stats.js';
 import { SESSIONS, nyDayKey, nyLabel, sessionOf } from './session.js';
@@ -51,8 +52,12 @@ const state = {
   marketClosedSince: null,
   reopenedAt: null,
   stallStreak: 0,
+  m1: [],
   m5: [],
   m15: [],
+  h1: [],
+  pr: null,
+  lastPrKey: null,
   symbols: [],
   decision: null,
   analysis: {},
@@ -759,6 +764,151 @@ function alertPullback(setup) {
   });
 }
 
+/* --------------------------------------- module Pullback + Rejet (H1 / M15 / M1) */
+
+/** Risque en devise pour 0,01 lot, avec la taille de contrat deja utilisee par l'app. */
+function riskFor001(result) {
+  const distance = Math.abs(result.levels.entry - result.levels.stopLoss);
+  const plan = sizePosition({
+    capital: state.settings.capital,
+    riskPercent: state.settings.risk,
+    accountType: state.settings.accountType,
+    stopUsd: distance,
+  });
+  return { amount: 0.01 * distance * plan.tailleContrat, unit: plan.unit, plan };
+}
+
+function prCard() {
+  const r = state.pr;
+  if (!r) return '';
+  const boxes = [
+    ['Sens H1', r.checklist.sensH1],
+    ['Zone M15', r.checklist.zone],
+    ['Rejet M1', r.checklist.rejet],
+    ['BOS M1', r.checklist.bos],
+  ];
+  const marks = boxes.map(([label, done]) => `<li class="${done ? 'done' : ''}">${done ? '✔' : '✘'} ${label}</li>`).join('');
+  const isSignal = r.state === PR_STATES.SIGNAL_BUY || r.state === PR_STATES.SIGNAL_SELL;
+  const side = r.direction === 'BUY' ? 'buy' : r.direction === 'SELL' ? 'sell' : '';
+  const badge = r.direction === 'BUY' ? 'ok' : r.direction === 'SELL' ? 'bad' : 'warn';
+  const levels = r.levels
+    ? `<div class="levels">
+         <div class="row"><span>Entrée</span><span>${nf(r.levels.entry)}</span></div>
+         <div class="row"><span>Stop Loss</span><span>${nf(r.levels.stopLoss)}</span></div>
+         <div class="row"><span>TP (zone opposée)</span><span>${nf(r.levels.tp)}</span></div>
+         <div class="row"><span>Ratio</span><span>${r.levels.ratio === null ? '—' : `${nf(r.levels.ratio)} R`}</span></div>
+         <div class="row"><span>Risque 0,01 lot</span><span>${nf(riskFor001(r).amount)} ${riskFor001(r).unit}</span></div>
+       </div>`
+    : '';
+  const zone = r.zone
+    ? `<p class="muted tiny">Support ${nf(r.zone.support)} · Résistance ${nf(r.zone.resistance)} · zone BUY ${nf(r.zone.buy[0])}–${nf(r.zone.buy[1])} · zone SELL ${nf(r.zone.sell[0])}–${nf(r.zone.sell[1])}</p>`
+    : '';
+  const prices = `<p class="muted tiny">H1 ${nf(r.h1)} · M15 ${nf(r.m15)} · M1 ${nf(r.m1)}</p>`;
+  const validity = isSignal && r.validUntilEpoch ? `<p class="muted tiny">Valable jusqu'à ${stamp(r.validUntilEpoch)} (3 bougies M1).</p>` : '';
+  return `
+    <article class="card">
+      <div class="card-head"><h3>PULLBACK + REJET</h3><span class="badge ${isSignal ? badge : 'warn'}">${r.direction || 'H1'}</span></div>
+      <div class="pr-state ${side || 'idle'}">${r.state}</div>
+      <p class="muted tiny">M1 déclencheur · M15 zones · H1 sens</p>
+      <ul class="checklist">${marks}</ul>
+      ${zone}
+      ${prices}
+      ${levels}
+      ${validity}
+      <p class="muted tiny">${r.reason}</p>
+      <p class="tiny" style="margin-top:6px">Source Deriv, vérifier prix sur MT5 avant entrée. Écart Deriv/MT5 possible.</p>
+      ${notifButton()}
+    </article>`;
+}
+
+function notifButton() {
+  const ctx = notifContext();
+  if (state.settings.notif && ctx.permission === 'granted') return '';
+  return `
+    <div class="row-buttons">
+      <button class="primary" id="pr-notif-on">ACTIVER LES NOTIFICATIONS</button>
+      <button class="ghost" id="pr-notif-test">TESTER</button>
+    </div>`;
+}
+
+async function testPrNotification() {
+  try {
+    await ensurePermission();
+    state.settings.notif = true;
+    persist(STORAGE.settings, state.settings);
+    await showNotification(
+      'SIGNAL TEST',
+      'Pullback + Rejet — entrée 3600.00 · SL 3598.20 · TP 3604.00 · risque 1.80 $ pour 0.01 lot.',
+      'gsp-pr-test',
+    );
+    state.notifError = '';
+    toast('Notification de test envoyée.', 'ok');
+  } catch (error) {
+    state.notifError = error.message;
+    toast(error.message, 'bad');
+  }
+  render();
+}
+
+function handlePullbackRejet(result) {
+  if (!result) return;
+  const isSignal = result.state === PR_STATES.SIGNAL_BUY || result.state === PR_STATES.SIGNAL_SELL;
+  if (!isSignal) return;
+  const key = prAlertKey(result);
+  if (!key || state.lastPrKey === key) return;
+  state.lastPrKey = key;
+
+  const risk = riskFor001(result);
+  const entry = {
+    id: `PR|${result.direction}|${result.triggerCandleEpoch}`,
+    at: now(),
+    trigger: result.triggerCandleEpoch,
+    mode: 'PULLBACK_REJET',
+    direction: result.direction,
+    state: 'CONFIRMÉ',
+    score: null,
+    factors: [
+      { label: 'Sens H1', points: 1, maxPoints: 1 },
+      { label: 'Zone M15', points: 1, maxPoints: 1 },
+      { label: 'Rejet M1', points: 1, maxPoints: 1 },
+      { label: 'BOS M1', points: 1, maxPoints: 1 },
+    ],
+    entry: result.levels.entry,
+    stop: result.levels.stopLoss,
+    tp1: result.levels.tp,
+    tp2: null,
+    tp3: null,
+    adx: null,
+    rsi: null,
+    atr: null,
+    spread: state.quote ? state.quote.spread ?? null : null,
+    lot: null,
+    riskUsd: risk.amount,
+    riskPct: null,
+    capital: risk.plan.capitalDisplay,
+    capitalReal: risk.plan.capitalReal,
+    unit: risk.plan.unit,
+    accountType: risk.plan.accountType,
+    contractSize: risk.plan.tailleContrat,
+    alertEligible: true,
+    alertRejectReason: null,
+  };
+  const added = addJournal(entry);
+  /* Le module n'a qu'un objectif : TP2 et TP3 prennent le meme niveau pour que le
+     suivi existant mesure un resultat au lieu de lire un niveau absent. */
+  trackStart({ ...added, tp2: entry.tp1, tp3: entry.tp1 });
+
+  const title = `SIGNAL ${result.direction} — PULLBACK + REJET`;
+  const body = `Entrée ${nf(result.levels.entry)} · SL ${nf(result.levels.stopLoss)} · TP ${nf(result.levels.tp)} · ${nf(result.levels.ratio)} R · risque ${nf(risk.amount)} ${risk.unit} pour 0,01 lot`;
+  if (document.visibilityState === 'visible') beep('signal');
+  toast(`${title} — ${body}`, result.direction === 'BUY' ? 'ok' : 'bad');
+  if (state.settings.notif) {
+    showNotification(title, body, `gsp-pr-${key}`).catch((error) => {
+      state.notifError = error.message;
+    });
+  }
+}
+
 function recompute() {
   const nowSeconds = now();
   const quoteAge = state.quote ? nowSeconds - state.quote.epochSeconds : null;
@@ -780,6 +930,10 @@ function recompute() {
 
   state.pullback = detectPullback({ m5: state.m5 });
   alertPullback(state.pullback);
+
+  const mid = state.quote ? (state.quote.bid + state.quote.ask) / 2 : null;
+  state.pr = evaluatePullbackRejet({ h1: state.h1, m15: state.m15, m1: state.m1, price: mid });
+  handlePullbackRejet(state.pr);
 
   for (const modeKey of Object.keys(MODES)) {
     const prepared = prepareInputs(modeKey, state.m5, state.m15, nowSeconds);
@@ -1054,7 +1208,8 @@ function renderDecision() {
           <div class="row"><span>Volume</span><span>${plan.lots ? `${nf(plan.lots)} lot` : 'refusé'}</span></div>
         </div>
         <ul class="reasons">${s.reasons.map((r) => `<li>${r}</li>`).join('')}</ul>
-      </article>`;
+      </article>
+      ${pullbackCard()}${prCard()}`;
     return;
   }
   const scalp = state.analysis[state.mode] || state.analysis.M5_SCALPING;
@@ -1090,7 +1245,7 @@ function renderSignals() {
   const decision = state.decision;
   const box = el('signals');
   if (!decision) {
-    box.innerHTML = '<article class="card"><p class="muted small">Analyse en attente du flux.</p></article>';
+    box.innerHTML = `<article class="card"><p class="muted small">Analyse en attente du flux.</p></article>${pullbackCard()}${prCard()}`;
     return;
   }
   const budget = (state.settings.capital * state.settings.risk) / 100;
@@ -1105,7 +1260,7 @@ function renderSignals() {
         </div>
         <p class="muted tiny" style="margin-top:6px">Budget prêt pour le prochain signal confirmé.</p>
       </article>
-      ${pullbackCard()}`;
+      ${pullbackCard()}${prCard()}`;
     return;
   }
   const s = decision.signal;
@@ -2398,8 +2553,10 @@ function startWatch() {
       }
     },
     onCandles: (tag, candles) => {
+      if (tag === 'M1') state.m1 = candles;
       if (tag === 'M5') state.m5 = candles;
       if (tag === 'M15') state.m15 = candles;
+      if (tag === 'H1') state.h1 = candles;
       log(`Bougies ${tag} : ${candles.length}`);
       recompute();
     },
@@ -2472,6 +2629,12 @@ function bindNumberField(id, { label, min, max, integer = false, current, apply 
 function wire() {
   el('start').addEventListener('click', startWatch);
   el('stop').addEventListener('click', stopWatch);
+  document.addEventListener('click', (event) => {
+    const button = event.target.closest && event.target.closest('#pr-notif-on, #pr-notif-test');
+    if (!button) return;
+    if (button.id === 'pr-notif-on') enableNotifications();
+    else testPrNotification();
+  });
   el('notif-enable').addEventListener('click', enableNotifications);
   el('notif-test').addEventListener('click', testNotification);
   el('voice-test').addEventListener('click', testVoice);

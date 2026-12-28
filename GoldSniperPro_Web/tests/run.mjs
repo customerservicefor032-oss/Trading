@@ -573,7 +573,7 @@ function stalledClient() {
 
 section = 'G. integration';
 
-ok(swSrc.includes("const CACHE = 'gsp-v50';"), 'cache gsp-v50');
+ok(swSrc.includes("const CACHE = 'gsp-v51';"), 'cache gsp-v51');
 ok(swSrc.includes("'./js/ui.js'"), 'ui.js dans les assets du SW');
 ok(swSrc.includes("'./tests/'") === false, 'les tests ne sont pas precaches');
 ok(indexHtml.includes('id="freshness"'), 'index: emplacement de l\'age');
@@ -582,7 +582,7 @@ ok(indexHtml.includes('inputmode="decimal"'), 'index: inputmode decimal');
 ok(indexHtml.includes('inputmode="numeric"'), 'index: inputmode numeric');
 ok(!/id="capital"[^>]*type="number"/.test(indexHtml), 'capital n\'est plus type=number');
 ok(!/id="slippage"[^>]*type="number"/.test(indexHtml), 'slippage n\'est plus type=number');
-ok(indexHtml.includes('js/app.js?v=29.5.15'), 'app.js versionne v29.5.15');
+ok(indexHtml.includes('js/app.js?v=29.5.16'), 'app.js versionne v29.5.16');
 ok(stylesCss.includes('font-size: 16px'), 'champs a 16 px');
 ok(/min-height: 44px/.test(stylesCss), 'cibles tactiles 44 px');
 ok(stylesCss.includes('.live[hidden]'), 'badge LIVE masquable');
@@ -933,6 +933,115 @@ section = 'M. historique pagine';
     eq(detectPullback({ m5: [] }), null, 'N6 flux vide : aucun setup');
     ok(appSrc.includes('detectPullback({ m5: state.m5 })'), 'N7 setup calcule dans l application');
     ok(appSrc.includes('SETUP PULLBACK M5'), 'N8 carte du setup affichee');
+  }
+
+  /* ------------------------------------------- Pullback + Rejet (O) */
+
+  section = 'O. pullback + rejet';
+  {
+    const { PR_STATES, evaluatePullbackRejet, h1Mode, m15Zone } = await load('js/pullback_rejet.js');
+
+    /* Zigzag : interpolation lineaire entre pivots, puis une jambe finale. */
+    const fromPivots = (pivots, legCandles, trailing, stepSeconds = 3600, start = 1700000000) => {
+      const out = [];
+      let epoch = start;
+      const walk = (a, b) => {
+        for (let j = 0; j < legCandles; j++) {
+          const close = a + ((b - a) * j) / legCandles;
+          out.push({ epochSeconds: epoch, open: close, high: close + 0.05, low: close - 0.05, close });
+          epoch += stepSeconds;
+        }
+      };
+      for (let i = 0; i < pivots.length - 1; i++) walk(pivots[i], pivots[i + 1]);
+      walk(pivots.at(-1), trailing);
+      return out;
+    };
+
+    const h1Buy = fromPivots([100, 110, 103, 112, 105, 115], 4, 113);
+    const h1Sell = fromPivots([115, 105, 112, 103, 110, 100], 4, 102);
+    const h1Range = fromPivots([100, 110, 100, 110, 100, 110], 4, 109);
+    const m15 = fromPivots([105, 100, 108, 103, 110, 104.5], 4, 105.2, 900);
+    const m15Court = fromPivots([105, 104.5, 107.5, 104.6, 107.5, 104.5], 4, 105.2, 900);
+
+    const m1Buy = [
+      { epochSeconds: 1, open: 105.6, high: 105.75, low: 105.55, close: 105.7 },
+      { epochSeconds: 2, open: 105.7, high: 105.9, low: 105.6, close: 105.65 },
+      { epochSeconds: 3, open: 105.65, high: 105.7, low: 105.55, close: 105.6 },
+      { epochSeconds: 4, open: 105.2, high: 105.35, low: 104.6, close: 105.3 },
+      { epochSeconds: 5, open: 105.3, high: 106.05, low: 105.25, close: 106.0 },
+    ];
+    const m1Sell = [
+      { epochSeconds: 1, open: 109.3, high: 109.35, low: 109.2, close: 109.25 },
+      { epochSeconds: 2, open: 109.25, high: 109.3, low: 108.6, close: 109.1 },
+      { epochSeconds: 3, open: 109.1, high: 109.2, low: 109.05, close: 109.15 },
+      { epochSeconds: 4, open: 109.2, high: 109.9, low: 109.05, close: 109.1 },
+      { epochSeconds: 5, open: 109.1, high: 109.15, low: 108.35, close: 108.4 },
+    ];
+    /* Rejet puis BOS, mais le rejet est la 5e bougie avant la fin : hors fenetre. */
+    const m1Repos = [
+      { epochSeconds: 1, open: 105.2, high: 105.35, low: 104.6, close: 105.3 },
+      { epochSeconds: 2, open: 105.3, high: 105.6, low: 105.2, close: 105.5 },
+      { epochSeconds: 3, open: 105.5, high: 105.8, low: 105.45, close: 105.7 },
+      { epochSeconds: 4, open: 105.7, high: 105.9, low: 105.65, close: 105.85 },
+      { epochSeconds: 5, open: 105.85, high: 106.05, low: 105.8, close: 106.0 },
+    ];
+    const pad = (candles, count) =>
+      Array.from({ length: count }, (_, i) => ({ epochSeconds: -1000 + i, open: 105.6, high: 105.75, low: 105.55, close: 105.7 })).concat(candles);
+
+    /* sens H1 */
+    eq(h1Mode(h1Buy).mode, 'BUY', 'O1 H1 sommets et creux croissants = BUY');
+    eq(h1Mode(h1Sell).mode, 'SELL', 'O2 H1 sommets et creux decroissants = SELL');
+    eq(h1Mode(h1Range).mode, 'RANGE', 'O3 H1 sans structure = RANGE');
+
+    const rRange = evaluatePullbackRejet({ h1: h1Range, m15, m1: pad(m1Buy, 20), price: 105.0 });
+    eq(rRange.state, PR_STATES.RANGE_H1, 'O4 RANGE H1 affiche et aucun signal');
+
+    /* zone M15 */
+    const zone = m15Zone(m15, 2, 1.5);
+    ok(Math.abs(zone.support - 104.5) < 0.1, 'O5 support = dernier creux M15');
+    ok(Math.abs(zone.resistance - 110) < 0.1, 'O6 resistance = dernier sommet M15');
+    eq(Number((zone.buy[1] - zone.buy[0]).toFixed(2)), 1.5, 'O7 zone BUY large de 1,5 $');
+    eq(Number((zone.sell[1] - zone.sell[0]).toFixed(2)), 1.5, 'O8 zone SELL large de 1,5 $');
+
+    /* rejet + BOS */
+    const rBuy = evaluatePullbackRejet({ h1: h1Buy, m15, m1: pad(m1Buy, 20), price: 105.0 });
+    eq(rBuy.state, PR_STATES.SIGNAL_BUY, 'O9 rejet + BOS en zone = SIGNAL BUY');
+    ok(rBuy.checklist.sensH1 && rBuy.checklist.zone && rBuy.checklist.rejet && rBuy.checklist.bos, 'O10 checklist 4/4');
+    ok(rBuy.levels.stopLoss < rBuy.levels.entry, 'O11 stop sous l entree en BUY');
+    ok(Math.abs(rBuy.levels.tp - 110) < 0.1, 'O12 TP sur la resistance M15');
+
+    const rSell = evaluatePullbackRejet({ h1: h1Sell, m15, m1: pad(m1Sell, 20), price: 109.2 });
+    eq(rSell.state, PR_STATES.SIGNAL_SELL, 'O13 rejet + BOS en zone = SIGNAL SELL');
+    ok(rSell.levels.stopLoss > rSell.levels.entry, 'O14 stop au-dessus de l entree en SELL');
+    ok(Math.abs(rSell.levels.tp - 104.5) < 0.1, 'O15 TP sur le support M15');
+
+    /* milieu du range */
+    const rMilieu = evaluatePullbackRejet({ h1: h1Buy, m15, m1: pad(m1Buy, 20), price: 107.5 });
+    eq(rMilieu.state, PR_STATES.MILIEU, 'O16 prix entre les zones = MILIEU');
+    eq(rMilieu.levels, null, 'O17 MILIEU ne donne aucun niveau');
+
+    /* expiration : rejet et BOS plus vieux que 3 bougies M1 */
+    const rExpire = evaluatePullbackRejet({ h1: h1Buy, m15, m1: pad(m1Repos, 20), price: 105.0 });
+    ok(rExpire.state !== PR_STATES.SIGNAL_BUY, 'O18 rejet hors fenetre de 3 bougies = pas de signal');
+
+    /* ratio trop faible */
+    const rRatio = evaluatePullbackRejet({ h1: h1Buy, m15: m15Court, m1: pad(m1Buy, 20), price: 105.0 });
+    eq(rRatio.state, PR_STATES.RATIO, 'O19 objectif trop proche = RATIO TROP FAIBLE');
+
+    /* chasse interdite */
+    const rChasse = evaluatePullbackRejet({ h1: h1Buy, m15, m1: pad(m1Buy, 20), price: 110.2 });
+    ok(rChasse.state === PR_STATES.CHASSE, 'O20 zone opposee = CHASSE INTERDITE');
+
+    /* module branche dans l application */
+    ok(appSrc.includes('evaluatePullbackRejet({ h1: state.h1'), 'O21 module branche sur H1/M15/M1');
+    ok(appSrc.includes("'PULLBACK_REJET'"), 'O22 journal en mode PULLBACK_REJET');
+    ok(appSrc.includes('Source Deriv, vérifier prix sur MT5'), 'O23 avertissement Deriv/MT5 affiche');
+    ok(appSrc.includes('Risque 0,01 lot'), 'O24 risque pour 0,01 lot affiche');
+    ok(appSrc.includes('id="pr-notif-on"'), 'O25 bouton activer les notifications dans la carte');
+    ok(appSrc.includes('id="pr-notif-test"'), 'O26 bouton tester dans la carte');
+    ok(appSrc.includes("'SIGNAL TEST'"), 'O27 notification de test SIGNAL TEST');
+    ok(appSrc.includes("document.visibilityState === 'visible'"), 'O28 son seulement au premier plan');
+    ok(appSrc.includes('state.lastPrKey === key'), 'O29 une seule alerte par signal');
   }
 
 /* -------------------------------------------------------------- resultat */

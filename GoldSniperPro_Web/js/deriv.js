@@ -5,13 +5,15 @@
 
 const ENDPOINT = 'wss://api.derivws.com/trading/v1/options/ws/public';
 export const GOLD_SYMBOL = 'frxXAUUSD';
+const GRANULARITY_M1 = 60;
 const GRANULARITY_M5 = 300;
 const GRANULARITY_M15 = 900;
+const GRANULARITY_H1 = 3600;
 const CANDLE_COUNT = 1000;
 /* Le moteur exige 201 bougies M5 (EMA200 + 1). Apres une ouverture de marche,
    Deriv ne renvoie que les bougies disponibles depuis cette ouverture : il faut
    donc remonter le temps page par page jusqu'a l'objectif. */
-const REQUIRED_CANDLES = { M5: 260, M15: 120 };
+const REQUIRED_CANDLES = { M1: 120, M5: 260, M15: 120, H1: 60 };
 const MAX_HISTORY_PAGES = 4;
 /* Paliers de reconnexion : 1, 2, 4, 8, 16 puis 30 s. */
 export const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 16000, 30000];
@@ -43,8 +45,8 @@ export class DerivClient {
     this.stopped = false;
     this.pingTimer = null;
     this.reconnectTimer = null;
-    this.candles = { M5: [], M15: [] };
-    this.pages = { M5: 0, M15: 0 };
+    this.candles = { M1: [], M5: [], M15: [], H1: [] };
+    this.pages = { M1: 0, M5: 0, M15: 0, H1: 0 };
   }
 
   status(state, detail = '') {
@@ -85,11 +87,13 @@ export class DerivClient {
     ws.onopen = () => {
       this.attempt = 0;
       this.status('CONNECTED');
-      this.candles = { M5: [], M15: [] };
-      this.pages = { M5: 0, M15: 0 };
+      this.candles = { M1: [], M5: [], M15: [], H1: [] };
+      this.pages = { M1: 0, M5: 0, M15: 0, H1: 0 };
       this.send({ active_symbols: 'brief' });
+      this.requestCandles(GRANULARITY_M1, 'M1');
       this.requestCandles(GRANULARITY_M5, 'M5');
       this.requestCandles(GRANULARITY_M15, 'M15');
+      this.requestCandles(GRANULARITY_H1, 'H1');
       this.send({ ticks: this.symbol, subscribe: 1 });
       clearInterval(this.pingTimer);
       this.pingTimer = setInterval(() => this.send({ ping: 1 }), 30000);
@@ -144,7 +148,7 @@ export class DerivClient {
 
   /** Redemande l'historique : corrige les bougies manquées après une coupure. */
   requestHistory() {
-    for (const [granularity, tag] of [[GRANULARITY_M5, 'M5'], [GRANULARITY_M15, 'M15']]) {
+    for (const [granularity, tag] of [[GRANULARITY_M1, 'M1'], [GRANULARITY_M5, 'M5'], [GRANULARITY_M15, 'M15'], [GRANULARITY_H1, 'H1']]) {
       this.pages[tag] = 0;
       this.requestCandles(granularity, tag);
     }
@@ -189,7 +193,7 @@ export class DerivClient {
       case 'candles': {
         const granularity = frame.echo_req?.granularity;
         const tag = frame.echo_req?.passthrough?.tf
-          || (granularity === GRANULARITY_M15 ? 'M15' : 'M5');
+          || ({ [GRANULARITY_M1]: 'M1', [GRANULARITY_M5]: 'M5', [GRANULARITY_M15]: 'M15', [GRANULARITY_H1]: 'H1' }[granularity] || 'M5');
         const batch = (frame.candles || [])
           .map((c) => ({
             epochSeconds: Number(c.epoch),

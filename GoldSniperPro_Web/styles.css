@@ -540,3 +540,28 @@ nav button { min-height: 44px; }
   font-size: 12px;
   line-height: 1.4;
 }
+
+/* ------------------------------------------------- module Pullback + Rejet */
+.pr-state {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.3;
+  word-break: break-word;
+  background: rgba(232, 185, 60, 0.14);
+  color: #96700f;
+}
+.pr-state.buy { background: rgba(21, 155, 105, 0.12); color: var(--green); }
+.pr-state.sell { background: rgba(217, 74, 85, 0.12); color: var(--red); }
+ul.checklist {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px 10px;
+}
+ul.checklist li { font-size: 11px; color: var(--muted); }
+ul.checklist li.done { color: var(--green); font-weight: 600; }
