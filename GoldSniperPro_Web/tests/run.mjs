@@ -573,7 +573,7 @@ function stalledClient() {
 
 section = 'G. integration';
 
-ok(swSrc.includes("const CACHE = 'gsp-v56';"), 'cache gsp-v56');
+ok(swSrc.includes("const CACHE = 'gsp-v57';"), 'cache gsp-v57');
 ok(swSrc.includes("'./js/ui.js'"), 'ui.js dans les assets du SW');
 ok(swSrc.includes("'./tests/'") === false, 'les tests ne sont pas precaches');
 ok(indexHtml.includes('id="freshness"'), 'index: emplacement de l\'age');
@@ -582,7 +582,8 @@ ok(indexHtml.includes('inputmode="decimal"'), 'index: inputmode decimal');
 ok(indexHtml.includes('inputmode="numeric"'), 'index: inputmode numeric');
 ok(!/id="capital"[^>]*type="number"/.test(indexHtml), 'capital n\'est plus type=number');
 ok(!/id="slippage"[^>]*type="number"/.test(indexHtml), 'slippage n\'est plus type=number');
-ok(indexHtml.includes('js/app.js?v=29.5.21'), 'app.js versionne v29.5.21');
+ok(indexHtml.includes('js/app.js?v=29.5.22'), 'app.js versionne v29.5.22');
+    ok(indexHtml.includes('<span id="build">v29.5.22</span>'), 'bandeau de build v29.5.22');
 ok(stylesCss.includes('font-size: 16px'), 'champs a 16 px');
 ok(/min-height: 44px/.test(stylesCss), 'cibles tactiles 44 px');
 ok(stylesCss.includes('.live[hidden]'), 'badge LIVE masquable');
@@ -906,7 +907,7 @@ section = 'M. historique pagine';
     ok(!appSrc.includes('alertPullback'), 'N3 aucune alerte liee a ce setup');
     ok(!appSrc.includes("from './pullback.js'"), 'N4 module plus importe par l application');
     ok(!appSrc.includes("'gsp-pb-'"), 'N5 aucun tag de notification de ce setup');
-    eq(appSrc.split('${scalpStateCard()}${prCard()}').length - 1, 3, 'N6 seules les cartes SCALP et PULLBACK + REJET sont rendues');
+    eq(appSrc.split('${scalpStateCard()}${prCard()}').length - 1, 4, 'N6 seules les cartes SCALP et PULLBACK + REJET sont rendues, signal ecarte compris');
     let modulePresent = true;
     try { read('js/pullback.js'); } catch { modulePresent = false; }
     ok(!modulePresent, 'N7 fichier du module supprime');
@@ -1386,6 +1387,168 @@ section = 'M. historique pagine';
     ok(appSrc.includes('regime: entry.regime ??'), 'U15 regime exporte avec le journal');
     ok(appSrc.includes('function journalRangeSignal'), 'U16 rejets en range journalises');
   }
+
+/* ------------------------------------ arbitrage de regime, flux, position (V) */
+{
+  section = 'V. arbitrage de regime';
+  const { arbitrate, regimeFor, ARBITRATION, CONFLIT_TEXTE, ADX_M15_SEUIL } = await load('js/regime_arbiter.js');
+  const { createScalpNotifState, nextScalpNotification } = await load('js/scalp_notify.js');
+
+  /* V1 : le cas exact de la capture du 29/12 09:17 — rejet range SELL face a un
+     moteur tendance BUY 86, ADX M15 12,3. */
+  const capture = arbitrate({
+    adxM15: 12.3,
+    feedActive: true,
+    trend: { confirmed: true, direction: 'BUY', score: 86 },
+    range: { signal: true, direction: 'SELL' },
+  });
+  eq(capture.state, ARBITRATION.SIGNAL, 'V1 capture : un seul verdict retenu');
+  eq(capture.direction, 'SELL', 'V2 capture : rejet range retenu');
+  eq(capture.source, 'RANGE', 'V3 capture : source range');
+  ok(capture.reason.includes('Tendance BUY écartée'), 'V4 capture : tendance en diagnostic');
+
+  /* V4b : en tendance, un rejet range oppose au signal confirme est un conflit. */
+  const conflitTrend = arbitrate({
+    adxM15: 25,
+    feedActive: true,
+    trend: { confirmed: true, direction: 'BUY', score: 82 },
+    range: { signal: true, direction: 'SELL' },
+  });
+  eq(conflitTrend.state, ARBITRATION.CONFLIT, 'V4b tendance : conflit detecte');
+  eq(conflitTrend.direction, null, 'V4c tendance : aucune direction');
+  ok(conflitTrend.reason.includes('CONFLIT BUY/SELL'), 'V4d tendance : texte de conflit');
+  eq(CONFLIT_TEXTE, '\u26a0\ufe0f CONFLIT BUY/SELL : NE PAS ENTRER', 'V4e texte exact du bandeau');
+
+  /* V5 : aucune notification d'entree sur un conflit, meme en injectant l'etat brut. */
+  const notif = nextScalpNotification(
+    createScalpNotifState(),
+    { kind: 'rien', direction: null, price: 3615.5 },
+    Date.UTC(2026, 11, 29, 6, 17),
+    {},
+  );
+  ok(!notif.notify, 'V5 conflit : aucune notification d entree');
+
+  /* V6 : ADX M15 < 20 = range seul, la tendance n'est jamais confirmee. */
+  const rangeOnly = arbitrate({
+    adxM15: 12.3,
+    feedActive: true,
+    trend: { confirmed: true, direction: 'BUY', score: 86 },
+    range: { signal: false, direction: null },
+  });
+  eq(rangeOnly.state, ARBITRATION.AUCUN, 'V6 range : tendance non confirmee');
+  eq(rangeOnly.direction, null, 'V7 range : aucune direction');
+  ok(rangeOnly.reason.includes('cart'), 'V8 range : motif tendance ecartee');
+
+  /* V9 : en range, seul le rejet passe. */
+  const rangeSignal = arbitrate({
+    adxM15: 12.3,
+    feedActive: true,
+    trend: { confirmed: false, direction: null },
+    range: { signal: true, direction: 'SELL' },
+  });
+  eq(rangeSignal.state, ARBITRATION.SIGNAL, 'V9 range : rejet retenu');
+  eq(rangeSignal.source, 'RANGE', 'V10 range : source rejet');
+
+  /* V11 : ADX M15 >= 20 = tendance seule, le rejet range ne passe pas. */
+  const trendSignal = arbitrate({
+    adxM15: 25,
+    feedActive: true,
+    trend: { confirmed: true, direction: 'BUY' },
+    range: { signal: false, direction: null },
+  });
+  eq(trendSignal.state, ARBITRATION.SIGNAL, 'V11 tendance : signal retenu');
+  eq(trendSignal.source, 'TENDANCE', 'V12 tendance : source moteur');
+  const rangeInTrend = arbitrate({
+    adxM15: 25,
+    feedActive: true,
+    trend: { confirmed: false, direction: null },
+    range: { signal: true, direction: 'SELL' },
+  });
+  eq(rangeInTrend.state, ARBITRATION.AUCUN, 'V13 tendance : rejet range ecarte');
+
+  /* V14 : flux inactif bloque tout, meme un accord parfait. */
+  const frozen = arbitrate({
+    adxM15: 25,
+    feedActive: false,
+    trend: { confirmed: true, direction: 'BUY' },
+    range: { signal: false, direction: null },
+  });
+  eq(frozen.state, ARBITRATION.BLOQUE, 'V14 flux inactif : bloque');
+  ok(frozen.reason.includes('FLUX INACTIF'), 'V15 flux inactif : motif');
+
+  /* V16 : ADX M15 indisponible = pas de signal. */
+  eq(
+    arbitrate({ adxM15: null, feedActive: true, trend: { confirmed: true, direction: 'BUY' } }).state,
+    ARBITRATION.BLOQUE,
+    'V16 ADX M15 absent : bloque',
+  );
+
+  /* V17 : meme sens des deux cotes = pas de conflit. */
+  const accord = arbitrate({
+    adxM15: 12.3,
+    feedActive: true,
+    trend: { confirmed: true, direction: 'SELL' },
+    range: { signal: true, direction: 'SELL' },
+  });
+  eq(accord.state, ARBITRATION.SIGNAL, 'V17 accord : pas de conflit');
+
+  /* V18 : seuil de regime. */
+  eq(ADX_M15_SEUIL, 20, 'V18 seuil ADX M15 a 20');
+  eq(regimeFor(19.9), 'RANGE', 'V19 19,9 = range');
+  eq(regimeFor(20), 'TENDANCE', 'V20 20 = tendance');
+  eq(regimeFor(null), 'INCONNU', 'V21 ADX absent = inconnu');
+
+  /* V22 : l'app branche l'arbitrage sur le chemin d'alerte tendance. */
+  ok(appSrc.includes("from './regime_arbiter.js';"), 'V22 arbitre importe par l app');
+  ok(appSrc.includes("arb.state === ARBITRATION.SIGNAL && arb.source === 'TENDANCE'"), 'V23 alerte tendance soumise a l arbitrage');
+  ok(/const eligible =\s*\n\s*!arbBlock &&/.test(appSrc), 'V24 refus d arbitrage prioritaire');
+  ok(appSrc.includes('entr'), 'V25 motif de blocage present');
+
+  /* V26 : le scalp ne notifie pas en conflit ni en flux inactif. */
+  ok(appSrc.includes("const muted = view.kind === 'conflit' || view.kind === 'bloque';"), 'V26 conflit et flux muets');
+  ok(appSrc.includes('if (!view.feedActive) return;'), 'V27 aucune notification si flux inactif');
+  ok(appSrc.includes('if (!feedActiveNow()) return;'), 'V28 notifications PR coupees si flux inactif');
+  ok(appSrc.includes("kind = 'conflit';"), 'V29 vue scalp : etat conflit');
+  ok(appSrc.includes("kind = 'bloque';"), 'V30 vue scalp : etat bloque');
+
+  /* V31 : conflit journalise, une fois par bougie. */
+  ok(appSrc.includes('function journalConflict'), 'V31 conflit journalise');
+  ok(appSrc.includes("mode: 'CONFLIT'"), 'V32 mode CONFLIT au journal');
+  ok(appSrc.includes('conflit de r'), 'V33 motif du conflit journalise');
+
+  /* V34 : ADX toujours etiquete. */
+  ok(appSrc.includes('ADX M15 '), 'V34 ADX M15 etiquete');
+  ok(appSrc.includes('ADX M5'), 'V35 ADX M5 etiquete');
+  ok(appSrc.includes('function refusalLabel'), 'V36 refus ADX etiquete');
+  ok(appSrc.includes('const tagReasons'), 'V37 raisons du moteur etiquetees');
+  ok(!/row\('ADX', snapshot\.adx/.test(appSrc), 'V38 plus d ADX sans timeframe');
+
+  /* V39 : position suivie — bouton visible, reinitialisation, expiration 4 h. */
+  ok(appSrc.includes('id="reset-tracking"'), 'V39 bouton de reinitialisation present');
+  ok(appSrc.includes('POSITION SUIVIE</button>'), 'V40 libelle du bouton');
+  ok(appSrc.includes('const TRACK_EXPIRY_SECONDS = 4 * 3600;'), 'V41 expiration a 4 h');
+  ok(appSrc.includes("trade.status = 'expired'"), 'V42 expiration ecrite au suivi');
+  ok(appSrc.includes('Position suivie en cours'), 'V43 motif de blocage affiche');
+  ok(appSrc.includes('function openAgeLabel'), 'V44 age de la position affiche');
+  ok(appSrc.includes('state.lastAlertKey = null;'), 'V45 reset libere le slot');
+
+  /* V48 : en range, le moteur tendance ne s'affiche jamais comme confirme. */
+  ok(appSrc.includes("const trendSuppressed = regimeFor(state.adxM15) === REGIMES.RANGE && snapshot.state === 'CONFIRMÉ';"), 'V48 badge confirme masque en range');
+  ok(appSrc.includes("if (trendSuppressed) return ['DIAGNOSTIC · RANGE', 'warn'];"), 'V49 badge diagnostic en range');
+  ok(appSrc.includes('non retenu en range'), 'V50 note directionnelle en range');
+
+  /* V51 : la carte signaux affiche le total du score, pas un tiret. */
+  ok(appSrc.includes("const signalScore = (s) => (s && s.score && typeof s.score === 'object' ? s.score.total : s && s.score);"), 'V51 score du signal lu sur son total');
+  ok(appSrc.includes('score ${scoreLabel(signalScore(s))}/100'), 'V52 carte signaux : score lisible');
+
+  /* V53 : en range, les niveaux et la gestion du moteur tendance ne s'affichent pas. */
+  ok(appSrc.includes('Niveaux du moteur tendance non retenus en range'), 'V53 niveaux tendance masques en range');
+  ok(appSrc.includes("snapshot.state !== 'CONFIRMÉ' || trendSuppressed"), 'V54 gestion masquee en range');
+
+  /* V46 : Pullback+Rejet intact. */
+  ok(appSrc.includes("from './pullback_rejet.js';"), 'V46 Pullback+Rejet toujours branche');
+  ok(appSrc.includes('function prCard'), 'V47 carte Pullback+Rejet intacte');
+}
 
 /* -------------------------------------------------------------- resultat */
 

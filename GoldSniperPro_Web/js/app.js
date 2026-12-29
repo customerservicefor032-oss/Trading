@@ -1,6 +1,19 @@
 import { trailingStop } from './trailing.js';
 import { DerivClient, GOLD_SYMBOL } from './deriv.js';
-import { DEFAULT_SETTINGS, REFUSAL_LABELS, adx, atr, ema, evaluate, fmt, levelsFor, sizePosition } from './engine.js';
+import {
+  DEFAULT_SETTINGS,
+  MARKET_CLOSED_SECONDS,
+  MAX_QUOTE_AGE_SECONDS,
+  REFUSAL_LABELS,
+  adx,
+  atr,
+  ema,
+  evaluate,
+  fmt,
+  levelsFor,
+  sizePosition,
+} from './engine.js';
+import { ARBITRATION, CONFLIT_TEXTE, REGIMES, arbitrate, regimeFor } from './regime_arbiter.js';
 import { PR_STATES, evaluatePullbackRejet, prAlertKey } from './pullback_rejet.js';
 import { PR_NOTIF_MODES, PR_NOTIF_TAG, createPrNotifState, nextPrNotification, prNotificationText } from './pr_notify.js';
 import { RANGE_STATES, evaluateRangeRejet } from './range_rejet.js';
@@ -113,7 +126,10 @@ const nf = (value, digits = 2) => (value == null || Number.isNaN(value) ? '—' 
    meme entree, pas une nouvelle. */
 const CONFIRM_ALERT_COOLDOWN_MS = 30 * 60 * 1000;
 
-const scoreLabel = (value) =>
+/* Le signal porte l'objet de score, la carte affiche son total. */
+  const signalScore = (s) => (s && s.score && typeof s.score === 'object' ? s.score.total : s && s.score);
+
+  const scoreLabel = (value) =>
   value == null || !Number.isFinite(Number(value)) ? '—' : String(Math.round(Number(value)));
 
 let toastTimer = null;
@@ -426,6 +442,8 @@ function addJournal(entry) {
 
 /* --------------------------------------------------- suivi du résultat des alertes */
 
+const TRACK_EXPIRY_SECONDS = 4 * 3600;
+
 /** Enregistre un signal pour mesurer ce qu'il devient, alertable ou non. */
 function trackStart(entry) {
   if (state.tracking.some((t) => t.id === entry.id)) return;
@@ -458,6 +476,26 @@ function trackUpdate() {
 
   for (const trade of state.tracking) {
     if (trade.status !== 'open') continue;
+
+    /* Aucun TP ni SL touché après 4 h : la position suivie expire et libère le
+       slot, sinon elle bloquerait les signaux en silence. */
+    if (trade.trigger && now() - trade.trigger >= TRACK_EXPIRY_SECONDS) {
+      const last = closed[closed.length - 1];
+      const risk = Math.abs(trade.entry - trade.stop);
+      trade.status = 'expired';
+      trade.expiredBy = '4 h sans TP ni SL';
+      trade.exitAt = now();
+      trade.exitPrice = last ? last.close : null;
+      if (last && risk > 0) {
+        const r = ((last.close - trade.entry) * (trade.direction === 'BUY' ? 1 : -1)) / risk;
+        trade.resultR1 = r;
+        trade.resultR2 = r;
+        trade.resultR3 = r;
+        trade.resultRManaged = r;
+      }
+      changed = true;
+      continue;
+    }
 
     /* Les bougies qui suivent le déclencheur sont sorties du buffer : le
        résultat est inconnu, jamais compté comme gagnant ou perdant. */
@@ -511,6 +549,13 @@ function dailyLosses() {
   return state.tracking.filter(
     (t) => t.alertEligible !== false && t.status === 'loss' && t.exitAt && nyDayKey(t.exitAt) === today,
   ).length;
+}
+
+/** Age de la position suivie qui occupe le slot, pour dire pourquoi un signal est retenu. */
+function openAgeLabel() {
+  const open = state.tracking.find((t) => t.alertEligible !== false && t.status === 'open');
+  if (!open || !open.trigger) return '';
+  return ` depuis ${Math.max(1, Math.round((now() - open.trigger) / 60))} min`;
 }
 
 function openTrades() {
@@ -594,20 +639,38 @@ function alertOn(snapshot) {
   const slotsBlocked = openTrades() >= maxOpen;
   const session = sessionOf(snapshot.triggerCandleEpoch);
 
-  const eligible = shouldAlert(snapshot, state.settings, {
-    newsBlocked: Boolean(news),
-    dailyBlocked: blocked,
-    slotsBlocked,
+  /* Un seul régime actif : en range M15, le moteur tendance ne peut pas
+     envoyer d'entrée, et un désaccord entre les deux modules bloque tout. */
+  const arbRangeDir = rangeSignalDirection();
+  const arb = arbitrate({
+    adxM15: state.adxM15,
+    feedActive: feedActiveNow(),
+    trend: { confirmed: true, direction: snapshot.direction, score: snapshot.score },
+    range: { signal: Boolean(arbRangeDir), direction: arbRangeDir },
   });
+  const arbBlock =
+    arb.state === ARBITRATION.SIGNAL && arb.source === 'TENDANCE'
+      ? null
+      : `${arb.reason} — entrée tendance bloquée`;
+
+  const eligible =
+    !arbBlock &&
+    shouldAlert(snapshot, state.settings, {
+      newsBlocked: Boolean(news),
+      dailyBlocked: blocked,
+      slotsBlocked,
+    });
 
   const rejectReason = eligible
     ? null
-    : news
+    : arbBlock
+      ? arbBlock
+      : news
       ? `Annonce ${news.label}`
       : blocked
         ? `Coupure : ${dailyLosses()} pertes aujourd'hui (limite ${state.settings.dailyMaxLosses})`
         : slotsBlocked
-          ? `Position déjà en cours (${openTrades()}/${maxOpen})`
+          ? `Position suivie en cours (${openTrades()}/${maxOpen})${openAgeLabel()} : signaux bloqués`
           : state.settings.sessionMode === 'NY_ONLY' && session !== SESSIONS.NEWYORK
             ? `Hors session New York (${session})`
             : state.settings.sessionFilter && session === SESSIONS.ASIE
@@ -846,6 +909,8 @@ function publishPrNotification(result) {
   persist(STORAGE.prNotif, state.prNotif);
   if (!decision.notify) return;
   if (!state.settings.notif) return;
+  /* Flux inactif : aucun signal ne part, donc aucune notification non plus. */
+  if (!feedActiveNow()) return;
 
   let riskAmount = null;
   let riskUnit = '$';
@@ -938,45 +1003,82 @@ function plannedLevels(direction, snap, price) {
   return levelsFor({ direction, entry, stopUsd, settings: DEFAULT_SETTINGS });
 }
 
+/** Un seul ADX par timeframe, toujours etiquete. */
+const tfLabel = (mode) => (mode === 'M15_SCALPING' ? 'M15' : 'M5');
+
+function refusalLabel(code, mode) {
+  const label = REFUSAL_LABELS[code] || code || 'ATTENTE';
+  return code === 'ADX' ? `ADX ${tfLabel(mode)} insuffisant` : label;
+}
+
+/** Les raisons du moteur nomment l ADX sans timeframe : on l ajoute a l affichage. */
+const tagReasons = (reasons, mode) =>
+  (reasons || []).map((r) => String(r).replace(/^ADX /, `ADX ${tfLabel(mode)} `));
+
+function feedActiveNow() {
+  if (!state.quote || !state.m5.length) return false;
+  if (now() - state.quote.epochSeconds > MAX_QUOTE_AGE_SECONDS) return false;
+  return now() - state.m5[state.m5.length - 1].epochSeconds <= MARKET_CLOSED_SECONDS;
+}
+
+function rangeSignalDirection() {
+  const r = state.range;
+  if (!r) return null;
+  if (r.state === RANGE_STATES.SIGNAL_BUY) return 'BUY';
+  if (r.state === RANGE_STATES.SIGNAL_SELL) return 'SELL';
+  return null;
+}
+
 function scalpView(adxM15) {
   const d = state.decision;
   const snap = (d && d.snapshot) || {};
   const score = Number.isFinite(snap.score) ? snap.score : null;
   const price = state.quote ? (state.quote.bid + state.quote.ask) / 2 : null;
-  const regime = Number.isFinite(adxM15) ? (adxM15 < 20 ? 'RANGE' : 'TENDANCE') : null;
+  const regime = regimeFor(adxM15);
+  const feed = feedActiveNow();
+  const rangeDir = rangeSignalDirection();
+  const trendConfirmed = Boolean(d && d.type === 'signal');
+  const trendDir = trendConfirmed ? d.signal.direction : null;
+
   let v2 = null;
   if (snap.direction && Number.isFinite(snap.atr) && Number.isFinite(snap.emaSlow)) {
     v2 = scoreV2({ direction: snap.direction, atrValue: snap.atr, m15Atr: state.m15Atr, snapshot: snap, settings: DEFAULT_SETTINGS });
   }
 
-  const range = state.range;
-  const rangeSignal = Boolean(range) && (range.state === RANGE_STATES.SIGNAL_BUY || range.state === RANGE_STATES.SIGNAL_SELL);
+  const arb = arbitrate({
+    adxM15,
+    feedActive: feed,
+    trend: { confirmed: trendConfirmed, direction: trendDir, score },
+    range: { signal: Boolean(rangeDir), direction: rangeDir },
+  });
 
   let kind = 'rien';
-  let direction = snap.direction || null;
+  let direction = arb.direction;
   let levels = null;
-  let reason = (d && d.reasons && d.reasons[0]) || 'Aucun signal.';
+  let reason = arb.reason;
   let triggerEpoch = snap.lastCandleEpoch ?? null;
 
-  if (d && d.type === 'signal') {
-    kind = 'confirme';
-    direction = d.signal.direction;
-    levels = d.signal.levels;
-    reason = `Note ${score}/100 : signal confirmé.`;
-  } else if (direction && score !== null && score >= 65 && score < 70) {
-    kind = 'potentiel';
-    levels = plannedLevels(direction, snap, price);
-    reason = `Note ${score}/100 : potentiel, il manque ${70 - score} point(s). Aucune entrée.`;
-  } else if (rangeSignal) {
+  if (arb.state === ARBITRATION.CONFLIT) {
+    kind = 'conflit';
+    reason = arb.reason;
+  } else if (arb.state === ARBITRATION.BLOQUE) {
+    kind = 'bloque';
+    reason = arb.reason;
+  } else if (arb.state === ARBITRATION.SIGNAL && arb.source === 'RANGE') {
     kind = 'range_signal';
-    direction = range.levels.direction;
-    levels = range.levels;
-    triggerEpoch = range.levels.triggerCandleEpoch ?? triggerEpoch;
-    reason = range.reason;
-  } else if (range && range.state === RANGE_STATES.VEILLE) {
+    levels = state.range.levels;
+    triggerEpoch = (state.range.levels && state.range.levels.triggerCandleEpoch) || triggerEpoch;
+  } else if (arb.state === ARBITRATION.SIGNAL && arb.source === 'TENDANCE') {
+    kind = 'confirme';
+    levels = d.signal.levels;
+  } else if (regime === REGIMES.RANGE && state.range && state.range.state === RANGE_STATES.VEILLE) {
     kind = 'range_veille';
     direction = null;
-    reason = range.reason;
+  } else if (regime === REGIMES.TENDANCE && feed && snap.direction && score !== null && score >= 65 && score < 70) {
+    kind = 'potentiel';
+    direction = snap.direction;
+    levels = Number.isFinite(snap.atr) ? plannedLevels(direction, snap, price) : null;
+    reason = `Note ${score}/100 : potentiel, il manque ${70 - score} point(s). Aucune entrée.`;
   }
 
   const risk = kind === 'confirme' && levels ? riskFor001({ levels }).amount : null;
@@ -994,6 +1096,11 @@ function scalpView(adxM15) {
     price,
     triggerEpoch,
     risk,
+    feedActive: feed,
+    trendDirection: snap.direction || null,
+    trendScore: score,
+    conflict: arb.state === ARBITRATION.CONFLIT,
+    arb,
   };
 }
 
@@ -1080,22 +1187,71 @@ function journalRangeSignal(view) {
   trackStart(entry);
 }
 
+function journalConflict(view) {
+  if (!view || view.kind !== 'conflit') return;
+  const d = state.decision;
+  const snap = (d && d.snapshot) || {};
+  const id = `CONFLIT|${view.trendDirection || '?'}|${snap.lastCandleEpoch}`;
+  if (state.journal.some((e) => e.id === id)) return;
+  addJournal({
+    id,
+    at: now(),
+    trigger: snap.lastCandleEpoch,
+    mode: 'CONFLIT',
+    regime: view.regime,
+    direction: view.trendDirection || 'NEUTRE',
+    state: 'CONFLIT',
+    score: view.score,
+    scoreV2: view.scoreV2,
+    factors: [],
+    entry: null,
+    stop: null,
+    tp1: null,
+    tp2: null,
+    tp3: null,
+    adx: view.adx ?? null,
+    rsi: snap.rsi ?? null,
+    atr: snap.atr ?? null,
+    spread: state.quote ? state.quote.spread : null,
+    lot: null,
+    riskUsd: null,
+    riskPct: null,
+    capital: null,
+    capitalReal: null,
+    unit: null,
+    accountType: null,
+    contractSize: null,
+    alertEligible: false,
+    alertRejectReason: 'conflit de régime : aucune entrée',
+  });
+}
+
 function updateScalpState(adxM15) {
   const view = scalpView(adxM15);
   state.scalp = view;
   journalShadow(view);
   journalRangeSignal(view);
+  journalConflict(view);
 
+  /* Ni conflit ni flux inactif ne produisent une notification d'entrée. */
+  const muted = view.kind === 'conflit' || view.kind === 'bloque';
   const decision = nextScalpNotification(
     state.scalpNotif,
-    { kind: view.kind, direction: view.direction, triggerEpoch: view.triggerEpoch, price: view.price, levels: view.levels },
+    {
+      kind: muted ? 'rien' : view.kind,
+      direction: view.direction,
+      triggerEpoch: view.triggerEpoch,
+      price: view.price,
+      levels: view.levels,
+    },
     Date.now(),
     { mode: state.settings.scalpNotifMode || SCALP_MODES.ALL },
   );
   state.scalpNotif = decision.next;
   persist(STORAGE.scalpNotif, state.scalpNotif);
-  if (!decision.notify) return;
+  if (muted || !decision.notify) return;
   if (!state.settings.notif) return;
+  if (!view.feedActive) return;
 
   const payload = { ...view, event: decision.event, why: decision.why };
   if (decision.event === 'invalide') payload.direction = state.scalpNotif.lastDirection || view.direction;
@@ -1122,16 +1278,24 @@ function scalpNotifModeBar() {
 function scalpStateCard() {
   const v = state.scalp;
   if (!v) return '';
-  const tone = v.kind === 'confirme' || v.kind === 'range_signal'
-    ? (v.direction === 'SELL' ? 'sell' : 'buy')
-    : v.kind === 'potentiel' ? 'idle' : '';
-  const head = v.kind === 'confirme'
-    ? `✅ CONFIRMÉ ${v.direction} ${v.score ?? '—'}/100`
-    : v.kind === 'potentiel'
-      ? `👀 POTENTIEL ${v.direction} ${v.score ?? '—'}/100`
-      : v.kind === 'range_signal'
-        ? (v.direction === 'BUY' ? RANGE_STATES.SIGNAL_BUY : RANGE_STATES.SIGNAL_SELL)
-        : v.kind === 'range_veille' ? RANGE_STATES.VEILLE : '⏳ RIEN À FAIRE';
+  const tone = v.kind === 'conflit'
+    ? 'conflict'
+    : v.kind === 'bloque'
+      ? 'frozen'
+      : v.kind === 'confirme' || v.kind === 'range_signal'
+        ? (v.direction === 'SELL' ? 'sell' : 'buy')
+        : v.kind === 'potentiel' ? 'idle' : '';
+  const head = v.kind === 'conflit'
+    ? CONFLIT_TEXTE
+    : v.kind === 'bloque'
+      ? '⛔ FLUX INACTIF'
+      : v.kind === 'confirme'
+        ? `✅ CONFIRMÉ ${v.direction} ${v.score ?? '—'}/100`
+        : v.kind === 'potentiel'
+          ? `👀 POTENTIEL ${v.direction} ${v.score ?? '—'}/100`
+          : v.kind === 'range_signal'
+            ? (v.direction === 'BUY' ? RANGE_STATES.SIGNAL_BUY : RANGE_STATES.SIGNAL_SELL)
+            : v.kind === 'range_veille' ? RANGE_STATES.VEILLE : '⏳ RIEN À FAIRE';
   const nf2 = (x) => (Number.isFinite(x) ? x.toFixed(2) : '—');
   const l = v.levels
     ? `<div class="levels" style="margin-top:6px">
@@ -1142,7 +1306,9 @@ function scalpStateCard() {
        </div>`
     : '';
   const contexte = `<div class="levels" style="margin-top:6px">
-      <div class="row"><span>Régime</span><span>${v.regime || '—'}${Number.isFinite(v.adxM15) ? ` · ADX ${v.adxM15.toFixed(1)}` : ''}</span></div>
+      <div class="row"><span>Régime (ADX M15)</span><span>${v.regime || '—'}${Number.isFinite(v.adxM15) ? ` · ADX M15 ${v.adxM15.toFixed(1)}` : ''}</span></div>
+      <div class="row"><span>ADX M5</span><span>${Number.isFinite(v.adx) ? v.adx.toFixed(2) : '—'}</span></div>
+      <div class="row"><span>Note tendance (diagnostic)</span><span>${v.trendScore === null ? '—' : `${v.trendScore}/100`}</span></div>
       <div class="row"><span>Score v2 (ombre)</span><span>${v.scoreV2 === null ? '—' : `${v.scoreV2}/100`}</span></div>
       ${v.kind === 'confirme' && Number.isFinite(v.risk) ? `<div class="row"><span>Risque 0,01 lot</span><span>${v.risk.toFixed(2)} $</span></div>` : ''}
     </div>`;
@@ -1441,6 +1607,36 @@ function renderDecision() {
   }
   if (decision.type === 'signal') {
     const s = decision.signal;
+
+    /* Le moteur tendance a confirme, mais le regime M15 peut interdire l'entree :
+       range, conflit avec le rejet, ou flux inactif. */
+    const dirRange = rangeSignalDirection();
+    const arbCard = arbitrate({
+      adxM15: state.adxM15,
+      feedActive: feedActiveNow(),
+      trend: { confirmed: true, direction: s.direction, score: signalScore(s) },
+      range: { signal: Boolean(dirRange), direction: dirRange },
+    });
+    if (!(arbCard.state === ARBITRATION.SIGNAL && arbCard.source === 'TENDANCE')) {
+      const conflitCard = arbCard.state === ARBITRATION.CONFLIT;
+      box.innerHTML = `
+        <article class="card">
+          <div class="card-head"><h3>SIGNAL TENDANCE ÉCARTÉ</h3><span class="badge warn">DIAGNOSTIC</span></div>
+          <div class="pr-state ${conflitCard ? 'conflict' : 'frozen'}">${conflitCard ? CONFLIT_TEXTE : arbCard.reason}</div>
+          <p class="muted tiny" style="margin-top:8px">${s.direction} ${scoreLabel(signalScore(s))}/100 non retenu :
+            ${arbCard.reason} Aucune entrée, aucune notification d'entrée.</p>
+          <div class="levels">
+            <div class="row"><span>Régime (ADX M15)</span><span>${regimeFor(state.adxM15)}${
+              Number.isFinite(state.adxM15) ? ` · ADX M15 ${nf(state.adxM15, 1)}` : ''
+            }</span></div>
+            <div class="row"><span>ADX M5</span><span>${s.adx == null ? '—' : nf(s.adx, 2)}</span></div>
+          </div>
+          <ul class="reasons">${tagReasons(s.reasons, s.mode).map((r) => `<li>${r}</li>`).join('')}</ul>
+        </article>
+        ${scalpStateCard()}${prCard()}`;
+      return;
+    }
+
   const trailingLevel = s.levels
     ? trailingStop(s.mode === 'M5_SCALPING' ? state.m5 : state.m15, {
       direction: s.direction,
@@ -1455,7 +1651,7 @@ function renderDecision() {
       <article class="signal-card ${s.direction === 'BUY' ? 'buy' : 'sell'}">
         <div class="signal-head">
           <span class="signal-dir ${s.direction === 'BUY' ? 'buy' : 'sell'}">${s.direction} XAUUSD</span>
-          <span class="signal-score">score ${scoreLabel(s.score)}/100</span>
+          <span class="signal-score">score ${scoreLabel(signalScore(s))}/100</span>
         </div>
         <div class="levels">
           <div class="row"><span>Entrée</span><span>${nf(s.levels.entry)}</span></div>
@@ -1463,7 +1659,7 @@ function renderDecision() {
           <div class="row"><span>TP1 / TP2 / TP3</span><span>${nf(s.levels.tp1)} · ${nf(s.levels.tp2)} · ${nf(s.levels.tp3)}</span></div>
           <div class="row"><span>Volume</span><span>${plan.lots ? `${nf(plan.lots)} lot` : 'refusé'}</span></div>
         </div>
-        <ul class="reasons">${s.reasons.map((r) => `<li>${r}</li>`).join('')}</ul>
+        <ul class="reasons">${tagReasons(s.reasons, s.mode).map((r) => `<li>${r}</li>`).join('')}</ul>
       </article>
       ${scalpStateCard()}${prCard()}`;
     return;
@@ -1490,9 +1686,9 @@ function renderDecision() {
     <article class="card">
       <div class="card-head">
         <h3>AUCUN SIGNAL ${scalpLabel}</h3>
-        <span class="badge warn">${REFUSAL_LABELS[decision.code] || decision.code || 'ATTENTE'}</span>
+        <span class="badge warn">${refusalLabel(decision.code, state.mode)}</span>
       </div>
-      <ul class="reasons">${(decision.reasons || []).map((r) => `<li>${r}</li>`).join('')}</ul>
+      <ul class="reasons">${tagReasons(decision.reasons, state.mode).map((r) => `<li>${r}</li>`).join('')}</ul>
       ${dirLine}
     </article>`;
 }
@@ -1508,8 +1704,8 @@ function renderSignals() {
   if (decision.type !== 'signal') {
     box.innerHTML = `
       <article class="card">
-        <div class="card-head"><h3>SIGNAUX M5</h3><span class="badge warn">${REFUSAL_LABELS[decision.code] || decision.code || 'ATTENTE'}</span></div>
-        <ul class="reasons">${(decision.reasons || []).map((r) => `<li>${r}</li>`).join('')}</ul>
+        <div class="card-head"><h3>SIGNAUX M5</h3><span class="badge warn">${refusalLabel(decision.code, state.mode)}</span></div>
+        <ul class="reasons">${tagReasons(decision.reasons, state.mode).map((r) => `<li>${r}</li>`).join('')}</ul>
         <div class="levels" style="margin-top:10px">
           <div class="row"><span>Capital</span><span>${nf(state.settings.capital, 0)} ${state.settings.accountType === 'cent' ? 'cent' : 'USD'}</span></div>
           <div class="row"><span>Risque par trade</span><span>${nf(state.settings.risk, 1)} % = ${nf(budget, 2)} ${state.settings.accountType === 'cent' ? 'cent' : 'USD'}</span></div>
@@ -1554,7 +1750,7 @@ function renderSignals() {
       <div class="row-buttons">
         <button class="ghost" id="copy-levels">COPIER LES NIVEAUX</button>
       </div>
-      <ul class="reasons">${s.reasons.map((r) => `<li>${r}</li>`).join('')}</ul>
+      <ul class="reasons">${tagReasons(s.reasons, s.mode).map((r) => `<li>${r}</li>`).join('')}</ul>
     </article>`;
 }
 
@@ -1572,7 +1768,40 @@ function renderScalp() {
     return;
   }
 
+  const feedOk = feedActiveNow();
+  const conflit = state.scalp && state.scalp.conflict;
+  const bannerHtml = conflit
+    ? `<article class="card"><div class="pr-state conflict">${CONFLIT_TEXTE}</div>
+         <p class="muted tiny">Le rejet de range et le moteur tendance se contredisent au même prix.
+         Aucune entrée, aucune notification d'entrée. Le conflit est journalisé.</p></article>`
+    : feedOk
+      ? ''
+      : `<article class="card"><div class="pr-state frozen">⛔ FLUX INACTIF</div>
+           <p class="muted tiny">Cotation ou bougies trop anciennes : les signaux sont bloqués et aucune
+           notification d'entrée ne part.</p></article>`;
+
+  const openTracked = state.tracking.filter((t) => t.status === 'open');
+  const oldestOpen = openTracked[openTracked.length - 1];
+  const trackingHtml = `<article class="card">
+      <div class="card-head"><h3>POSITION SUIVIE</h3><span class="badge ${openTracked.length ? 'warn' : 'ok'}">${
+        openTracked.length ? `${openTracked.length} en cours` : 'aucune'
+      }</span></div>
+      <p class="muted tiny">${
+        openTracked.length
+          ? `Occupe le slot depuis ${Math.max(1, Math.round((now() - oldestOpen.trigger) / 60))} min. ` +
+            "Tant qu'elle est ouverte, les nouveaux signaux sont retenus : le motif exact est affiché sous la carte d'analyse. " +
+            'Elle expire seule après 4 h sans TP ni SL touché.'
+          : 'Aucune position suivie : les signaux ne sont pas retenus par ce slot.'
+      }</p>
+      <div class="row-buttons"><button class="ghost" id="reset-tracking">RÉINITIALISER LA POSITION SUIVIE</button></div>
+    </article>`;
+
+  /* En range M15, un signal du moteur tendance reste un diagnostic : il ne
+     s'affiche jamais comme confirmé. */
+  const trendSuppressed = regimeFor(state.adxM15) === REGIMES.RANGE && snapshot.state === 'CONFIRMÉ';
+
   const badge = (() => {
+    if (trendSuppressed) return ['DIAGNOSTIC · RANGE', 'warn'];
     if (snapshot.state === 'CONFIRMÉ' && snapshot.executionBlocked) return ['RISQUE REFUSÉ', 'bad'];
     if (snapshot.state === 'CONFIRMÉ') return ['CONFIRMÉ', 'ok'];
     if (snapshot.state === 'POTENTIEL') {
@@ -1582,6 +1811,13 @@ function renderScalp() {
   })();
 
   const stateText = (() => {
+    if (trendSuppressed) {
+      return (
+        `Moteur tendance ${snapshot.direction} à ${scoreLabel(snapshot.score)}/100, ` +
+        `mais ADX M15 ${Number.isFinite(state.adxM15) ? state.adxM15.toFixed(1) : '—'} sous 20 : régime range. ` +
+        "Ce score reste un diagnostic. Aucune entrée tendance, aucune notification d'entrée."
+      );
+    }
     if (snapshot.state === 'CONFIRMÉ' && snapshot.executionBlocked) {
       return 'Signal techniquement confirmé, mais NON EXÉCUTABLE dans ce budget.';
     }
@@ -1608,8 +1844,12 @@ function renderScalp() {
   const dirRows = [
     row('Prix actuel', `${nf(snapshot.price)} USD`),
     row('Spread reçu', snapshot.spread == null ? '—' : `${nf(snapshot.spread)} USD`),
+    row(
+      'Régime (ADX M15)',
+      `${regimeFor(state.adxM15)}${Number.isFinite(state.adxM15) ? ` · ADX M15 ${nf(state.adxM15, 1)}` : ''}`,
+    ),
     row(`ATR ${snapshot.mode.entryLabel}`, snapshot.atr == null ? '—' : `${nf(snapshot.atr)} USD`),
-    row('ADX', snapshot.adx == null ? '—' : nf(snapshot.adx)),
+    row(`ADX ${snapshot.mode.entryLabel}`, snapshot.adx == null ? '—' : nf(snapshot.adx)),
     row('RSI', snapshot.rsi == null ? '—' : nf(snapshot.rsi)),
   ];
   if (structure) {
@@ -1658,7 +1898,10 @@ function renderScalp() {
       atrValue: snapshot.atr,
     })
     : null;
-  const levelsHtml = levels
+  const levelsHtml = trendSuppressed
+    ? `<p class="muted small">Niveaux du moteur tendance non retenus en range : aucun ordre, aucun lot.
+         Le rejet de range, s'il se déclenche, donne ses propres niveaux.</p>`
+    : levels
     ? [
         row("Prix d'entrée", nf(levels.entry ?? levels.entryLow)),
         row('Stop Loss', nf(levels.stopLoss)),
@@ -1684,7 +1927,7 @@ function renderScalp() {
     : '<p class="muted tiny">Aucune configuration de price action sur la dernière bougie.</p>';
 
   const managementHtml = (() => {
-    if (!levels || snapshot.state !== 'CONFIRMÉ') return '';
+    if (!levels || snapshot.state !== 'CONFIRMÉ' || trendSuppressed) return '';
     const sinceTrigger = entryCandles.filter((c) => c.epochSeconds > snapshot.triggerCandleEpoch);
     const managed = manageSignal({ direction: snapshot.direction, levels }, sinceTrigger);
     if (!managed) return '';
@@ -1732,9 +1975,12 @@ function renderScalp() {
   const dirText = snapshot.direction === 'NEUTRE' ? 'PAS DE DIRECTION' : snapshot.direction;
   const dirNote = snapshot.direction === 'NEUTRE'
     ? 'Écart de preuves insuffisant pour trancher.'
-    : `${snapshot.state} · score ${scoreLabel(snapshot.score)}/100`;
+    : trendSuppressed
+      ? `DIAGNOSTIC · score ${scoreLabel(snapshot.score)}/100 · non retenu en range`
+      : `${snapshot.state} · score ${scoreLabel(snapshot.score)}/100`;
 
   box.innerHTML = `
+    ${bannerHtml}
     <div class="direction ${dirClass}">
       <strong>${dirText}</strong>
       <span>${dirNote}</span>
@@ -1747,7 +1993,7 @@ function renderScalp() {
       <p class="muted tiny">Entrée ${snapshot.mode.entryLabel} · Confirmation ${snapshot.mode.confirmLabel} · Contexte ${snapshot.mode.contextLabel}${snapshot.mode.entryLabel === 'M5' ? '' : ' · note et niveaux : moteur M5'}</p>
       <p class="small" style="margin:8px 0 10px">${stateText}</p>
       <div class="kv">${dirRows.join('')}</div>
-      <ul class="reasons">${snapshot.reasons.map((r) => `<li>${r}</li>`).join('')}</ul>
+      <ul class="reasons">${tagReasons(snapshot.reasons, state.mode).map((r) => `<li>${r}</li>`).join('')}</ul>
       ${skippedHtml}
     </article>
 
@@ -1763,6 +2009,8 @@ function renderScalp() {
       ${levels?.message ? `<p class="muted tiny" style="margin-top:8px">${levels.message}</p>` : ''}
     </article>
     ${managementHtml}
+
+    ${trackingHtml}
 
     ${smcHtml}
 
@@ -1830,7 +2078,7 @@ function renderChart() {
     tile('EMA 200', nf(ema(closes, 200).at(-1))),
     tile('RSI 14', nf(state.analysis[state.mode]?.rsi)),
     tile('ATR 14', nf(state.analysis[state.mode]?.atr)),
-    tile('ADX 14', nf(state.analysis[state.mode]?.adx)),
+    tile(`ADX 14 ${state.chartTf === 300 ? 'M5' : state.chartTf === 900 ? 'M15' : 'H1'}`, nf(adx(chartCandles(), 14).at(-1))),
     tile('Bougies', `${candles.length}`),
   ].join('');
 }
@@ -2330,7 +2578,7 @@ function renderJournal() {
           <span class="entry-dir ${dir}">${entry.direction} · ${entry.mode}</span>
           <span class="entry-time">${time}</span>
         </div>
-        <div class="entry-detail">score ${nf(entry.score, 0)}/100 · ADX ${nf(entry.adx, 1)} · RSI ${nf(entry.rsi, 1)} · ATR ${nf(entry.atr, 2)} · spread ${nf(entry.spread, 2)}</div>
+        <div class="entry-detail">score ${nf(entry.score, 0)}/100 · ADX ${tfLabel(entry.mode)} ${nf(entry.adx, 1)} · RSI ${nf(entry.rsi, 1)} · ATR ${nf(entry.atr, 2)} · spread ${nf(entry.spread, 2)}</div>
         <div class="entry-detail">entrée ${nf(entry.entry)} · SL ${nf(entry.stop)} · TP1 ${nf(entry.tp1)} · TP2 ${nf(entry.tp2)} · TP3 ${nf(entry.tp3)}</div>
         <div class="entry-detail">${size}${outcomeText(tracked)}</div>
         <div class="entry-detail">${badge}${reason}</div>
@@ -2366,7 +2614,7 @@ function statsRows(stats) {
     row('Résultat en $', `${nf(stats.resultUsd, 2)} $`, stats.resultUsd > 0 ? 'ok' : 'bad'),
     row('Résultat en % du capital', stats.resultPct == null ? '—' : `${nf(stats.resultPct, 2)} %`, stats.resultPct > 0 ? 'ok' : 'bad'),
     row('Score moyen gagnants / perdants', `${avg(stats.avgWinner.score)} / ${avg(stats.avgLoser.score)}`),
-    row('ADX moyen gagnants / perdants', `${avg(stats.avgWinner.adx)} / ${avg(stats.avgLoser.adx)}`),
+    row('ADX M5 moyen gagnants / perdants', `${avg(stats.avgWinner.adx)} / ${avg(stats.avgLoser.adx)}`),
     row('RSI moyen gagnants / perdants', `${avg(stats.avgWinner.rsi)} / ${avg(stats.avgLoser.rsi)}`),
     warn,
   ].join('');
@@ -2920,6 +3168,27 @@ function wire() {
       render();
       return;
     }
+    const resetTracking = event.target.closest && event.target.closest('#reset-tracking');
+    if (resetTracking) {
+      const open = state.tracking.filter((t) => t.status === 'open');
+      for (const trade of open) {
+        trade.status = 'expired';
+        trade.expiredBy = 'réinitialisée manuellement';
+        trade.exitAt = now();
+      }
+      state.lastAlertKey = null;
+      state.lastAlertAt = null;
+      persist(STORAGE.tracking, state.tracking);
+      toast(
+        open.length
+          ? `${open.length} position(s) suivie(s) réinitialisée(s) : les signaux repartent.`
+          : 'Aucune position suivie à réinitialiser.',
+        'ok',
+      );
+      render();
+      return;
+    }
+
     const button = event.target.closest && event.target.closest('#pr-notif-on, #pr-notif-test');
     if (!button) return;
     if (button.id === 'pr-notif-on') enableNotifications();
