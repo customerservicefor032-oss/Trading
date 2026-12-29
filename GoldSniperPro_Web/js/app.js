@@ -193,7 +193,7 @@ function beep(kind = 'signal') {
 function log(message) {
   state.logs.unshift(`${new Date().toLocaleTimeString('fr-FR')} · ${message}`);
   state.logs = state.logs.slice(0, 120);
-  if (state.tab === 'diagno') render();
+  if (state.tab === 'reglages') render();
 }
 
 function load() {
@@ -1599,6 +1599,53 @@ function lotPanel() {
 
 /** Contexte du moteur unique : prix, spread, news, quota du jour. */
 /** Perte journalière : seules les entrées du moteur unique comptent. */
+function capitalLabel() {
+  const capital = Number(state.settings.capital) || 0;
+  return state.settings.accountType === 'cent'
+    ? `${nf(capital, 0)} cent = ${nf(capital / 100, 2)} $ réel`
+    : `${nf(capital, 2)} $`;
+}
+
+function trendEntriesToday(jour) {
+  return state.journal.filter((e) => e && e.engine === 'TREND_PULLBACK' && e.at && nyDayKey(e.at) === jour);
+}
+
+/** Résout un signal Trend Pullback en R, avec les règles de la carte. */
+function resolveTrendJournal(nowSeconds) {
+  const closed = state.m5.filter((c) => c.epochSeconds + 300 <= nowSeconds);
+  const max = TP_DEFAULTS.expiryCandles;
+  let changed = false;
+  for (const e of state.journal) {
+    if (!e || e.engine !== 'TREND_PULLBACK' || e.r !== undefined) continue;
+    const apres = closed.filter((c) => c.epochSeconds > e.trigger);
+    let r = null;
+    for (let i = 0; i < apres.length; i += 1) {
+      const c = apres[i];
+      const sortie = c.epochSeconds + 300;
+      if (e.direction === 'BUY' ? c.close < e.stop : c.close > e.stop) {
+        r = -1;
+        e.exitAt = sortie;
+        break;
+      }
+      if (e.direction === 'BUY' ? c.high >= e.tp1 : c.low <= e.tp1) {
+        r = 1;
+        e.exitAt = sortie;
+        break;
+      }
+      if (i + 1 >= max) {
+        r = 0;
+        e.exitAt = sortie;
+        break;
+      }
+    }
+    if (r === null) continue;
+    e.r = r;
+    e.status = r > 0 ? 'win' : r < 0 ? 'loss' : 'expired';
+    changed = true;
+  }
+  if (changed) persist(STORAGE.journal, state.journal);
+}
+
 function trendDailyLoss(nowSeconds) {
   const jour = nyDayKey(nowSeconds);
   const pertes = state.journal.filter(
@@ -1612,6 +1659,7 @@ function tpContext(nowSeconds) {
   const mid = quote ? (quote.bid + quote.ask) / 2 : null;
   const spread = quote ? Math.abs(quote.ask - quote.bid) : null;
   const blackout = blackoutAt(nowSeconds, 10);
+  resolveTrendJournal(nowSeconds);
   const jour = nyDayKey(nowSeconds);
   const signauxJour = state.journal.filter(
     (e) => e && e.engine === 'TREND_PULLBACK' && e.at && nyDayKey(e.at) === jour,
@@ -1714,10 +1762,11 @@ function updateLabo(nowSeconds) {
 }
 
 function tpCardHtml(tp) {
-  if (!tp) return '<p class="muted tiny">Moteur Trend Pullback : en attente des données.</p>';
+  if (!tp || !tp.blocks) return '<p class="muted tiny">Moteur Trend Pullback : en attente des données.</p>';
+  const bias = tp.bias || {};
   const dir = tp.direction;
   const tone = dir === 'BUY' ? 'buy' : dir === 'SELL' ? 'sell' : 'idle';
-  const titre = dir ? `${dir} · ${TP_LABEL}` : tp.directionLabel;
+  const titre = dir ? `${dir} · ${TP_LABEL}` : 'EN ATTENTE';
   const blocks = tp.blocks.map((b) => `
     <div class="tp-block">
       <div class="tp-block-head"><span>${b.key}</span><span>${b.points}/${b.maxPoints}</span></div>
@@ -1730,6 +1779,8 @@ function tpCardHtml(tp) {
     <div class="pr-state ${tone}">${titre}</div>
     <div class="tp-score"><strong>${tp.scoreTotal}</strong><span>/100</span><em>${tp.state}</em></div>
     <div class="plan-wait" id="tp-wait">${tp.waitLine}</div>
+    <div class="tp-dir"><span>Direction retenue</span><strong>${bias.directionLabel || tp.directionLabel || '—'}</strong></div>
+    <p class="tp-reason">${bias.reason || ''}</p>
     ${tp.veto ? `<p class="tiny bad">VETO · ${tp.veto.code} — ${tp.veto.text}</p>` : ''}
     ${!tp.veto && tp.insuffisants && tp.insuffisants.length
       ? `<p class="tiny bad">BLOC INSUFFISANT · ${tp.insuffisants.map((b) => `${b.key} ${b.points}/${b.maxPoints} (min ${b.min}, ${b.raison})`).join(' · ')}</p>`
@@ -1755,16 +1806,13 @@ function tpCardHtml(tp) {
       <div class="row"><span>Lot 0,01</span><span>${lot ? lot.text : '—'}</span></div>
     </div>
     ${lot && lot.warn ? `<p class="tiny bad">${lot.warnText}</p>` : ''}
-    <p class="muted tiny">${tp.session.text}</p>
-    <p class="muted tiny">${tp.bias.text}</p>`;
+    <p class="muted tiny">${tp.session.text}</p>`;
 }
 
 function renderTrendPullback() {
   const html = tpCardHtml(state.tp);
-  for (const id of ['tp-card', 'tp-card-signaux']) {
-    const node = el(id);
-    if (node) node.innerHTML = html;
-  }
+  const node = el('tp-card');
+  if (node) node.innerHTML = html;
   renderLabo();
 }
 
@@ -2636,17 +2684,17 @@ const OVERLAY_COLORS = {
 
 /** Niveaux à tracer : le signal courant, sinon la dernière alerte du journal. */
 function overlaySignal() {
-  const live = state.decision?.signal;
-  if (live?.levels) return { levels: live.levels };
-  const last = state.journal.find((e) => e.trigger && e.entry != null && e.stop != null);
-  if (!last) return null;
+  const tp = state.tp;
+  if (!tp || !tp.direction || !tp.plan) return null;
   return {
+    direction: tp.direction,
     levels: {
-      entry: last.entry,
-      entryLow: last.entry,
-      entryHigh: last.entry,
-      stopLoss: last.stop,
-      tp1: last.tp1,
+      entry: tp.plan.entry,
+      entryLow: tp.plan.entry,
+      entryHigh: tp.plan.entry,
+      stopLoss: tp.plan.stopLoss,
+      tp1: tp.plan.tp1,
+      tp2: tp.plan.tp2,
     },
   };
 }
@@ -2733,25 +2781,6 @@ function drawBosZones(ctx, { levels, direction, width, y }) {
 }
 
 function drawSignalOverlay(ctx, { candles, slot, y, width, min, max }) {
-  const indexOf = new Map(candles.map((c, i) => [c.epochSeconds, i]));
-
-  for (const alert of state.journal.slice(0, 15)) {
-    const i = indexOf.get(alert.trigger);
-    if (i == null) continue;
-    const candle = candles[i];
-    const buy = alert.direction === 'BUY';
-    const x = i * slot + slot / 2;
-    const tip = buy ? y(candle.low) + 2 : y(candle.high) - 2;
-    const base = buy ? y(candle.low) + 12 : y(candle.high) - 12;
-    ctx.fillStyle = buy ? OVERLAY_COLORS.buy : OVERLAY_COLORS.sell;
-    ctx.beginPath();
-    ctx.moveTo(x, tip);
-    ctx.lineTo(x - 5, base);
-    ctx.lineTo(x + 5, base);
-    ctx.closePath();
-    ctx.fill();
-  }
-
   const signal = overlaySignal();
   if (!signal?.levels) return;
   const levels = signal.levels;
@@ -2761,7 +2790,6 @@ function drawSignalOverlay(ctx, { candles, slot, y, width, min, max }) {
     { price: levels.entry ?? (levels.entryLow + levels.entryHigh) / 2, color: OVERLAY_COLORS.entry, label: 'ENTRÉE', dash: [3, 3] },
     { price: levels.tp1, color: OVERLAY_COLORS.target, label: 'TP1' },
     { price: levels.tp2, color: OVERLAY_COLORS.target, label: 'TP2' },
-    { price: levels.tp3, color: OVERLAY_COLORS.target, label: 'TP3' },
   ];
   // Libellés à gauche : la pastille du prix live occupe le bord droit.
   ctx.font = '600 9px -apple-system, system-ui, sans-serif';
@@ -2977,13 +3005,14 @@ function renderStats() {
 function renderDaily() {
   const box = el('daily-state');
   if (!box) return;
-  const losses = dailyLosses();
-  const max = state.settings.dailyMaxLosses ?? 2;
-  const open = openTrades();
-  const wins = state.tracking.filter(
-    (t) => t.alertEligible !== false && t.status === 'win' && t.exitAt && nyDayKey(t.exitAt) === nyDayKey(now()),
-  ).length;
+    const jour = nyDayKey(now());
+    const entrees = trendEntriesToday(jour);
+    const losses = entrees.filter((e) => Number(e.r) <= -1).length;
+    const max = state.settings.dailyMaxLosses ?? 2;
+    const open = entrees.filter((e) => e.r === undefined).length;
+    const wins = entrees.filter((e) => Number(e.r) >= 1).length;
   box.innerHTML = [
+    row('Source', 'moteur TREND_PULLBACK uniquement', ''),
     row('Gains du jour', String(wins), wins ? 'ok' : ''),
     row('Pertes du jour', `${losses} / ${max}`, losses >= max ? 'bad' : losses ? 'warn' : ''),
     row('Alertes en cours', String(open), ''),
@@ -3270,7 +3299,7 @@ function renderDiagno() {
     row('Âge dernière M15 clôturée', lastM15 ? `${Math.max(0, nowSeconds - (lastM15.epochSeconds + 900))} s` : '—'),
     row('Âge de la cotation', state.quote ? `${nowSeconds - state.quote.epochSeconds} s` : '—'),
     row('Symboles reçus', `${state.symbols.length}`),
-    row('Profil de risque', `${nf(state.settings.capital, 0)} USD · ${nf(state.settings.risk, 1)} %`),
+    row('Profil de risque', `${capitalLabel()} · ${nf(state.settings.risk, 1)} %`),
     row('Version', VERSION),
   ].join('');
   el('logs').innerHTML = state.logs.length
@@ -3278,12 +3307,6 @@ function renderDiagno() {
     : '<div>aucun événement</div>';
 }
 
-function renderCfd() {
-  const volatility = state.symbols.filter((s) => (s.market || '').toLowerCase().includes('synthetic') || (s.submarket || '').toLowerCase().includes('volatility'));
-  el('cfd').innerHTML = volatility.length
-    ? volatility.slice(0, 12).map((s) => row(s.displayName || s.symbol, s.isOpen ? 'ouvert' : 'fermé', s.isOpen ? 'ok' : 'warn')).join('')
-    : row('Indices', state.conn === 'CONNECTED' ? 'aucun indice volatility reçu' : 'flux inactif');
-}
 
 function renderNews() {
   const box = el('news');
@@ -3468,7 +3491,6 @@ function render() {
   renderDecision();
   lotPanel();
   renderTrendPullback();
-  if (state.tab === 'signaux') renderSignals();
   if (state.tab === 'scalp') renderScalp();
   if (state.tab === 'graphique') renderChart();
   if (state.tab === 'journal') {
@@ -3477,8 +3499,7 @@ function render() {
     renderCounters();
     renderJournal();
   }
-  if (state.tab === 'diagno') renderDiagno();
-  if (state.tab === 'cfd') renderCfd();
+  if (state.tab === 'reglages') renderDiagno();
 }
 
 /* ------------------------------------------------------------------ navigation */
@@ -3810,11 +3831,6 @@ function wire() {
     persist(STORAGE.settings, state.settings);
   });
 
-  el('notify-risky').addEventListener('change', (event) => {
-    state.settings.notifyRiskyEntry = event.target.checked;
-    persist(STORAGE.settings, state.settings);
-  });
-
   el('alert-voice').addEventListener('change', (event) => {
     state.settings.voice = event.target.checked;
     persist(STORAGE.settings, state.settings);
@@ -3868,39 +3884,6 @@ function wire() {
     }
   });
 
-  el('session-mode').addEventListener('click', (event) => {
-    const button = event.target.closest('button[data-session]');
-    if (!button) return;
-    state.settings.sessionMode = button.dataset.session;
-    for (const b of el('session-mode').children) b.classList.toggle('active', b === button);
-    persist(STORAGE.settings, state.settings);
-    toast(
-      button.dataset.session === 'NY_ONLY'
-        ? 'Session New York uniquement : 8 h – 17 h, heure de New York.'
-        : 'Toutes les sessions autorisées (comportement V28).',
-      'info',
-    );
-    recompute();
-  });
-
-  el('session-filter').addEventListener('change', (event) => {
-    state.settings.sessionFilter = event.target.checked;
-    persist(STORAGE.settings, state.settings);
-    toast(event.target.checked ? 'Signaux de la session asiatique ignorés.' : 'Session asiatique autorisée.', 'info');
-  });
-
-  bindNumberField('min-score', {
-    label: 'Score minimum',
-    min: 0,
-    max: 100,
-    integer: true,
-    current: () => state.settings.minScore || 0,
-    apply: (value) => {
-      state.settings.minScore = value;
-      persist(STORAGE.settings, state.settings);
-    },
-  });
-
   el('stats-run').addEventListener('click', runStats);
   for (const button of document.querySelectorAll('[data-stats-mode]')) {
     button.addEventListener('click', () => {
@@ -3936,14 +3919,8 @@ function boot() {
   }
   el('alert-confirmed').checked = state.settings.alertConfirmed;
   el('alert-potential').checked = state.settings.alertPotential;
-  el('notify-risky').checked = Boolean(state.settings.notifyRiskyEntry);
   el('alert-voice').checked = state.settings.voice;
   el('wake-lock').checked = Boolean(state.settings.wakeLock);
-  el('session-filter').checked = state.settings.sessionFilter !== false;
-  for (const b of el('session-mode').children) {
-    b.classList.toggle('active', b.dataset.session === (state.settings.sessionMode || 'NY_ONLY'));
-  }
-  el('min-score').value = state.settings.minScore || 0;
   el('daily-stop').checked = state.settings.dailyStop !== false;
   el('alert-follow').checked = state.settings.alertFollowUp !== false;
   el('max-open').value = state.settings.maxOpenTrades ?? 1;

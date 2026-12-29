@@ -37,6 +37,7 @@ export const TP_STATES = {
   ZONE: 'ZONE ATTEINTE - ATTENTE DU REJET M5',
   EN_ATTENTE_SCORE: 'EN ATTENTE - SCORE 60-74',
   BLOC_INSUFFISANT: 'EN ATTENTE - BLOC INSUFFISANT',
+  ALIGNEMENT_H1: 'EN ATTENTE - ALIGNEMENT H1',
   SIGNAL: 'SIGNAL',
   SIGNAL_FORT: 'SIGNAL FORT',
 };
@@ -293,8 +294,8 @@ export { scoreState };
 function blocksFor({ bias, zones, rejection, sweep, contexte }) {
   /* 1. Tendance H1 — 30 points. */
   const biais = [
-    { label: 'Filtre H4 (EMA200)', points: bias.h4Ok ? 8 : 0, maxPoints: 8 },
-    { label: 'Structure H1', points: bias.structureClear ? 10 : 0, maxPoints: 10 },
+    { label: 'Filtre H4 (EMA200)', points: bias.h4Points, maxPoints: 8 },
+    { label: 'Structure H1', points: bias.structurePoints, maxPoints: 10 },
     { label: 'Distance EMA50 H1', points: bias.distancePoints, maxPoints: 7 },
     { label: 'Pente EMA50', points: bias.slopePoints, maxPoints: 5 },
   ];
@@ -319,8 +320,9 @@ function blocksFor({ bias, zones, rejection, sweep, contexte }) {
     { label: 'Distance news', points: contexte.news, maxPoints: 4 },
   ];
   const total = (list) => list.reduce((sum, item) => sum + item.points, 0);
+  const plafond = Number.isFinite(bias.cap) ? bias.cap : 30;
   const blocks = [
-    { key: 'Biais H1', points: total(biais), maxPoints: 30, details: biais },
+    { key: 'Biais H1', points: Math.min(plafond, total(biais)), maxPoints: 30, details: biais, plafond },
     { key: 'Zone M15', points: total(zone), maxPoints: 25, details: zone },
     { key: 'Rejet M5', points: total(rejet), maxPoints: 25, details: rejet },
     { key: 'Contexte', points: total(ctx), maxPoints: 20, details: ctx },
@@ -510,7 +512,7 @@ export function evaluateTrendPullback({
     return { seconds: secondes, label: `${String(Math.floor(secondes / 60)).padStart(2, '0')}:${String(secondes % 60).padStart(2, '0')}` };
   })();
 
-  /* --- biais H4 / H1 */
+  /* --- biais H4 / H1 : H4 commande la direction, H1 doit confirmer */
   const ema200 = lastValue(emaSeries(closedH4, opt.emaH4));
   const ema50 = lastValue(emaSeries(closedH1, opt.emaH1));
   const structure = swingStructure(closedH1, opt.fractal);
@@ -519,9 +521,17 @@ export function evaluateTrendPullback({
   if (closH1 === null || !ema50 || !ema200) surprise = 'Données H1/H4 insuffisantes';
   const h4OkBuy = Boolean(ema200 && closH1 !== null && closH1 > ema200.value);
   const h4OkSell = Boolean(ema200 && closH1 !== null && closH1 < ema200.value);
-  const h1Buy = Boolean(ema50 && closH1 !== null && closH1 > ema50.value) && structure === 'BUY';
-  const h1Sell = Boolean(ema50 && closH1 !== null && closH1 < ema50.value) && structure === 'SELL';
-  const direction = h1Buy && h4OkBuy ? 'BUY' : h1Sell && h4OkSell ? 'SELL' : null;
+  const h4Side = h4OkBuy ? 'BUY' : h4OkSell ? 'SELL' : null;
+  const h1Side = structure === 'BUY' || structure === 'SELL' ? structure : null;
+  const emaSide = ema50 && closH1 !== null ? (closH1 > ema50.value ? 'BUY' : 'SELL') : null;
+  /* Hiérarchie : H4 autorise une seule direction. H1 la confirme par sa structure
+     ET par sa position face à l'EMA50 ; sinon le bloc Biais est plafonné et aucun
+     signal n'est produit. Aucun signal ne peut donc partir contre H4. */
+  const aligneH1 = h4Side !== null && h1Side === h4Side && emaSide === h4Side;
+  const contradictionH1 = h4Side !== null && h1Side !== null && h1Side !== h4Side;
+  const structurePartielle = h4Side !== null && h1Side === h4Side;
+  const direction = h4Side;
+  const capBiais = h4Side === null || aligneH1 ? 30 : 12;
 
   const atrH1 = atrLast(closedH1, 14);
   const distanceEma = ema50 && closH1 !== null && atrH1 ? Math.abs(closH1 - ema50.value) / atrH1 : 0;
@@ -529,19 +539,38 @@ export function evaluateTrendPullback({
   const emaNow = lastValue(points50);
   const emaBefore = emaNow ? points50[Math.max(0, emaNow.index - 5)] : null;
   const pente = emaNow && emaBefore ? (emaNow.value - emaBefore) / emaNow.value : 0;
-  const penteOk = direction === 'BUY' ? pente > 0 : direction === 'SELL' ? pente < 0 : false;
+  const penteOk = h4Side === 'BUY' ? pente > 0 : h4Side === 'SELL' ? pente < 0 : false;
+  const h4Texte = h4Side === 'BUY' ? 'au-dessus' : h4Side === 'SELL' ? 'sous' : 'indécis';
+  const structureTexte = String(structure || 'indécise').toLowerCase();
 
   const bias = {
     direction,
+    directionAutorisee: h4Side,
     structure,
     ema50: ema50 ? ema50.value : null,
     ema200: ema200 ? ema200.value : null,
-    h4Ok: Boolean(h4OkBuy || h4OkSell),
+    h4Side,
+    h1Side,
+    aligne: aligneH1,
+    coherent: aligneH1,
+    contradictoire: contradictionH1,
+    cap: capBiais,
+    h4Ok: Boolean(h4Side),
     structureClear: structure === 'BUY' || structure === 'SELL',
-    distancePoints: distanceEma >= 0.3 ? 7 : distanceEma >= 0.15 ? 4 : 0,
-    slopePoints: penteOk && Math.abs(pente) > opt.emaFlatPct ? 5 : 0,
+    h4Points: h4Side ? 8 : 0,
+    structurePoints: aligneH1 ? 10 : structurePartielle ? 4 : h4Side === null && h1Side ? 5 : 0,
+    distancePoints: aligneH1 ? (distanceEma >= 0.3 ? 7 : distanceEma >= 0.15 ? 4 : 0) : 0,
+    slopePoints: aligneH1 && penteOk && Math.abs(pente) > opt.emaFlatPct ? 5 : 0,
+    directionLabel: !h4Side ? 'AUCUNE' : aligneH1 ? `${h4Side} ONLY` : `${h4Side} ONLY · SURVEILLANCE`,
+    reason: !h4Side
+      ? 'EMA200 H4 indisponible ou clôture H1 égale : aucune direction autorisée'
+      : aligneH1
+        ? `H4 ${h4Texte} EMA200, structure H1 ${h1Side === 'BUY' ? 'haussière' : 'baissière'} et EMA50 alignées`
+        : contradictionH1
+          ? `H4 ${h4Texte} EMA200 : ${h4Side} only · structure H1 ${h1Side === 'BUY' ? 'haussière' : 'baissière'} contre H4, aucun signal`
+          : `H4 ${h4Texte} EMA200 : ${h4Side} only · H1 pas encore aligné (EMA50), bloc plafonné à ${capBiais}/30`,
     text: ema50 && ema200
-      ? `H4 ${h4OkBuy ? 'au-dessus' : h4OkSell ? 'sous' : 'indécis'} EMA200 · H1 structure ${structure.toLowerCase()} · EMA50 ${fr(ema50.value)}`
+      ? `H4 ${h4Texte} EMA200 · H1 structure ${structureTexte} · EMA50 ${fr(ema50.value)}`
       : 'Historique insuffisant pour le biais',
   };
 
@@ -606,7 +635,10 @@ export function evaluateTrendPullback({
   const insuffisants = [];
   const manque = (key, points, maxPoints, min, raison) => insuffisants.push({ key, points, maxPoints, min, raison });
   const min = TP_MINIMUMS;
-  if (blocks[0].points < min['Biais H1']) manque('Biais H1', blocks[0].points, 30, min['Biais H1'], 'biais trop faible');
+  if (blocks[0].points < min['Biais H1']) {
+    manque('Biais H1', blocks[0].points, 30, min['Biais H1'],
+      !aligneH1 && h4Side ? `alignement H1 absent (plafond ${capBiais}/30)` : 'biais trop faible');
+  }
   if (blocks[1].points < min['Zone M15']) manque('Zone M15', blocks[1].points, 25, min['Zone M15'], 'zone trop faible');
   else if (zone.proximityPoints === 0) manque('Zone M15', blocks[1].points, 25, min['Zone M15'], 'proximité du bord nulle');
   if (blocks[2].points < min['Rejet M5']) manque('Rejet M5', blocks[2].points, 25, min['Rejet M5'], 'rejet trop faible');
@@ -614,7 +646,7 @@ export function evaluateTrendPullback({
 
   /* --- plan (toujours calculé si direction connue) */
   let plan = null;
-  if (direction && last && zones) {
+  if (aligneH1 && last && zones) {
     const entry = candleClose(last);
     const buffer = (atrM5 || 0) * opt.stopBuffer;
     const extreme = direction === 'BUY'
@@ -666,13 +698,14 @@ export function evaluateTrendPullback({
 
   /* --- état et libellé */
   const scoreKey = direction ? scoreState(score, opt) : 'PAS DE SIGNAL';
-  const signalOk = Boolean(direction) && periodeOk(score, opt) && plan && plan.rentable
+  const signalOk = Boolean(direction) && aligneH1 && periodeOk(score, opt) && plan && plan.rentable
     && !insuffisants.length && !vetoes.length;
-  const enAttenteScore = Boolean(direction) && !signalOk && !vetoes.length && score >= opt.minScore && score < opt.signalScore;
+  const enAttenteScore = Boolean(direction) && aligneH1 && !signalOk && !vetoes.length && score >= opt.minScore && score < opt.signalScore;
 
   let state;
   if (vetoes.length) state = `VETO - ${vetoes[0].code}`;
-  else if (!direction) state = TP_STATES.RANGE;
+  else if (!h4Side) state = TP_STATES.RANGE;
+  else if (!aligneH1) state = TP_STATES.ALIGNEMENT_H1;
   else if (!dansZone || !rejection.ok) state = TP_STATES.ZONE;
   else if (insuffisants.length) state = TP_STATES.BLOC_INSUFFISANT;
   else if (enAttenteScore) state = TP_STATES.EN_ATTENTE_SCORE;
@@ -695,6 +728,7 @@ export function evaluateTrendPullback({
     direction: directionAffichee,
     directionLabel: directionAffichee || 'PAS DE SIGNAL',
     biasDirection: direction,
+    alignementH1: aligneH1,
     state,
     label,
     scoreTotal: score,

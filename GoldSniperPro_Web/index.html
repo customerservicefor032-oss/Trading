@@ -25,7 +25,7 @@
     <header class="topbar">
       <div>
         <h1>GOLD SNIPER PRO</h1>
-        <p>XAUUSD &nbsp;•&nbsp; <span id="freshness" class="freshness idle">flux inactif</span> &nbsp;•&nbsp; <span id="build">v29.6.1</span></p>
+        <p>XAUUSD &nbsp;•&nbsp; <span id="freshness" class="freshness idle">flux inactif</span> &nbsp;•&nbsp; <span id="build">v29.6.2</span></p>
       </div>
       <button id="install-btn" class="icon-btn" title="Installer l'application" aria-label="Installer l'application" hidden>⬇️</button>
       <button id="voice" class="icon-btn" title="Annonce vocale" aria-label="Annonce vocale">🔊</button>
@@ -34,7 +34,9 @@
     <main>
       <!-- ACCUEIL -->
       <section data-tab="accueil">
-        <article class="card tp-card" id="tp-card"></article>
+        <article class="card tp-card" id="tp-card">
+            <p class="muted tiny">Moteur Trend Pullback : en attente des données.</p>
+          </article>
         <article class="hero">
           <p class="hero-kicker">TABLEAU DE BORD</p>
           <h2>XAUUSD / GOLD</h2>
@@ -121,13 +123,6 @@
         </article>
       </section>
 
-      <!-- SIGNAUX -->
-      <section data-tab="signaux" hidden>
-        <article class="card tp-card" id="tp-card-signaux"></article>
-        <div id="signals" hidden style="display:none"></div>
-        <article class="card" id="labo-card"></article>
-      </section>
-
       <!-- SCALP -->
       <section data-tab="scalp" hidden>
         <div class="segmented" id="mode-select">
@@ -184,31 +179,8 @@
           </div>
           <div id="journal"></div>
         </div>
-      </section>
-
-      <!-- DIAGNO -->
-      <section data-tab="diagno" hidden>
-        <article class="card">
-          <h3>DIAGNOSTIC DES DONNÉES</h3>
-          <div id="diag" class="kv"></div>
-        </article>
-        <article class="card">
-          <h3>JOURNAL TECHNIQUE</h3>
-          <div id="logs" class="logs"></div>
-        </article>
-      </section>
-
-      <!-- CFD -->
-      <section data-tab="cfd" hidden>
-        <article class="card">
-          <h3>INDICES VOLATILITY</h3>
-          <p class="muted small">
-            Profils non calibrés : aucun seuil n'est repris de GOLD, donc aucune analyse
-            directionnelle n'est publiée. Les bougies sont collectées et vérifiées, rien de plus.
-          </p>
-          <div id="cfd" class="kv"></div>
-        </article>
-      </section>
+                <article class="card" id="labo-card"></article>
+        </section>
 
       <!-- RÉGLAGES -->
       <section data-tab="reglages" hidden>
@@ -244,15 +216,10 @@
             <input id="alert-potential" type="checkbox" />
           </label>
           <label class="switch">
-            <span>Notifier les entrées risquées (avec TP et SL)</span>
-            <input id="notify-risky" type="checkbox" />
-          </label>
-          <p class="muted tiny" style="margin:2px 0 10px">
-            Seuls les signaux <strong>CONFIRMÉS</strong> déclenchent une notification BUY ou SELL.
-            L'option ci-dessus ajoute une notification pour les potentiels
-            <strong>ENTRÉE RISQUÉE</strong> (score à 5 points du seuil), avec entrée, SL et TP1/2/3.
-            Les potentiels <strong>NE PAS ENTRER</strong> et les attentes n'envoient rien.
-          </p>
+            <p class="muted tiny" style="margin:2px 0 10px">
+              Un seul moteur alerte : <strong>Trend Pullback</strong>, mêmes minimums, mêmes vetos,
+              mêmes sessions que la carte. Aucune notification « entrée risquée » n'existe plus.
+            </p>
           <label class="switch">
             <span>Annonce vocale</span>
             <input id="alert-voice" type="checkbox" />
@@ -262,23 +229,13 @@
             <input id="wake-lock" type="checkbox" />
           </label>
           <label class="switch">
-            <span>Ignorer la session asiatique</span>
-            <input id="session-filter" type="checkbox" checked />
-          </label>
-          <div class="field-label">Session de trading</div>
-          <div class="segmented" id="session-mode" style="margin-bottom:10px">
-            <button data-session="NY_ONLY" class="active"><strong>NEW YORK</strong><small>8 h – 17 h, heure de New York</small></button>
-            <button data-session="ALL"><strong>TOUTES</strong><small>Comportement V28</small></button>
-          </div>
-          <label class="switch">
-            <span>Filtre d'alerte : score minimum (0 = aucun filtre)</span>
-            <input id="min-score" type="text" inputmode="numeric" autocomplete="off" value="0" />
-          </label>
-          <p class="muted tiny" style="margin:2px 0 10px">
-            Ce filtre ne crée ni ne supprime de signal : il masque seulement les alertes sous ce score.
-            Les bandes du moteur restent : <strong>confirmé ≥ 50</strong>,
-            <strong>entrée risquée 45 à 49</strong>, <strong>ne pas entrer 35 à 44</strong>.
-          </p>
+            <p class="muted small" style="margin:2px 0 10px">
+              Sessions appliquées par le moteur : <strong>Londres 08:00 – 10:30</strong> et
+              <strong>New York 09:30 – 12:30</strong>, heure locale, heure d'été automatique.
+            </p>
+            <p class="muted small" style="margin:2px 0 10px">
+              Filtre d'alerte : <strong>signal Trend Pullback ≥ 75</strong> uniquement.
+            </p>
           <label class="switch">
             <span>Coupure après 2 pertes le même jour</span>
             <input id="daily-stop" type="checkbox" checked />
@@ -318,6 +275,16 @@
             Un robot GitHub analyse le marché toutes les 5 minutes et t'envoie le signal,
             même téléphone verrouillé et app fermée. Aucun serveur à payer.
           </p>
+          <p class="muted tiny">
+            Un seul envoi par signal : même sens, même zone et même heure de validation ne
+            produisent qu'une alerte, même si le robot repasse trois fois. Plafond dur de
+            <strong>2 push par jour</strong>, comptés de minuit à minuit à New York.
+          </p>
+          <p class="muted tiny">
+            Coupure après 2 pertes : le robot applique la sienne sur les signaux qu'il a
+            lui-même envoyés. Il ne peut pas lire le journal de ton téléphone, donc la
+            coupure calculée sur ton journal reste dans l'app.
+          </p>
           <div id="push-state" class="kv"></div>
           <div class="row-buttons">
             <button id="push-subscribe" class="primary">ACTIVER LES ALERTES 24/7</button>
@@ -344,22 +311,26 @@
           </p>
           <p class="muted tiny" id="version"></p>
         </article>
-      </section>
+                <article class="card">
+            <h3>DIAGNOSTIC DES DONNÉES</h3>
+            <div id="diag" class="kv"></div>
+          </article>
+          <article class="card">
+            <h3>JOURNAL TECHNIQUE</h3>
+            <div id="logs" class="logs"></div>
+          </article>
+        </section>
     </main>
 
     <nav aria-label="Navigation principale">
       <button data-go="accueil" class="active">Accueil</button>
       <button data-go="graphique">Graphique</button>
-      <button data-go="signaux">Signaux</button>
-      <button data-go="scalp" hidden style="display:none">Scalp</button>
       <button data-go="journal">Journal</button>
-      <button data-go="diagno">Diagno</button>
-      <button data-go="cfd">CFD</button>
       <button data-go="reglages">Réglages</button>
     </nav>
 
     <div id="toast" class="toast"></div>
     <script type="module" src="js/pwa.js?v=30"></script>
-    <script type="module" src="js/app.js?v=29.6.1"></script>
+    <script type="module" src="js/app.js?v=29.6.2"></script>
   </body>
 </html>

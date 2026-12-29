@@ -573,7 +573,7 @@ function stalledClient() {
 
 section = 'G. integration';
 
-ok(swSrc.includes("const CACHE = 'gsp-v62';"), 'cache gsp-v62');
+ok(swSrc.includes("const CACHE = 'gsp-v63';"), 'cache gsp-v63');
 ok(swSrc.includes("'./js/ui.js'"), 'ui.js dans les assets du SW');
 ok(swSrc.includes("'./tests/'") === false, 'les tests ne sont pas precaches');
 ok(indexHtml.includes('id="freshness"'), 'index: emplacement de l\'age');
@@ -582,8 +582,8 @@ ok(indexHtml.includes('inputmode="decimal"'), 'index: inputmode decimal');
 ok(indexHtml.includes('inputmode="numeric"'), 'index: inputmode numeric');
 ok(!/id="capital"[^>]*type="number"/.test(indexHtml), 'capital n\'est plus type=number');
 ok(!/id="slippage"[^>]*type="number"/.test(indexHtml), 'slippage n\'est plus type=number');
-ok(indexHtml.includes('js/app.js?v=29.6.1'), 'app.js versionne v29.6.1');
-    ok(indexHtml.includes('<span id="build">v29.6.1</span>'), 'bandeau de build v29.6.1');
+ok(indexHtml.includes('js/app.js?v=29.6.2'), 'app.js versionne v29.6.2');
+    ok(indexHtml.includes('<span id="build">v29.6.2</span>'), 'bandeau de build v29.6.2');
 ok(stylesCss.includes('font-size: 16px'), 'champs a 16 px');
 ok(/min-height: 44px/.test(stylesCss), 'cibles tactiles 44 px');
 ok(stylesCss.includes('.live[hidden]'), 'badge LIVE masquable');
@@ -698,11 +698,11 @@ const analysisSrc2 = read('js/analysis.js');
 ok(analysisSrc2.includes('decision.snapshot.previewLevels'), 'analyse lit les niveaux d apercu');
 ok(analysisSrc2.includes('potentialLevels,'), 'analyse expose potentialLevels');
 
-ok(indexHtml.includes('id="notify-risky"'), 'reglage notification des entrees risquees present');
+ok(!indexHtml.includes('id="notify-risky"'), 'reglage entree risquee supprime');
 ok(appSrc.includes('notifyRiskyEntry: false'), 'reglage desactive par defaut');
-ok(indexHtml.includes('Notifier les entrées risquées'), 'libelle du reglage');
-ok(indexHtml.includes("Filtre d'alerte : score minimum"), 'filtre de score nomme sans ambiguite');
-ok(indexHtml.includes('confirmé ≥ 50'), 'bandes du moteur affichees');
+ok(indexHtml.includes('Aucune notification « entrée risquée »'), 'reglages : plus de notification risquee');
+ok(indexHtml.includes("signal Trend Pullback ≥ 75"), 'reglages : filtre unique >= 75 affiche');
+ok(!indexHtml.includes('entrée risquée 45 à 49'), 'reglages : anciennes bandes retirees');
 ok(appSrc.includes('SL ${nf(levels.stopLoss)}'), 'notification avec stop loss');
 ok(appSrc.includes('TP1 ${nf(levels.tp1)}'), 'notification avec TP1');
 ok(appSrc.includes('state.settings.notifyRiskyEntry'), 'notification soumise au reglage');
@@ -805,66 +805,23 @@ eq(refSnapshot.state, 'POTENTIEL', 'reference : refus de score devient POTENTIEL
 eq(refSnapshot.potentialTier, 'blocked', 'reference : score 72 avec seuil 80 -> ne pas entrer');
 eq(JSON.stringify(refSnapshot.potentialLevels), JSON.stringify(ref.signal.levels), 'reference : niveaux d apercu transmis');
 
-/* ================== L. robot 24/7 : potentiels et marche ferme ================= */
+/* ============ L. robot 24/7 : même moteur que la carte ============ */
 
 section = 'L. robot 24/7';
 
-const monitor = await load('../push/monitor.mjs');
 const monitorSrc = read('../push/monitor.mjs');
-
-/* L0 : le robot doit alimenter analyze() avec la decision du moteur et remonter
-   assez d'historique. Sans les deux, il tournait mais n'alertait jamais. */
-ok(monitorSrc.includes('decision,'), 'L0 decision transmise a analyze');
-ok(monitorSrc.includes("import { evaluate, DEFAULT_SETTINGS } from '../GoldSniperPro_Web/js/engine.js';"), 'L0 moteur importe');
-ok(monitorSrc.includes('const decision = evaluate({'), 'L0 decision calculee par le moteur');
-ok(monitorSrc.includes('REQUIRED_CANDLES'), 'L0 historique minimal exige');
-ok(/end: merged\[0\]\.epochSeconds - 1/.test(monitorSrc), 'L0 pagination vers le passe');
-
-/* Bougie alignee sur le debut d'un quart d'heure, pour tester les bornes. */
-const riskySnapshot = {
-  direction: 'BUY',
-  score: 47,
-  mode: { key: 'M5_SCALPING', label: 'M5 Scalping' },
-  triggerCandleEpoch: 1765999800,
-  potentialLevels: { entry: 2022.6, stopLoss: 2021.64, tp1: 2023.56, tp2: 2024.136, tp3: 2024.712 },
-};
-
-eq(typeof monitor.riskyKeyFor, 'function', 'cle de deduplication exportee');
-eq(
-  monitor.riskyKeyFor(riskySnapshot),
-  monitor.riskyKeyFor({ ...riskySnapshot, triggerCandleEpoch: 1765999800 + 600 }),
-  'meme quart d heure : une seule notification',
-);
-ok(
-  monitor.riskyKeyFor(riskySnapshot) !== monitor.riskyKeyFor({ ...riskySnapshot, triggerCandleEpoch: 1765999800 + 900 }),
-  'quart d heure suivant : nouvelle notification possible',
-);
-ok(
-  monitor.riskyKeyFor(riskySnapshot) !== monitor.riskyKeyFor({ ...riskySnapshot, direction: 'SELL' }),
-  'sens oppose : cle differente',
-);
-ok(monitor.riskyKeyFor(riskySnapshot).includes('M5_SCALPING'), 'cle prefixee par le mode');
-
-const payload = JSON.parse(monitor.riskyPayload(riskySnapshot));
-ok(payload.title.includes('BUY') && payload.title.includes('potentiel'), 'titre du push : sens et potentiel');
-ok(payload.body.includes('SL 2021,64'), 'push avec stop loss');
-ok(payload.body.includes('TP1 2023,56'), 'push avec TP1');
-ok(payload.body.includes('TP2 2024,14'), 'push avec TP2');
-ok(payload.body.includes('TP3 2024,71'), 'push avec TP3');
-ok(payload.body.includes('non confirmé'), 'push qui assume le statut non confirme');
-ok(payload.body.includes('score 47'), 'push avec le score');
-ok(payload.tag.includes('risky'), 'etiquette de notification dediee');
-
-ok(monitorSrc.includes('potentialTier === \'risky\''), 'robot : seuls les potentiels risques sont notifies');
-ok(monitorSrc.includes('state.risky[riskyKey]'), 'robot : deduplication persistante');
-ok(monitorSrc.includes('if (!NOTIFY_RISKY) continue;'), 'robot : interrupteur NOTIFY_RISKY');
-ok(monitorSrc.includes("process.env.NOTIFY_RISKY ?? 'true'"), 'robot : notifie par defaut');
-ok(!/state\.open\[.*risky/i.test(monitorSrc), 'robot : un potentiel n ouvre jamais de position');
-ok(monitorSrc.includes('/MarketIsClosed|presently closed/i'), 'robot : reconnait le marche ferme');
-ok(monitorSrc.includes('arrêt de la boucle'), 'robot : boucle coupee quand le marche ferme');
-
+const decideSrc = read('../push/decide.mjs');
 const watchSrc = read('../.github/workflows/watch.yml');
-ok(watchSrc.includes('NOTIFY_RISKY'), 'workflow : variable NOTIFY_RISKY transmise');
+
+ok(!/js\/engine\.js|js\/analysis\.js/.test(monitorSrc), 'L1 robot : ancien moteur plus importé');
+ok(/from '\.\/decide\.mjs'/.test(monitorSrc), 'L2 robot : décision déléguée au module partagé');
+ok(/evaluateTrendPullback/.test(decideSrc), 'L3 module de décision : trend_pullback.js');
+ok(/decidePush/.test(monitorSrc) && /pushPayload/.test(monitorSrc), 'L4 robot : push produit par la décision partagée');
+ok(/granularity: 3600/.test(monitorSrc) && /granularity: 14400/.test(monitorSrc), 'L5 robot : H1 et H4 téléchargés');
+ok(!/NOTIFY_RISKY|potentialTier|riskyKey/i.test(monitorSrc), 'L6 robot : aucune notification « entrée risquée »');
+ok(!/NOTIFY_RISKY|SESSION_MODE/.test(watchSrc), 'L7 workflow : variables de l ancien moteur retirées');
+ok(/LOOP_MINUTES/.test(watchSrc), 'L8 workflow : boucle de surveillance conservée');
+ok(/MarketIsClosed|presently closed/i.test(monitorSrc), 'L9 robot : reconnaît le marché fermé');
 
 /* ========================== M. historique pagine (v29.5.7) === */
 
@@ -2056,16 +2013,206 @@ section = 'AB. moteur unique trend pullback (checklist)';
 
   /* ---------------------------------------------------------- interface */
   const html = read('index.html');
-  ok(html.includes('id="tp-card"') && html.includes('id="tp-card-signaux"'), 'AB73 carte unique présente');
-  ok(/id="decision" hidden/.test(html) && /id="signals" hidden/.test(html), 'AB74 anciennes cartes cachées');
-  ok(/id="scalp" hidden/.test(html) && /data-go="scalp" hidden/.test(html), 'AB75 module et onglet scalp cachés');
+  ok(html.includes('id="tp-card"') && !html.includes('tp-card-signaux'), 'AB73 une seule carte, aucun doublon');
+  ok(/id="decision" hidden/.test(html) && !html.includes('id="signals"'), 'AB74 anciennes cartes supprimees');
+  ok(/id="scalp" hidden/.test(html) && !/data-go="scalp"/.test(html), 'AB75 module scalp caché, plus aucun onglet');
   ok(src.includes('Extension zone'), 'AB76 extension de zone affichée');
   ok(src.includes('BLOC INSUFFISANT'), 'AB77 bloc fautif affiché sur la carte');
-  ok(read('sw.js').includes('gsp-v62'), 'AB78 cache gsp-v62');
-  ok(html.includes('v29.6.1'), 'AB79 build v29.6.1');
+  ok(read('sw.js').includes('gsp-v63'), 'AB78 cache gsp-v63');
+  ok(html.includes('v29.6.2'), 'AB79 build v29.6.2');
+
+/* ========== AC. contrat du robot, interface 4 onglets, biais ========== */
+
+section = 'AC. robot et interface';
+
+const decide = await load('../push/decide.mjs');
+
+const marche = (ns, o = {}) => ({
+  ...construire(ns, o),
+  quote: {
+    price: o.price ?? 3602,
+    spread: o.spread ?? 0.3,
+    bid: (o.price ?? 3602) - 0.15,
+    ask: (o.price ?? 3602) + 0.15,
+    epochSeconds: ns,
+  },
+});
+
+const verdictPush = (ns, o = {}) => decide.decidePush({
+  market: marche(ns, o),
+  now: ns,
+  settings: { capital: 200, accountType: 'cent' },
+  ...(o.extra || {}),
+});
+
+const m5SansRejet = [{ open: 3596, high: 3603.2, low: 3595.5, close: 3599 }];
+const m5Valide = [{ open: 3601.6, high: 3603.2, low: 3601.3, close: 3601.4 }];
+
+const pushValide = verdictPush(hiver18, { dernieres: m5Valide, price: 3602 });
+eq(pushValide.ok, true, 'AC1 signal validé en session : push autorisé');
+eq(pushValide.tp.direction, 'SELL', 'AC2 push : sens identique à la carte');
+
+const horsSession = verdictPush(hiver15, { dernieres: m5Valide, price: 3602 });
+eq(horsSession.ok, false, 'AC3 hors session : zéro push');
+eq(horsSession.reason, tp.TP_VETO.SESSION, 'AC4 hors session : refus SESSION nommé');
+
+const rejetFaible = verdictPush(hiver18, { dernieres: m5SansRejet, price: 3601 });
+eq(rejetFaible.ok, false, 'AC5 rejet 10/25 : zéro push');
+ok(/^BLOC INSUFFISANT/.test(rejetFaible.reason), 'AC6 rejet : refus nommé par bloc');
+
+const milieu = verdictPush(hiver18, { dernieres: [{ open: 3592.9, high: 3593, low: 3592, close: 3592.9 }], price: 3592.9 });
+eq(milieu.ok, false, 'AC7 milieu de range : zéro push');
+eq(milieu.reason, tp.TP_VETO.MILIEU, 'AC8 milieu de range : refus MILIEU');
+
+const sousSeuil = decide.decidePush({
+  market: marche(hiver18, { dernieres: m5Valide, price: 3602 }),
+  now: hiver18,
+  settings: { capital: 200, accountType: 'cent', tp: { signalScore: 95 } },
+});
+eq(sousSeuil.ok, false, 'AC9 score sous le seuil : zéro push');
+eq(sousSeuil.tp.state, tp.TP_STATES.EN_ATTENTE_SCORE, 'AC10 score sous le seuil : EN ATTENTE');
+
+for (const [nom, d] of [['valide', pushValide], ['hors session', horsSession], ['rejet', rejetFaible], ['milieu', milieu], ['sous seuil', sousSeuil]]) {
+  ok(
+    !d.ok || (d.tp.scoreTotal >= 75 && !d.tp.veto && !d.tp.insuffisants.length && d.tp.plan && d.tp.direction),
+    `AC11 invariant ${nom} : un push exige score >= 75, aucun veto, blocs complets`,
+  );
 }
 
-/* -------------------------------------------------------------- resultat */
+const chargePush = JSON.parse(decide.pushPayload(pushValide.tp));
+const frPush = (v) => v.toFixed(2).replace('.', ',');
+ok(/Trend Pullback/.test(chargePush.title) && chargePush.title.includes('SELL'), 'AC12 push : moteur et sens dans le titre');
+ok(chargePush.body.includes(frPush(pushValide.tp.plan.entry)), 'AC13 push : entrée identique à la carte');
+ok(chargePush.body.includes(frPush(pushValide.tp.plan.stopLoss)), 'AC14 push : SL identique à la carte');
+ok(chargePush.body.includes(frPush(pushValide.tp.plan.tp1)), 'AC15 push : TP1 identique à la carte');
+ok(chargePush.body.includes(frPush(pushValide.tp.plan.tp2)), 'AC16 push : TP2 identique à la carte');
+ok(chargePush.body.includes(`score ${pushValide.tp.scoreTotal}`), 'AC17 push : score identique à la carte');
+eq(chargePush.tag, 'gsp-tp-SELL', 'AC18 push : étiquette Trend Pullback');
+
+const suivi = decide.trackedTrade(pushValide.tp, marche(hiver18, { dernieres: m5Valide, price: 3602 }));
+eq(suivi.engine, 'TREND_PULLBACK', 'AC19 position suivie : moteur unique');
+eq(suivi.entry, pushValide.tp.plan.entry, 'AC20 position suivie : entrée du plan');
+eq(suivi.tp1, pushValide.tp.plan.tp1, 'AC21 position suivie : TP1 du plan');
+
+const cleA = decide.pushKey(pushValide.tp, marche(hiver18, { dernieres: m5Valide }));
+const cleB = decide.pushKey(pushValide.tp, marche(hiver18, { dernieres: m5Valide }));
+eq(cleA, cleB, 'AC22 même bougie : une seule alerte');
+ok(decide.pushKey(pushValide.tp, marche(hiver18 + 300, { dernieres: m5Valide })) !== cleA, 'AC23 bougie suivante : nouvelle alerte possible');
+ok(decide.pushKey({ direction: 'BUY' }, marche(hiver18, { dernieres: m5Valide })) !== cleA, 'AC24 sens opposé : clé différente');
+
+const complet = () => {
+  const boucle = (n, tf) => Array.from({ length: n }, (_, i) => ({ epochSeconds: i * tf, open: 1, high: 1, low: 1, close: 1 }));
+  const need = decide.REQUIRED_CANDLES;
+  return {
+    m5: boucle(need.m5, 300), m15: boucle(need.m15, 900),
+    h1: boucle(need.h1, 3600), h4: boucle(need.h4, 14400),
+    quote: { price: 1, spread: 0.2 },
+  };
+};
+ok(decide.marketReady(complet()), 'AC25 historique complet accepté');
+ok(!decide.marketReady({ ...complet(), h4: [] }), 'AC26 historique H4 manquant : refus');
+
+/* --- hiérarchie H4 : H4 décide, H1 doit confirmer --- */
+  const h4Haut = serie(220, 14400, Math.floor(hiver18 / 300) * 300 - 300, 3700, 0);
+  const h1Haussier = jambe([3550, 3590, 3570, 3620, 3600, 3650], 14, 3600, Math.floor(hiver18 / 300) * 300 - 300);
+  /* Cas réel 29/12 14h53 : H4 sous EMA200, structure H1 haussière, prix sous EMA50. */
+  const contredit = run(hiver18, { h4: h4Haut, h1: h1Haussier, dernieres: m5Valide, price: 3601.4 });
+  eq(contredit.bias.h4Side, 'SELL', 'AC27 biais : H4 sous EMA200 impose le sens');
+  eq(contredit.bias.h1Side, 'BUY', 'AC28 biais : structure H1 haussière détectée');
+  eq(contredit.bias.contradictoire, true, 'AC29 biais : contradiction H4/H1 signalée');
+  ok(contredit.blocks[0].points <= 12, 'AC30 biais non aligné : bloc plafonné à 12/30');
+  eq(contredit.bias.directionLabel, 'SELL ONLY · SURVEILLANCE', 'AC31 biais non aligné : SELL ONLY en surveillance');
+  eq(contredit.bias.directionAutorisee, 'SELL', 'AC31a biais : H4 autorise SELL uniquement');
+  ok(/contre H4/.test(contredit.bias.reason) && !/\n/.test(contredit.bias.reason), 'AC32 biais : raison en une ligne');
+  eq(contredit.alignementH1, false, 'AC32a biais : alignement H1 déclaré absent');
+  eq(contredit.state, tp.TP_STATES.ALIGNEMENT_H1, 'AC32b état : EN ATTENTE - ALIGNEMENT H1');
+  eq(contredit.direction, null, 'AC33 biais non aligné : aucun signal');
+  ok(contredit.insuffisants.some((b) => b.key === 'Biais H1' && /plafond 12\/30/.test(b.raison)), 'AC34 biais non aligné : bloc déclaré insuffisant avec plafond');
+  ok(contredit.scoreTotal < 75, 'AC35 biais non aligné : score sous le seuil de signal');
+
+  /* H4 baissier + setup BUY parfait : jamais de BUY. */
+  const m5Achat = [{ open: 3586, high: 3586.6, low: 3584.1, close: 3586.4 }];
+  const achatContreH4 = run(hiver18, { h4: h4Haut, h1: h1Haussier, dernieres: m5Achat, price: 3586.4 });
+  ok(achatContreH4.direction !== 'BUY', 'AC35a setup achat parfait contre H4 : aucun BUY');
+  eq(achatContreH4.bias.directionAutorisee, 'SELL', 'AC35b setup achat parfait : H4 impose SELL');
+
+  /* H4 baissier + H1 aligné baissier + pullback résistance + rejet : signal SELL possible. */
+  const aligne = run(hiver18, { dernieres: m5Valide, price: 3602 });
+  eq(aligne.bias.coherent, true, 'AC36 biais aligné : H4 et H1 d accord');
+  eq(aligne.bias.directionLabel, 'SELL ONLY', 'AC36a biais aligné : SELL ONLY sans surveillance');
+  ok(aligne.blocks[0].points >= 20, 'AC37 biais aligné : bloc au-dessus du minimum');
+  eq(aligne.direction, 'SELL', 'AC37a biais aligné : signal SELL produit');
+  ok(/Direction retenue/.test(appSrc) && appSrc.includes('bias.reason'), 'AC38 carte : direction retenue et raison affichées');
+
+/* --- interface : 4 onglets, aucune duplication, contenus déplacés --- */
+const htmlAc = read('index.html');
+const onglets = htmlAc.match(/data-go="[a-z]+"/g) || [];
+eq(onglets.map((o) => o.slice(9, -1)), ['accueil', 'graphique', 'journal', 'reglages'], 'AC39 barre : 4 onglets, aucun autre');
+ok((htmlAc.match(/class="card tp-card"/g) || []).length === 1, 'AC40 une seule carte de signal dans la page');
+const iJournal = htmlAc.indexOf('data-tab="journal"');
+const iLabo = htmlAc.indexOf('id="labo-card"');
+const iReglages = htmlAc.indexOf('data-tab="reglages"');
+ok(iJournal < iLabo && iLabo < iReglages, 'AC41 labo en bas du Journal');
+ok(htmlAc.slice(iReglages).includes('id="diag"') && htmlAc.slice(iReglages).includes('id="logs"'), 'AC42 diagnostic intégré aux Réglages');
+ok(!htmlAc.includes('data-tab="diagno"'), 'AC43 onglet Diagno supprimé');
+ok(!htmlAc.includes('data-tab="signaux"'), 'AC44 onglet Signaux supprimé');
+const carteHtml = extractFunction(appSrc, 'tpCardHtml');
+ok(!/'TP3'/.test(extractFunction(appSrc, 'drawSignalOverlay')), 'AC45 graphique : aucun TP3 de l ancien plan');
+ok(/state\.tp/.test(extractFunction(appSrc, 'overlaySignal')), 'AC46 graphique : plan Trend Pullback en cours seulement');
+ok(!/state\.journal\.slice\(0, 15\)/.test(appSrc), 'AC47 graphique : plus de triangles des anciens signaux');
+ok(read('styles.css').includes('.tp-block .row'), 'AC48 détail du score : libellé et points séparés');
+ok(appSrc.includes('cent = '), 'AC49 diagnostic : capital en cent et en dollars réels');
+ok(/moteur TREND_PULLBACK uniquement/.test(appSrc), 'AC50 gains et pertes : source affichée');
+ok(appSrc.includes('resolveTrendJournal'), 'AC51 journal : résultat en R calculé pour le moteur unique');
+
+/* --- section CFD supprimée pour de bon --- */
+ok(!/cfd/i.test(htmlAc), 'AC52 section CFD absente du HTML');
+ok(!/renderCfd|state\.tab === 'cfd'/.test(appSrc), 'AC53 aucun code CFD restant dans app.js');
+/* --- robot : déduplication et mémoire du jour --- */
+const monitorSrc = read('../push/monitor.mjs');
+ok(/registerPush/.test(monitorSrc) && /dayState/.test(monitorSrc), 'AC54 robot : mémoire du jour branchée');
+ok(/MAX_DAILY_SIGNALS = 2/.test(monitorSrc), 'AC55 robot : plafond dur de 2 push par jour');
+let etatBot = { alerted: {}, open: {}, closed: [], day: null };
+let envois = 0;
+for (let passage = 0; passage < 3; passage += 1) {
+  const res = decide.registerPush(etatBot, cleA, hiver18 + passage * 300);
+  if (res.ok) {
+    envois += 1;
+    etatBot = { ...etatBot, day: res.day };
+  }
+}
+eq(envois, 1, 'AC56 même signal sur trois passages : un seul push');
+eq(etatBot.day.tz, 'America/New_York', 'AC57 compteur quotidien en heure de New York');
+const cleAutre = decide.pushKey({ direction: 'BUY', zones: { support: 3500, resistance: 3510 } }, marche(hiver18, { dernieres: m5Valide }));
+const cleTrois = decide.pushKey({ direction: 'SELL', zones: { support: 3570, resistance: 3580 } }, marche(hiver18, { dernieres: m5Valide }));
+const deuxieme = decide.registerPush(etatBot, cleAutre, hiver18 + 900);
+ok(deuxieme.ok, 'AC58 deuxième signal distinct : push autorisé');
+const etatDeux = { ...etatBot, day: deuxieme.day };
+const troisieme = decide.registerPush(etatDeux, cleTrois, hiver18 + 1200);
+eq(troisieme.reason, 'QUOTA', 'AC59 troisième signal du même jour : aucun push');
+const lendemain = decide.registerPush(etatDeux, cleTrois, hiver18 + 24 * 3600);
+ok(lendemain.ok && lendemain.day.sent.length === 1, 'AC60 lendemain : compteur remis à zéro');
+ok(decide.pushKey({ direction: 'SELL', zones: { support: 1, resistance: 2 } }, marche(hiver18, { dernieres: m5Valide })) !== cleTrois, 'AC61 clé : la zone entre dans la déduplication');
+ok(htmlAc.includes('2 push par jour') && htmlAc.includes('ne peut pas lire le journal'), 'AC62 app : limites du robot écrites noir sur blanc');
+
+/* --- journal existant : 24 entrées d'avant la refonte, rien de perdu --- */
+const journalHerite = Array.from({ length: 24 }, (_, i) => ({
+  id: `h${i}`,
+  engine: i % 2 ? 'TREND_PULLBACK' : 'HISTORIQUE',
+  module: 'A',
+  at: hiver18 - i * 3600,
+  direction: i % 2 ? 'SELL' : undefined,
+  entry: 3600 + i,
+  stop: 3605 + i,
+  resultR: i % 3 === 0 ? -1 : 1,
+  marque: `note-${i}`,
+}));
+const garde24 = tp.normalizeJournal(journalHerite);
+eq(garde24.length, 24, 'AC63 journal : 24 entrées conservées');
+ok(garde24.every((e, i) => e.marque === `note-${i}` && e.entry === 3600 + i), 'AC64 journal : champs d origine intacts');
+ok(garde24.filter((e) => e.engine === 'TREND_PULLBACK').length === 12, 'AC65 journal : moteurs d origine conservés');
+
+}/* -------------------------------------------------------------- resultat */
 
 for (const [name, counts] of Object.entries(perSection)) {
   console.log(`  ${name.padEnd(38)} ${counts.pass} PASS / ${counts.fail} FAIL`);

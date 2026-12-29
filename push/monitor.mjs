@@ -1,15 +1,16 @@
 /**
  * Surveillance XAUUSD 24/7, exécutée gratuitement par GitHub Actions.
  *
- * Elle fait exactement ce que fait l'app : même moteur, mêmes seuils, mêmes refus.
- * Seule différence : elle tourne sur un serveur, donc elle alerte même téléphone verrouillé.
+ * Elle fait exactement ce que fait l'app : même moteur (trend_pullback.js),
+ * mêmes seuils, mêmes minimums par bloc, mêmes vetos, mêmes sessions DST.
+ * Seule différence : elle tourne sur un serveur, donc elle alerte même
+ * téléphone verrouillé et app fermée.
  */
 
 import { WebSocket } from 'ws';
 import webpush from 'web-push';
-import { analyze, prepareInputs } from '../GoldSniperPro_Web/js/analysis.js';
-import { evaluate, DEFAULT_SETTINGS } from '../GoldSniperPro_Web/js/engine.js';
-import { isNewYorkSession, nyDayKey } from '../GoldSniperPro_Web/js/session.js';
+import { nyDayKey } from '../GoldSniperPro_Web/js/session.js';
+import { decidePush, dayState, marketReady, pushKey, pushPayload, registerPush, trackedTrade } from './decide.mjs';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
@@ -18,25 +19,19 @@ const ENDPOINT = 'wss://api.derivws.com/trading/v1/options/ws/public';
 const STATE_FILE = new URL('./state.json', import.meta.url);
 const SUBSCRIPTIONS_FILE = new URL('./subscriptions.json', import.meta.url);
 
-const MODES = ['M5_SCALPING', 'M15_SCALPING'];
-const HORIZON_CANDLES = 12;
 const MAX_OPEN = 1;
 const MAX_DAILY_LOSSES = 2;
-/* Potentiels « entrée possible avec risque » : notifiés par défaut, une fois
-   par quart d'heure et par sens. NOTIFY_RISKY=false coupe la fonction. */
-const NOTIFY_RISKY = (process.env.NOTIFY_RISKY ?? 'true') !== 'false';
-const SESSION_MODE = process.env.SESSION_MODE || 'ALL';
-/* La doctrine MT5 confirme a chaque bougie d'une tendance : sans delai, le
-   robot enverrait un signal toutes les 5 minutes. Un envoi par sens et par
-   demi-heure suffit a prevenir d'une entree. */
-const CONFIRM_COOLDOWN_SECONDS = Number(process.env.CONFIRM_COOLDOWN_SECONDS || 1800);
-const RISKY_COOLDOWN_SECONDS = Number(process.env.RISKY_COOLDOWN_SECONDS || 900);
-/* Le moteur exige 201 bougies M5 (EMA200 + 1) : une seule page Deriv ne rend
-   que les bougies de la session en cours, il faut remonter le temps. */
-const REQUIRED_CANDLES = { M5: 260, M15: 120 };
-const MAX_HISTORY_PAGES = 4;
+const MAX_DAILY_SIGNALS = 2;
 
 /* ------------------------------------------------------------------ Deriv */
+
+const TIMEFRAMES = [
+  { tag: 'M5', granularity: 300 },
+  { tag: 'M15', granularity: 900 },
+  { tag: 'H1', granularity: 3600 },
+  { tag: 'H4', granularity: 14400 },
+];
+const MAX_HISTORY_PAGES = 6;
 
 function mergeCandles(previous, batch) {
   const byEpoch = new Map();
@@ -45,30 +40,31 @@ function mergeCandles(previous, batch) {
   return [...byEpoch.values()].sort((a, b) => a.epochSeconds - b.epochSeconds);
 }
 
-function fetchMarket(timeoutMs = 45000) {
+function fetchMarket(timeoutMs = 60000) {
   return new Promise((resolve, reject) => {
     const socket = new WebSocket(ENDPOINT);
-    const market = { m5: null, m15: null, quote: null };
-    const pages = { M5: 0, M15: 0 };
+    const market = { m5: [], m15: [], h1: [], h4: [], quote: null };
+    const cles = { M5: 'm5', M15: 'm15', H1: 'h1', H4: 'h4' };
+    const pages = { M5: 0, M15: 0, H1: 0, H4: 0 };
     const timer = setTimeout(() => {
       socket.terminate();
       reject(new Error('Délai dépassé : le flux Deriv ne répond pas.'));
     }, timeoutMs);
 
     const finish = () => {
-      if (!market.m5 || !market.m15 || !market.quote) return;
-      if (market.m5.length < REQUIRED_CANDLES.M5 || market.m15.length < REQUIRED_CANDLES.M15) return;
-      clearTimeout(timer);
-      try {
-        socket.close();
-      } catch {
-        /* déjà fermé */
+      if (marketReady(market)) {
+        clearTimeout(timer);
+        try {
+          socket.close();
+        } catch {
+          /* déjà fermé */
+        }
+        resolve(market);
       }
-      resolve(market);
     };
 
     socket.on('open', () => {
-      for (const [granularity, tag] of [[300, 'M5'], [900, 'M15']]) {
+      for (const { tag, granularity } of TIMEFRAMES) {
         socket.send(
           JSON.stringify({
             ticks_history: SYMBOL,
@@ -98,6 +94,8 @@ function fetchMarket(timeoutMs = 45000) {
       }
       if (frame.msg_type === 'candles') {
         const tag = frame.echo_req?.passthrough?.tf;
+        const key = cles[tag];
+        if (!key) return;
         const batch = (frame.candles || []).map((c) => ({
           epochSeconds: Number(c.epoch),
           open: Number(c.open),
@@ -105,20 +103,19 @@ function fetchMarket(timeoutMs = 45000) {
           low: Number(c.low),
           close: Number(c.close),
         }));
-        const previous = (tag === 'M5' ? market.m5 : market.m15) || [];
+        const previous = market[key] || [];
         const merged = mergeCandles(previous, batch);
-        if (tag === 'M5') market.m5 = merged;
-        if (tag === 'M15') market.m15 = merged;
+        market[key] = merged;
 
-        const needed = REQUIRED_CANDLES[tag] || 0;
+        const besoin = TIMEFRAMES.find((t) => t.tag === tag);
         const older = batch.length > 0
           && merged[0].epochSeconds < (previous[0]?.epochSeconds ?? Infinity);
-        if (needed && merged.length < needed && older && (pages[tag] || 0) < MAX_HISTORY_PAGES) {
+        if (besoin && merged.length < 1000 && older && (pages[tag] || 0) < MAX_HISTORY_PAGES) {
           pages[tag] = (pages[tag] || 0) + 1;
           socket.send(
             JSON.stringify({
               ticks_history: SYMBOL,
-              granularity: frame.echo_req.granularity,
+              granularity: besoin.granularity,
               style: 'candles',
               count: 1000,
               end: merged[0].epochSeconds - 1,
@@ -150,7 +147,7 @@ function fetchMarket(timeoutMs = 45000) {
 /* ------------------------------------------------------------------ état */
 
 function loadState() {
-  const empty = { alerted: {}, risky: {}, open: {}, closed: [] };
+  const empty = { alerted: {}, open: {}, closed: [], day: null };
   if (!existsSync(STATE_FILE)) return empty;
   try {
     const parsed = JSON.parse(readFileSync(STATE_FILE, 'utf8'));
@@ -158,7 +155,6 @@ function loadState() {
       ...empty,
       ...parsed,
       open: parsed.open || {},
-      risky: parsed.risky || {},
       closed: parsed.closed || [],
     };
   } catch {
@@ -196,21 +192,11 @@ function formatNumber(value) {
   return value == null ? '—' : value.toFixed(2).replace('.', ',');
 }
 
-async function sendPush(subscriptions, signal) {
-  const levels = signal.levels;
-  const payload = JSON.stringify({
-    title: `XAUUSD ${signal.direction} · ${signal.mode.label}`,
-    body: levels
-      ? `Entrée ${formatNumber(levels.entryLow)}–${formatNumber(levels.entryHigh)} · SL ${formatNumber(levels.stopLoss)} · TP1 ${formatNumber(levels.tp1)} · score ${signal.score}/100`
-      : `Score ${signal.score}/100`,
-    tag: `gsp-${signal.mode.key}-${signal.direction}`,
-    url: './',
-  });
-
+async function sendPayload(subscriptions, payload, options = { TTL: 900, urgency: 'high' }) {
   let sent = 0;
   for (const subscription of subscriptions) {
     try {
-      await webpush.sendNotification(subscription, payload, { TTL: 900, urgency: 'high' });
+      await webpush.sendNotification(subscription, payload, options);
       sent += 1;
     } catch (error) {
       console.error(`Envoi refusé (${error.statusCode || '?'}) : ${error.body || error.message}`);
@@ -219,45 +205,14 @@ async function sendPush(subscriptions, signal) {
   return sent;
 }
 
-/** Clé de déduplication : un envoi par mode, par sens et par quart d'heure. */
-export function riskyKeyFor(snapshot, cooldownSeconds = RISKY_COOLDOWN_SECONDS) {
-  const mode = snapshot.mode && snapshot.mode.key ? snapshot.mode.key : '?';
-  return `${mode}-${snapshot.direction}-${Math.floor(snapshot.triggerCandleEpoch / cooldownSeconds)}`;
-}
-
-/** Message du potentiel : niveaux complets, mention explicite « non confirmé ». */
-export function riskyPayload(snapshot) {
-  const levels = snapshot.potentialLevels || {};
-  return JSON.stringify({
-    title: `XAUUSD ${snapshot.direction} potentiel · entrée possible avec risque`,
-    body:
-      `Entrée ${formatNumber(levels.entry)} · SL ${formatNumber(levels.stopLoss)} · ` +
-      `TP1 ${formatNumber(levels.tp1)} · TP2 ${formatNumber(levels.tp2)} · TP3 ${formatNumber(levels.tp3)} · ` +
-      `score ${snapshot.score} · non confirmé`,
-    tag: `gsp-risky-${snapshot.mode.key}-${snapshot.direction}`,
-    url: './',
-  });
-}
-
-/** Envoie le potentiel à chaque abonnement. Aucun lot, aucun suivi. */
-async function sendRiskyPush(subscriptions, snapshot) {
-  const payload = riskyPayload(snapshot);
-  let sent = 0;
-  for (const subscription of subscriptions) {
-    try {
-      await webpush.sendNotification(subscription, payload, { TTL: 900, urgency: 'default' });
-      sent += 1;
-    } catch (error) {
-      console.error(`Envoi potentiel refusé (${error.statusCode || '?'}) : ${error.body || error.message}`);
-    }
-  }
-  return sent;
-}
-
 /* --------------------------------------------------- suivi des signaux ouverts */
 
-/** Avance chaque signal ouvert sur les bougies clôturées : TP1, stop ou expiration. */
-function trackOpen(state, m5, nowSeconds) {
+/**
+ * Avance chaque signal ouvert sur les bougies clôturées, avec les règles de la
+ * carte : clôture au-delà du SL = perte, TP1 touché = gain, expiration après
+ * le nombre de bougies du plan.
+ */
+export function trackOpen(state, m5, nowSeconds, expiryCandles = 6) {
   const events = [];
   for (const [key, trade] of Object.entries(state.open)) {
     for (const candle of m5) {
@@ -265,7 +220,7 @@ function trackOpen(state, m5, nowSeconds) {
       trade.cursor = candle.epochSeconds;
       trade.candles = (trade.candles || 0) + 1;
       const buy = trade.direction === 'BUY';
-      if (buy ? candle.low <= trade.stop : candle.high >= trade.stop) {
+      if (buy ? candle.close < trade.stop : candle.close > trade.stop) {
         trade.status = 'loss';
         trade.closedAt = candle.epochSeconds;
         break;
@@ -275,7 +230,7 @@ function trackOpen(state, m5, nowSeconds) {
         trade.closedAt = candle.epochSeconds;
         break;
       }
-      if (trade.candles >= HORIZON_CANDLES) {
+      if (trade.candles >= expiryCandles) {
         trade.status = 'timeout';
         trade.closedAt = candle.epochSeconds;
         break;
@@ -285,7 +240,13 @@ function trackOpen(state, m5, nowSeconds) {
     events.push(trade);
     delete state.open[key];
     state.closed = [
-      { status: trade.status, at: trade.closedAt, mode: trade.mode, direction: trade.direction },
+      {
+        engine: 'TREND_PULLBACK',
+        status: trade.status,
+        at: trade.closedAt,
+        mode: trade.mode,
+        direction: trade.direction,
+      },
       ...state.closed,
     ].slice(0, 100);
   }
@@ -298,28 +259,19 @@ async function sendEventPush(subscriptions, trade) {
   const label = win ? 'TP1 touché' : loss ? 'Stop touché' : 'Expiré sans suite';
   const result = win ? '+1,0 R' : loss ? '−1,0 R' : '0 R';
   const payload = JSON.stringify({
-    title: `${label} · XAUUSD ${trade.mode} · ${result}`,
+    title: `${label} · XAUUSD ${trade.direction} · ${result}`,
     body: `Entrée ${formatNumber(trade.entry)} · SL ${formatNumber(trade.stop)} · TP1 ${formatNumber(trade.tp1)}`,
-    tag: `gsp-follow-${trade.mode}-${trade.direction}`,
+    tag: `gsp-follow-${trade.direction}`,
     url: './',
   });
-  let sent = 0;
-  for (const subscription of subscriptions) {
-    try {
-      await webpush.sendNotification(subscription, payload, { TTL: 3600, urgency: 'high' });
-      sent += 1;
-    } catch (error) {
-      console.error(`Suivi refusé (${error.statusCode || '?'}) : ${error.body || error.message}`);
-    }
-  }
-  return sent;
+  return sendPayload(subscriptions, payload, { TTL: 3600, urgency: 'high' });
 }
 
 /* ------------------------------------------------------------------ main */
 
 async function sendTestPush(subscriptions) {
   const payload = JSON.stringify({
-    title: 'XAUUSD SELL · test',
+    title: 'GoldSniperPro · test',
     body: 'Si tu lis ceci, les alertes 24/7 fonctionnent, même écran verrouillé.',
     tag: 'gsp-test',
     url: './',
@@ -359,32 +311,24 @@ async function fetchHighImpactEvents(nowSeconds, windowMinutes = 30) {
   }
 }
 
-/** Un passage complet : données, suivi, filtres, alertes. */
+function settingsFromEnv() {
+  return {
+    capital: process.env.CAPITAL_USD ? Number(process.env.CAPITAL_USD) : 200,
+    accountType: process.env.ACCOUNT_TYPE || 'cent',
+    lot: 0.01,
+  };
+}
+
+/** Un passage complet : données, suivi, décision du moteur unique, alerte. */
 async function runCycle() {
   const now = Math.floor(Date.now() / 1000);
   console.log(`Analyse du ${new Date(now * 1000).toISOString()}`);
 
   const market = await fetchMarket();
   const quoteAge = now - market.quote.epochSeconds;
-  /* Sans cette decision, analyze() ne voit ni signal ni potentiel :
-     il renvoyait ATTENDRE en silence depuis le refactor du moteur. */
-  const decision = evaluate({
-    symbol: SYMBOL,
-    m5: market.m5,
-    m15: market.m15,
-    quote: market.quote,
-    now,
-    settings: {
-      ...DEFAULT_SETTINGS,
-      capital: process.env.CAPITAL_USD ? Number(process.env.CAPITAL_USD) : DEFAULT_SETTINGS.capital,
-      riskPercent: process.env.RISK_PERCENT ? Number(process.env.RISK_PERCENT) : DEFAULT_SETTINGS.riskPercent,
-      accountType: process.env.ACCOUNT_TYPE || DEFAULT_SETTINGS.accountType,
-    },
-  });
   console.log(
-    `Bougies : ${market.m5.length} M5, ${market.m15.length} M15 · ` +
-      `prix ${market.quote.price} · spread ${formatNumber((market.quote.ask ?? 0) - (market.quote.bid ?? 0))} · ` +
-      `cotation vieille de ${quoteAge} s · moteur ${decision.type === 'signal' ? 'SIGNAL' : 'refus ' + decision.code}`,
+    `Bougies : ${market.m5.length} M5, ${market.m15.length} M15, ${market.h1.length} H1, ${market.h4.length} H4 · ` +
+      `prix ${market.quote.price} · cotation vieille de ${quoteAge} s`,
   );
 
   const newsWindow = await fetchHighImpactEvents(now);
@@ -400,7 +344,7 @@ async function runCycle() {
   if (events.length) {
     saveState(state);
     for (const trade of events) {
-      console.log(`Suivi : ${trade.mode} ${trade.direction} → ${trade.status}.`);
+      console.log(`Suivi : ${trade.direction} → ${trade.status}.`);
       if (pushReady) await sendEventPush(subscriptions, trade);
     }
   }
@@ -419,124 +363,61 @@ async function runCycle() {
     return;
   }
 
-  const alerts = [];
-  const riskyAlerts = [];
+  /* Compteur persistant : les push réellement envoyés aujourd'hui. Remis à zéro à
+     minuit New York, pas au nombre de signaux détectés ni aux trades suivis. */
+  const jour = dayState(state, now);
+  const signauxJour = jour.sent.length;
+  const { tp, ok, reason } = decidePush({
+    market,
+    now,
+    settings: settingsFromEnv(),
+    signalsToday: signauxJour,
+    dailyLossReached: lossesToday >= MAX_DAILY_LOSSES,
+    news: {
+      known: newsWindow.length === 0,
+      blackout: newsWindow.length > 0,
+      text: newsWindow.length ? newsWindow.map((e) => e.title).join(', ') : '',
+    },
+  });
 
-  for (const modeKey of MODES) {
-    const prepared = prepareInputs(modeKey, market.m5, market.m15, now);
-    const snapshot = analyze({
-      modeKey,
-      entryCandles: prepared.entry,
-      confirmCandles: prepared.confirm,
-      contextCandles: prepared.context,
-      bid: market.quote.bid,
-      ask: market.quote.ask,
-      nowEpochSeconds: now,
-      quoteAgeSeconds: quoteAge,
-      capitalUsd: process.env.CAPITAL_USD ? Number(process.env.CAPITAL_USD) : DEFAULT_SETTINGS.capital,
-      riskPercent: process.env.RISK_PERCENT ? Number(process.env.RISK_PERCENT) : DEFAULT_SETTINGS.riskPercent,
-      decision,
-    });
+  console.log(
+    `Moteur TREND_PULLBACK : ${tp.state} · score ${tp.scoreTotal}/100` +
+      (tp.direction ? ` · ${tp.direction}` : '') +
+      (reason ? ` · refus ${reason}` : ''),
+  );
 
-    console.log(
-      `${modeKey} : ${snapshot.direction} / ${snapshot.state} / score ${snapshot.score}` +
-        (snapshot.reasons.length ? ` — ${snapshot.reasons[0]}` : ''),
-    );
-
-    /* Potentiel : rien n'est ouvert, rien n'est suivi, mais l'entrée risquée peut
-       être annoncée avec ses niveaux. Les « ne pas entrer » restent muets. */
-    if (snapshot.state === 'POTENTIEL' && snapshot.potentialTier === 'risky' && snapshot.potentialLevels) {
-      if (!NOTIFY_RISKY) continue;
-      if (newsWindow.length) {
-        console.log(`${modeKey} : potentiel risqué mais annonce USD en cours, alerte retenue.`);
-        continue;
-      }
-      const riskyKey = riskyKeyFor(snapshot);
-      if (state.risky[riskyKey]) {
-        console.log(`${modeKey} : potentiel risqué déjà notifié sur ce quart d'heure.`);
-        continue;
-      }
-      state.risky[riskyKey] = new Date().toISOString();
-      riskyAlerts.push({ snapshot, key: riskyKey });
-      continue;
-    }
-
-    // Un signal confirmé sans plan complet n'est pas actionnable : on n'alerte pas.
-    if (snapshot.state !== 'CONFIRMÉ' || !snapshot.levels) continue;
-
-    /* Session pilotee par SESSION_MODE, meme reglage que le moteur : ALL par
-       defaut, comme l'indicateur MT5 (InpNyOnly=false). */
-    if (SESSION_MODE === 'NY_ONLY' && !isNewYorkSession(snapshot.triggerCandleEpoch)) {
-      console.log(`${modeKey} : confirmé hors session de New York, alerte ignorée.`);
-      continue;
-    }
-
-    if (newsWindow.length) {
-      console.log(`${modeKey} : confirmé mais annonce USD en cours, alerte retenue.`);
-      continue;
-    }
-
-    const cooldownKey = `${modeKey}-${snapshot.direction}`;
-    const lastSameSide = (state.confirmedAt && state.confirmedAt[cooldownKey]) || 0;
-    if (now - lastSameSide < CONFIRM_COOLDOWN_SECONDS) {
-      console.log(
-        `${modeKey} : ${snapshot.direction} deja alerte il y a moins de ` +
-          `${Math.round(CONFIRM_COOLDOWN_SECONDS / 60)} min, envoi retenu.`,
-      );
-      continue;
-    }
-    state.confirmedAt = { ...(state.confirmedAt || {}), [cooldownKey]: now };
-
-    const key = `${modeKey}-${snapshot.triggerCandleEpoch}`;
-    if (state.alerted[key]) {
-      console.log(`${modeKey} : déjà alerté pour cette bougie.`);
-      continue;
-    }
-    state.alerted[key] = new Date().toISOString();
-    const levels = snapshot.levels;
-    state.open[key] = {
-      mode: snapshot.mode.label,
-      direction: snapshot.direction,
-      entry: (levels.entryLow + levels.entryHigh) / 2,
-      stop: levels.stopLoss,
-      tp1: levels.tp1,
-      cursor: snapshot.triggerCandleEpoch,
-      candles: 0,
-      status: 'open',
-    };
-    alerts.push({ snapshot, key });
+  if (!ok) {
+    console.log('Aucune alerte : le moteur ne valide pas de signal.');
+    saveState(state);
+    return;
   }
 
-  // On ne garde que les 200 dernières clés pour ne pas gonfler le fichier.
+  const key = pushKey(tp, market);
+  const enregistre = registerPush(state, key, now);
+  if (!enregistre.ok) {
+    const motif = enregistre.reason === 'DOUBLON'
+      ? 'même signal déjà envoyé (sens + zone + heure identiques)'
+      : `${enregistre.day.sent.length} signaux déjà envoyés aujourd'hui (plafond ${MAX_DAILY_SIGNALS})`;
+    console.log(`Alerte retenue : ${motif}.`);
+    saveState(state);
+    return;
+  }
+  state.day = enregistre.day;
+  state.alerted[key] = new Date().toISOString();
+  state.open[key] = trackedTrade(tp, market);
   const keys = Object.keys(state.alerted);
   if (keys.length > 200) {
-    for (const key of keys.slice(0, keys.length - 200)) delete state.alerted[key];
-  }
-  const riskyKeys = Object.keys(state.risky);
-  if (riskyKeys.length > 200) {
-    for (const key of riskyKeys.slice(0, riskyKeys.length - 200)) delete state.risky[key];
+    for (const old of keys.slice(0, keys.length - 200)) delete state.alerted[old];
   }
   saveState(state);
 
-  if (!alerts.length && !riskyAlerts.length) {
-    console.log('Aucun signal confirmé ni potentiel risqué : rien à envoyer.');
-    return;
-  }
-
   if (!pushReady) {
-    console.log('Aucun abonnement ou clés VAPID absentes : signal détecté mais personne à prévenir.');
+    console.log('Signal validé mais aucun abonnement ou clés VAPID absentes.');
     return;
   }
 
-  for (const alert of alerts) {
-    const sent = await sendPush(subscriptions, alert.snapshot);
-    console.log(`Push envoyé à ${sent} appareil(s) pour ${alert.key}.`);
-  }
-
-  for (const alert of riskyAlerts) {
-    const sent = await sendRiskyPush(subscriptions, alert.snapshot);
-    console.log(`Potentiel risqué notifié à ${sent} appareil(s) pour ${alert.key}.`);
-  }
+  const sent = await sendPayload(subscriptions, pushPayload(tp));
+  console.log(`Push envoyé à ${sent} appareil(s) pour ${key}.`);
 }
 
 async function sendTest() {
@@ -600,6 +481,8 @@ async function main() {
   console.log(`Boucle terminée après ${cycle} cycle(s).`);
 }
 
+export { loadState };
+
 const launchedDirectly = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (launchedDirectly) {
   main().catch((error) => {
@@ -611,5 +494,3 @@ if (launchedDirectly) {
     process.exitCode = 1;
   });
 }
-
-export { trackOpen, loadState };

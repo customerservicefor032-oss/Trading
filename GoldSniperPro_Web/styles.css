@@ -596,3 +596,76 @@ ul.checklist li.done { color: var(--green); font-weight: 600; }
   .tp-card .tp-score strong { font-size: 30px; }
   .tp-block { padding: 7px 8px; }
 }
+
+  /* Détail du score : libellé à gauche, points à droite, jamais collés. */
+  .tp-card .row,
+  .tp-block .row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 10px;
+    font-size: 12px;
+    line-height: 1.45;
+  }
+
+  .tp-block .row span:first-child { color: var(--muted); }
+  .tp-block .row span:last-child {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .tp-dir {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 10px;
+    margin: 6px 0 2px;
+    padding: 7px 9px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.05);
+    font-size: 12px;
+  }
+
+  .tp-dir span { color: var(--muted); }
+  .tp-dir strong { letter-spacing: 0.4px; }
+
+  .tp-reason { margin: 0 0 8px; font-size: 11px; color: var(--muted); }
+
+  /* 390 px : titre de carte et score ne se chevauchent jamais. */
+  @media (max-width: 430px) {
+    .card-head {
+      flex-wrap: wrap;
+      row-gap: 6px;
+    }
+
+    .card-head h3 {
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+
+    .tp-card .tp-score {
+      flex-wrap: wrap;
+      align-items: baseline;
+      column-gap: 6px;
+      row-gap: 2px;
+    }
+
+    .tp-card .tp-score em {
+      flex-basis: 100%;
+      margin-left: 0;
+      font-size: 11px;
+      line-height: 1.3;
+    }
+
+    .tp-dir {
+      flex-wrap: wrap;
+      row-gap: 2px;
+    }
+
+    .tp-dir strong {
+      margin-left: auto;
+    }
+  }
