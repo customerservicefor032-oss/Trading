@@ -363,9 +363,7 @@ ok(indexHtml.includes('Safari a un journal séparé'), 'avertissement journal pr
 ok(appSrc.includes("row('Entrées journalisées'"), 'compteur entrees journalisees');
 ok(appSrc.includes("row('Trades résolus'"), 'compteur trades resolus');
 ok(appSrc.includes("const noteOrigine = lectureM15 ? ' · note moteur M5' : '';"), 'origine de la note affichee');
-ok(appSrc.includes("' · note et niveaux : moteur M5'"), 'origine des niveaux affichee');
 ok(appSrc.indexOf('state.lastAlertAt = {') > appSrc.indexOf('if (!eligible) {'), 'delai consomme seulement si l alerte part');
-ok(appSrc.includes('Dernier signal non envoyé'), 'motif du signal non envoye affiche');
 ok(read('js/engine.js').includes('Math.max(0, sign * e.macdHist)'), 'MACD credite seulement le sens de l histogramme');
 ok(read('js/engine.js').includes('fastAgrees ? 100 : 60'), 'note plafonnee si la tendance rapide contredit');
 
@@ -573,7 +571,7 @@ function stalledClient() {
 
 section = 'G. integration';
 
-ok(swSrc.includes("const CACHE = 'gsp-v63';"), 'cache gsp-v63');
+ok(swSrc.includes("const CACHE = 'gsp-v64';"), 'cache gsp-v64');
 ok(swSrc.includes("'./js/ui.js'"), 'ui.js dans les assets du SW');
 ok(swSrc.includes("'./tests/'") === false, 'les tests ne sont pas precaches');
 ok(indexHtml.includes('id="freshness"'), 'index: emplacement de l\'age');
@@ -582,8 +580,8 @@ ok(indexHtml.includes('inputmode="decimal"'), 'index: inputmode decimal');
 ok(indexHtml.includes('inputmode="numeric"'), 'index: inputmode numeric');
 ok(!/id="capital"[^>]*type="number"/.test(indexHtml), 'capital n\'est plus type=number');
 ok(!/id="slippage"[^>]*type="number"/.test(indexHtml), 'slippage n\'est plus type=number');
-ok(indexHtml.includes('js/app.js?v=29.6.2'), 'app.js versionne v29.6.2');
-    ok(indexHtml.includes('<span id="build">v29.6.2</span>'), 'bandeau de build v29.6.2');
+ok(indexHtml.includes('js/app.js?v=29.6.3'), 'app.js versionne v29.6.3');
+    ok(indexHtml.includes('<span id="build">v29.6.3</span>'), 'bandeau de build v29.6.3');
 ok(stylesCss.includes('font-size: 16px'), 'champs a 16 px');
 ok(/min-height: 44px/.test(stylesCss), 'cibles tactiles 44 px');
 ok(stylesCss.includes('.live[hidden]'), 'badge LIVE masquable');
@@ -592,7 +590,7 @@ ok(stylesCss.includes('.freshness.closed'), 'age neutre quand le marche est ferm
 ok(appSrc.includes("if (status === 'CONNECTED') state.connAt = Date.now();"), 'horodatage de connexion');
 ok(appSrc.includes('setInterval(tickFreshness, 1000)'), 'horloge 1 s');
 ok(appSrc.includes('requestPersist()') && appSrc.includes('renderStorageState()'), 'stockage protege');
-ok(/isMarketClosed, manageSignal/.test(appSrc), 'isMarketClosed importe depuis stats.js');
+ok(/isMarketClosed[,}]/.test(appSrc), 'isMarketClosed importe depuis stats.js');
 ok(appSrc.includes('client.markStalled(state.stallStreak);'), 'backoff branche sur la serie');
 
 function orGuard() {
@@ -633,8 +631,6 @@ ok(analysisSrc.includes("potentialTier: effectiveSignal ? null : smcConflict ? '
 ok(analysisSrc.includes("riskEntry: Boolean(!effectiveSignal && !smcConflict && potential && potential.tier === 'risky')"), 'riskEntry reserve au niveau risquee');
 ok(appSrc.includes("'Potentiel · entrée possible mais risquée'"), 'libelle entree risquee');
 ok(appSrc.includes("'Potentiel · ne pas entrer'"), 'libelle ne pas entrer');
-ok(appSrc.includes("['ENTRÉE RISQUÉE', 'warn']"), 'badge entree risquee');
-ok(appSrc.includes("['NE PAS ENTRER', 'bad']"), 'badge ne pas entrer');
 ok(appSrc.includes('minScore: DEFAULT_SETTINGS.minScore'), 'seuil du moteur transmis a l analyse');
 ok(orGuard(), 'alertOn filtre sur CONFIRMÉ : un potentiel ne va jamais au journal');
 
@@ -788,7 +784,7 @@ eq(
 /* Et l'analyse transforme ce refus en potentiel, sans jamais journaliser. */
 const refAnalysis = await load('js/analysis.js');
 const refSnapshot = refAnalysis.analyze({
-  modeKey: 'M5_SCALPING',
+  modeKey: 'M5',
   entryCandles: fixtureCandles,
   confirmCandles: fixtureM15,
   contextCandles: fixtureM15,
@@ -864,7 +860,7 @@ section = 'M. historique pagine';
     ok(!appSrc.includes('alertPullback'), 'N3 aucune alerte liee a ce setup');
     ok(!appSrc.includes("from './pullback.js'"), 'N4 module plus importe par l application');
     ok(!appSrc.includes("'gsp-pb-'"), 'N5 aucun tag de notification de ce setup');
-    eq(appSrc.split('${scalpStateCard()}${prCard()}').length - 1, 4, 'N6 seules les cartes SCALP et PULLBACK + REJET sont rendues, signal ecarte compris');
+    ok(!appSrc.includes('scalpStateCard'), 'N6 carte scalp supprimee, plus aucune reference');
     let modulePresent = true;
     try { read('js/pullback.js'); } catch { modulePresent = false; }
     ok(!modulePresent, 'N7 fichier du module supprime');
@@ -1088,202 +1084,6 @@ section = 'M. historique pagine';
     ok(appSrc.includes('prNotifMode'), 'P7 reglage memorise avec les autres');
   }
 
-  /* ----------------------------------------- regime RANGE du scalp (Q) */
-
-  section = 'Q. regime range';
-  {
-    const { RANGE_STATES, evaluateRangeRejet, m15Range } = await load('js/range_rejet.js');
-
-    const zig = (pivots, leg, stepSeconds, start = 1700000000) => {
-      const out = [];
-      let epoch = start;
-      for (let i = 0; i < pivots.length - 1; i++) {
-        for (let j = 0; j < leg; j++) {
-          const close = pivots[i] + ((pivots[i + 1] - pivots[i]) * j) / leg;
-          out.push({ epochSeconds: epoch, open: close, high: close + 0.05, low: close - 0.05, close });
-          epoch += stepSeconds;
-        }
-      }
-      return out;
-    };
-
-    const m15Large = zig([105, 100, 110, 100, 110, 100.5], 8, 900);
-    const m15Etroit = zig([101, 100, 102.5, 100, 102.5, 100.5], 8, 900);
-    const flatM5 = (last) => Array.from({ length: 60 }, (_, i) => ({ epochSeconds: i, open: 105, high: 105.2, low: 104.8, close: 105 })).concat([last]);
-
-    const box = m15Range(m15Large, 2);
-    ok(Math.abs(box.support - 100) < 0.2 && Math.abs(box.resistance - 110) < 0.2, 'Q1 support et resistance M15');
-    ok(Math.abs(box.mid - 105) < 0.2, 'Q2 milieu du range');
-
-    const tendance = evaluateRangeRejet({ m5: flatM5({ epochSeconds: 99, open: 105, high: 105.2, low: 104.8, close: 105 }), m15: m15Large, adxM15: 24 });
-    eq(tendance.state, RANGE_STATES.TENDANCE, 'Q3 ADX M15 >= 20 : regime tendance');
-
-    const etroit = evaluateRangeRejet({ m5: flatM5({ epochSeconds: 99, open: 101, high: 101.2, low: 100.9, close: 101 }), m15: m15Etroit, adxM15: 14 });
-    eq(etroit.state, RANGE_STATES.RANGE_ETROIT, 'Q4 range trop etroit : aucun signal');
-
-    const veille = evaluateRangeRejet({ m5: flatM5({ epochSeconds: 99, open: 105, high: 105.4, low: 104.9, close: 105.2 }), m15: m15Large, adxM15: 14 });
-    eq(veille.state, RANGE_STATES.VEILLE, 'Q5 pas de rejet : surveillance');
-
-    const achat = evaluateRangeRejet({ m5: flatM5({ epochSeconds: 99, open: 100.9, high: 101.3, low: 100.3, close: 101.2 }), m15: m15Large, adxM15: 14 });
-    eq(achat.state, RANGE_STATES.SIGNAL_BUY, 'Q6 rejet du support = BUY');
-    ok(achat.levels.stopLoss < box.support, 'Q7 stop hors du range');
-    ok(Math.abs(achat.levels.tp1 - box.mid) < 0.01, 'Q8 TP milieu du range');
-    ok(Math.abs(achat.levels.tp2 - box.resistance) < 0.01, 'Q9 TP bord oppose');
-
-    const vente = evaluateRangeRejet({ m5: flatM5({ epochSeconds: 99, open: 109.1, high: 109.7, low: 108.7, close: 108.8 }), m15: m15Large, adxM15: 14 });
-    eq(vente.state, RANGE_STATES.SIGNAL_SELL, 'Q10 rejet de la resistance = SELL');
-    ok(vente.levels.stopLoss > box.resistance, 'Q11 stop au-dessus du range');
-    ok(Math.abs(vente.levels.tp2 - box.support) < 0.01, 'Q12 TP bord oppose en SELL');
-
-    const donnees = evaluateRangeRejet({ m5: [], m15: [], adxM15: null });
-    eq(donnees.state, RANGE_STATES.DONNEES, 'Q13 donnees insuffisantes signalees');
-
-    ok(appSrc.includes('evaluateRangeRejet({ m5: state.m5'), 'Q14 module branche sur M5/M15');
-    ok(appSrc.includes("const adxM15Series = adx(state.m15, 14)"), 'Q15 ADX M15 calcule sur M15');
-  }
-
-  /* ------------------------------------------------ score v2 en ombre (R) */
-
-  section = 'R. score v2';
-  {
-    const { scoreV2 } = await load('js/score_v2.js');
-    const settings = { rsiBuyMin: 52, rsiBuyMax: 70, rsiSellMin: 30, rsiSellMax: 48, adxMin: 20, adxHardMin: 12 };
-    const snap = (over = {}) => ({
-      emaFast: 101, emaSlow: 102, emaTrend: 100, m15Fast: 101, m15Slow: 100,
-      macdHist: 0.4, rsi: 61, adx: 25, ...over,
-    });
-
-    const petit = scoreV2({ direction: 'BUY', atrValue: 3, m15Atr: 4, snapshot: snap({ emaSlow: 102, emaTrend: 100, m15Fast: 101, m15Slow: 100 }), settings });
-    /* v1 : 2 / (1,5 x 3) = 0,44 -> 18 points ; v2 : 2 / (3 x 3) = 0,22 -> 9 points */
-    eq(petit.components[0].points, 9, 'R1 tendance v2 deux fois plus dure');
-    ok(petit.components[0].points < 18, 'R2 v2 ne sature plus comme v1');
-
-    const grand = scoreV2({ direction: 'BUY', atrValue: 3, m15Atr: 4, snapshot: snap({ emaSlow: 120, emaTrend: 100, m15Fast: 112, m15Slow: 100 }), settings });
-    eq(grand.components[0].points, 40, 'R3 une vraie pente remplit toujours la tendance');
-    eq(grand.components[1].points, 30, 'R4 confirmation M15 pleine sur pente nette');
-
-    const plat = scoreV2({ direction: 'BUY', atrValue: 3, m15Atr: 4, snapshot: snap({ emaSlow: 100.4, emaTrend: 100, m15Fast: 100.2, m15Slow: 100, adx: 10 }), settings });
-    ok(plat.total < 30, 'R5 marche plat : note v2 basse');
-    ok(plat.components.some((c) => c.label.startsWith('ADX faible')), 'R6 penalite ADX presente');
-
-    const somme = petit.components.reduce((s, c) => s + c.points, 0);
-    eq(petit.total, Math.min(Math.max(somme, 0), 100), 'R7 total = somme des composantes');
-    eq(scoreV2({ direction: 'BUY', atrValue: 0, m15Atr: 4, snapshot: snap(), settings }).total, null, 'R8 ATR nul : note indisponible');
-
-    ok(appSrc.includes('scoreV2({ direction: snap.direction, atrValue: snap.atr'), 'R9 score v2 calcule a cote de v1');
-    ok(appSrc.includes("mode: 'OMBRE 65-69'"), 'R10 ombre journalisee en mode distinct');
-    ok(appSrc.includes('scoreV2: view.scoreV2'), 'R11 score v2 journalise avec v1');
-    ok(appSrc.includes('Score v2 (ombre)') && appSrc.includes('scoreV2: view.scoreV2'), 'R12 les deux notes affichees et journalisees');
-  }
-
-  /* ------------------------------------- notifications du scalp (S) */
-
-  section = 'S. notifs scalp';
-  {
-    const { SCALP_MODES, SCALP_NOTIF_TAG, createScalpNotifState, nextScalpNotification, scalpNotificationText } = await load('js/scalp_notify.js');
-    const T0 = 1700000000000;
-    const MIN = 60 * 1000;
-    let box = createScalpNotifState();
-    let events = [];
-    const step = (view, at, options) => {
-      const decision = nextScalpNotification(box, view, at, options || {});
-      box = decision.next;
-      if (decision.notify) events.push(decision.event);
-      return decision;
-    };
-    const potentiel = (d = 'SELL', epoch = 100) => ({ kind: 'potentiel', direction: d, triggerEpoch: epoch });
-    const confirme = (d = 'SELL', epoch = 100) => ({ kind: 'confirme', direction: d, triggerEpoch: epoch });
-
-    eq(SCALP_NOTIF_TAG, 'scalp', 'S1 tag scalp, separe de pullback-rejet');
-
-    /* potentiel puis confirmé */
-    const p1 = step(potentiel(), T0);
-    ok(p1.notify && p1.event === 'potentiel', 'S2 potentiel notifie');
-    const p2 = step(potentiel(), T0 + 1000);
-    ok(!p2.notify, 'S3 potentiel repete : rien');
-    const c1 = step(confirme(), T0 + 2000);
-    ok(c1.notify && c1.event === 'confirme', 'S4 confirme notifie');
-    const c2 = step(confirme(), T0 + 3000);
-    ok(!c2.notify, 'S5 meme sens et meme bougie : une seule notification');
-    const c3 = step(confirme('SELL', 101), T0 + 4000);
-    ok(c3.event === 'expire', 'S6 nouvelle bougie : l ancien signal expire');
-
-    /* invalidation */
-    box = createScalpNotifState();
-    events = [];
-    step(potentiel('SELL'), T0);
-    const inv = step({ kind: 'rien' }, T0 + 1000);
-    ok(inv.notify && inv.event === 'invalide', 'S7 potentiel retire = annulation');
-    ok(inv.next.lastDirection === 'SELL', 'S8 sens annule conserve');
-
-    /* expiration par le temps : 3 bougies M5 */
-    box = createScalpNotifState();
-    step(confirme(), T0);
-    const pasEncore = step({ kind: 'rien' }, T0 + 14 * MIN);
-    ok(!pasEncore.notify, 'S9 pas d expiration avant 15 minutes');
-    const expire = step({ kind: 'rien' }, T0 + 15 * MIN + 1);
-    ok(expire.notify && expire.event === 'expire', 'S10 expiration apres 3 bougies M5');
-    const apres = step({ kind: 'rien' }, T0 + 16 * MIN);
-    ok(!apres.notify, 'S11 expiration notifiee une seule fois');
-
-    /* mode confirmé seulement */
-    box = createScalpNotifState();
-    events = [];
-    step(potentiel(), T0, { mode: SCALP_MODES.CONFIRM });
-    step({ kind: 'rien' }, T0 + 1000, { mode: SCALP_MODES.CONFIRM });
-    eq(events.filter((e) => e === 'potentiel' || e === 'invalide').length, 0, 'S12 mode confirmé : ni potentiel ni annulation');
-    step(confirme(), T0 + 2000, { mode: SCALP_MODES.CONFIRM });
-    eq(events.length, 1, 'S13 mode confirmé : une seule notification, le confirmé');
-
-    /* oscillation = silence, le confirmé passe toujours */
-    box = createScalpNotifState();
-    events = [];
-    /* Bascule toutes les 30 s : 4 allers-retours tiennent dans 5 minutes. */
-    for (let i = 0; i < 4; i++) {
-      step(potentiel(), T0 + i * MIN);
-      step({ kind: 'rien' }, T0 + i * MIN + MIN / 2);
-    }
-    const potentiels = events.filter((e) => e === 'potentiel').length;
-    ok(potentiels <= 3, 'S14 oscillation : au plus 3 potentiels avant silence');
-    const silence = step(potentiel(), T0 + 4 * MIN + 30 * 1000);
-    ok(!silence.notify, 'S15 oscillation au-dela de 3 : silence');
-    const pendant = step(confirme(), T0 + 5 * MIN);
-    ok(pendant.notify && pendant.event === 'confirme', 'S16 le confirmé passe pendant le silence');
-
-    /* textes imposés */
-    const tPot = scalpNotificationText({ event: 'potentiel', direction: 'SELL', score: 67, price: 3589.5, levels: { entry: 3589.0, stopLoss: 3591.7, tp1: 3584.9 } });
-    eq(tPot.title, '👀 Potentiel SELL · note 67/100', 'S17 titre potentiel');
-    ok(tPot.body.includes('prix 3589.50') && tPot.body.includes('note 67/100'), 'S18 prix et note');
-    ok(tPot.body.includes('Aucune alerte contraire'), 'S19 aucune alerte contraire signalee');
-    ok(!tPot.sound, 'S20 potentiel silencieux');
-
-    const tConf = scalpNotificationText({ event: 'confirme', direction: 'SELL', score: 74, regime: 'TENDANCE', risk: 2.7, adx: 23, levels: { entry: 3589.0, stopLoss: 3591.7, tp1: 3584.9, tp2: 3580.8 } });
-    eq(tConf.title, '⚠️ Conditions SELL réunies', 'S21 titre conditions reunies');
-    ok(tConf.body.includes('niveaux théoriques 3589.00') && tConf.body.includes('TP1 3584.90') && tConf.body.includes('TP2 3580.80'), 'S22 niveaux theoriques');
-    ok(tConf.body.includes('ADX M5 23.0') && tConf.body.includes('régime TENDANCE'), 'S23 regime et ADX etiquete');
-    ok(/confirmé|entrer|signal d.entrée/i.test(`${tConf.title} ${tConf.body}`) === false, 'S23b aucun mot d entree');
-    ok(tConf.sound, 'S24 confirmé avec son');
-
-    const tInv = scalpNotificationText({ event: 'invalide', direction: 'SELL', score: 61 });
-    eq(tInv.title, '❌ Potentiel SELL annulé', 'S25 titre annulation');
-    ok(tInv.body.includes('61') && !tInv.sound, 'S26 score retombé, silencieux');
-
-    const tExp = scalpNotificationText({ event: 'expire' });
-    eq(tExp.title, '⏰ Niveaux périmés', 'S27 titre expiration');
-    ok(tExp.body.includes('rien à faire'), 'S28 consigne');
-    ok(!tExp.sound, 'S29 expiration silencieuse');
-
-    /* carte et réglage */
-    ok(appSrc.includes('data-scalp-mode="all"') && appSrc.includes('data-scalp-mode="confirm"'), 'S30 deux choix dans la carte scalp');
-    ok(appSrc.includes('if (!state.settings.scalpNotifMode) state.settings.scalpNotifMode = SCALP_MODES.ALL;'), 'S31 defaut : potentiel + confirmé');
-    ok(appSrc.includes('`✅ CONDITIONS RÉUNIES · NON VALIDÉ ${v.direction} ${v.score ?? \'—\'}/100`'), 'S32 conditions reunies affichees en gros');
-    ok(appSrc.includes('non validé par le labo 12 mois'), 'S32b mention du labo sous les scores');
-    ok(appSrc.includes('`👀 POTENTIEL ${v.direction} ${v.score ?? \'—\'}/100`'), 'S33 etat potentiel affiche en gros');
-    ok(appSrc.includes('Entrée prévue'), 'S34 niveaux visibles dans la carte');
-  }
-
-  /* ------------------------------------------- contexte H4 direct (T) */
-
   section = 'T. contexte h4';
   {
     const derivSrc = read('js/deriv.js');
@@ -1300,58 +1100,15 @@ section = 'M. historique pagine';
 
   section = 'U. correctif tp et expiration';
   {
-    const { createScalpNotifState, nextScalpNotification, scalpNotificationText } = await load('js/scalp_notify.js');
-    const T0 = 1700000000000;
-
-    /* TP milieu par defaut, bord en TP2 seulement */
-    const levels = { entry: 3600, stopLoss: 3602.5, tp1: 3590 };
-    const rangeText = scalpNotificationText({ event: 'range_signal', direction: 'SELL', levels: { entry: 3596, stopLoss: 3598.5, tp1: 3592, tp2: 3584 } });
-    ok(rangeText.body.includes('TP1 3592.00'), 'U1 le milieu est le TP1');
-    ok(rangeText.body.includes('TP2 3584.00'), 'U2 le bord oppose passe en TP2');
-    ok(!rangeText.body.includes('TP milieu'), 'U3 plus de « TP milieu » comme objectif principal');
-
-    /* expiration sur prix : 50 % du chemin entree -> TP1 */
-    let box = createScalpNotifState();
-    box = nextScalpNotification(box, { kind: 'confirme', direction: 'SELL', triggerEpoch: 1, levels, price: 3600 }, T0, {}).next;
-    const moitie = nextScalpNotification(box, { kind: 'rien', price: 3595 }, T0 + 30000, {});
-    ok(moitie.notify && moitie.event === 'expire' && moitie.why === 'prix', 'U4 50 % du chemin = signal expire');
-
-    /* pas d'expiration avant la moitie */
-    let box2 = createScalpNotifState();
-    box2 = nextScalpNotification(box2, { kind: 'confirme', direction: 'SELL', triggerEpoch: 1, levels, price: 3600 }, T0, {}).next;
-    const presque = nextScalpNotification(box2, { kind: 'rien', price: 3595.2 }, T0 + 30000, {});
-    ok(!presque.notify, 'U5 49 % du chemin : pas encore expire');
-
-    /* expiration si le stop est touche */
-    let box3 = createScalpNotifState();
-    box3 = nextScalpNotification(box3, { kind: 'confirme', direction: 'SELL', triggerEpoch: 1, levels, price: 3600 }, T0, {}).next;
-    const stop = nextScalpNotification(box3, { kind: 'rien', price: 3602.5 }, T0 + 30000, {});
-    ok(stop.notify && stop.why === 'prix', 'U6 stop touche = signal expire');
-
-    /* une seule fois */
-    const apres = nextScalpNotification(stop.next, { kind: 'rien', price: 3580 }, T0 + 60000, {});
-    ok(!apres.notify, 'U7 expiration sur prix notifiee une seule fois');
-
-    const textePrix = scalpNotificationText({ event: 'expire', why: 'prix' });
-    eq(textePrix.title, '⏰ Niveaux périmés, prix déjà parti', 'U8 texte prix deja parti');
-    const texteTemps = scalpNotificationText({ event: 'expire', why: 'temps' });
-    eq(texteTemps.title, '⏰ Niveaux périmés', 'U9 texte expiration par le temps');
-
-    /* journal : regime et mode separes */
-    ok(appSrc.includes("mode: 'CONDITIONS RÉUNIES'"), 'U10 signaux journalises en mode CONDITIONS REUNIES');
-    ok(appSrc.includes("regime: Number.isFinite(state.adxM15) ? (state.adxM15 < 20 ? 'RANGE' : 'TENDANCE')"), 'U11 regime ecrit dans le journal');
-    ok(appSrc.includes("mode: 'OMBRE 65-69',\n    regime: view.regime"), 'U12 ombre avec regime');
     ok(appSrc.includes('Par stratégie'), 'U13 resume par strategie dans le journal');
-    ok(appSrc.includes("${entry.regime || 'RÉGIME ?'} · ${entry.mode || '—'}"), 'U14 regroupement regime + mode');
+    ok(appSrc.includes("entry.engine === 'TREND_PULLBACK' ? 'TREND PULLBACK' : 'ENTRÉES HISTORIQUES'"), 'U14 regroupement par moteur');
     ok(appSrc.includes('regime: entry.regime ??'), 'U15 regime exporte avec le journal');
-    ok(appSrc.includes('function journalRangeSignal'), 'U16 rejets en range journalises');
   }
 
 /* ------------------------------------ arbitrage de regime, flux, position (V) */
 {
   section = 'V. arbitrage de regime';
   const { arbitrate, regimeFor, ARBITRATION, CONFLIT_TEXTE, ADX_M15_SEUIL } = await load('js/regime_arbiter.js');
-  const { createScalpNotifState, nextScalpNotification } = await load('js/scalp_notify.js');
 
   /* V1 : le cas exact de la capture du 29/12 09:17 — rejet range SELL face a un
      moteur tendance BUY 86, ADX M15 12,3. */
@@ -1378,14 +1135,8 @@ section = 'M. historique pagine';
   ok(conflitTrend.reason.includes('CONFLIT BUY/SELL'), 'V4d tendance : texte de conflit');
   eq(CONFLIT_TEXTE, '\u26a0\ufe0f CONFLIT BUY/SELL : NE PAS ENTRER', 'V4e texte exact du bandeau');
 
-  /* V5 : aucune notification d'entree sur un conflit, meme en injectant l'etat brut. */
-  const notif = nextScalpNotification(
-    createScalpNotifState(),
-    { kind: 'rien', direction: null, price: 3615.5 },
-    Date.UTC(2026, 11, 29, 6, 17),
-    {},
-  );
-  ok(!notif.notify, 'V5 conflit : aucune notification d entree');
+  /* V5 : un conflit ne produit aucune direction retenue, donc aucune entree. */
+  ok(conflitTrend.direction === null, 'V5 conflit : aucune notification d entree');
 
   /* V6 : ADX M15 < 20 = range seul, la tendance n'est jamais confirmee. */
   const rangeOnly = arbitrate({
@@ -1463,24 +1214,6 @@ section = 'M. historique pagine';
   ok(/const eligible =\s*\n\s*!arbBlock &&/.test(appSrc), 'V24 refus d arbitrage prioritaire');
   ok(appSrc.includes('entr'), 'V25 motif de blocage present');
 
-  /* V26 : le scalp ne notifie pas en conflit ni en flux inactif. */
-  ok(appSrc.includes('function blockReason'), 'V26 les blocages ont une seule source');
-  ok(appSrc.includes("if (view.kind === 'conflit') return 'conflit de régime"), 'V26b conflit muet et journalise');
-  ok(appSrc.includes("if (view.kind === 'bloque') return 'flux inactif'"), 'V26c flux inactif muet');
-  ok(appSrc.includes("return 'signal de tendance en régime range'"), 'V26d tendance en range muette');
-  ok(appSrc.includes("return 'signal de range en régime tendance'"), 'V26e range en tendance muet');
-  ok(appSrc.includes("return 'position suivie en cours'"), 'V26f position suivie en cours muette');
-  ok(appSrc.includes('if (blocked) journalBlock(view, blocked)'), 'V26g chaque blocage est journalise');
-  ok(appSrc.includes('if (!view.feedActive) return;'), 'V27 aucune notification si flux inactif');
-  ok(appSrc.includes('if (!feedActiveNow()) return;'), 'V28 notifications PR coupees si flux inactif');
-  ok(appSrc.includes("kind = 'conflit';"), 'V29 vue scalp : etat conflit');
-  ok(appSrc.includes("kind = 'bloque';"), 'V30 vue scalp : etat bloque');
-
-  /* V31 : conflit journalise, une fois par bougie. */
-  ok(appSrc.includes('function journalConflict'), 'V31 conflit journalise');
-  ok(appSrc.includes("mode: 'CONFLIT'"), 'V32 mode CONFLIT au journal');
-  ok(appSrc.includes('conflit de r'), 'V33 motif du conflit journalise');
-
   /* V34 : ADX toujours etiquete. */
   ok(appSrc.includes('ADX M15 '), 'V34 ADX M15 etiquete');
   ok(appSrc.includes('ADX M5'), 'V35 ADX M5 etiquete');
@@ -1489,89 +1222,25 @@ section = 'M. historique pagine';
   ok(!/row\('ADX', snapshot\.adx/.test(appSrc), 'V38 plus d ADX sans timeframe');
 
   /* V39 : position suivie — bouton visible, reinitialisation, expiration 4 h. */
-  ok(appSrc.includes('id="reset-tracking"'), 'V39 bouton de reinitialisation present');
-  ok(appSrc.includes('POSITION SUIVIE</button>'), 'V40 libelle du bouton');
   ok(appSrc.includes('const TRACK_EXPIRY_SECONDS = 4 * 3600;'), 'V41 expiration a 4 h');
   ok(appSrc.includes("trade.status = 'expired'"), 'V42 expiration ecrite au suivi');
   ok(appSrc.includes('Position suivie en cours'), 'V43 motif de blocage affiche');
   ok(appSrc.includes('function openAgeLabel'), 'V44 age de la position affiche');
   ok(appSrc.includes('state.lastAlertKey = null;'), 'V45 reset libere le slot');
 
-  /* V48 : en range, le moteur tendance ne s'affiche jamais comme confirme. */
-  ok(appSrc.includes("const trendSuppressed = regimeFor(state.adxM15) === REGIMES.RANGE && snapshot.state === 'CONFIRMÉ';"), 'V48 badge confirme masque en range');
-  ok(appSrc.includes("if (trendSuppressed) return ['DIAGNOSTIC · RANGE', 'warn'];"), 'V49 badge diagnostic en range');
-  ok(appSrc.includes('non retenu en range'), 'V50 note directionnelle en range');
-
   /* V51 : la carte signaux affiche le total du score, pas un tiret. */
   ok(appSrc.includes("const signalScore = (s) => (s && s.score && typeof s.score === 'object' ? s.score.total : s && s.score);"), 'V51 score du signal lu sur son total');
   ok(appSrc.includes('score ${scoreLabel(signalScore(s))}/100'), 'V52 carte signaux : score lisible');
 
   /* V53 : en range, les niveaux et la gestion du moteur tendance ne s'affichent pas. */
-  ok(appSrc.includes('Niveaux du moteur tendance non retenus en range'), 'V53 niveaux tendance masques en range');
-  ok(appSrc.includes("snapshot.state !== 'CONFIRMÉ' || trendSuppressed"), 'V54 gestion masquee en range');
 
   /* ------------------------------------------------- W. etiquette labo */
-  section = 'W. etiquette labo';
-  ok(appSrc.includes("const RANGE_LAB_VERDICT = 'NON VALIDÉ · labo 12 mois : -0,168 R/trade';"), 'W1 libelle du labo exact');
-  ok(appSrc.includes('RANGE_LAB_VERDICT}</div>'), 'W2 etiquette affichee sur le signal range');
-  ok(stylesCss.includes('.pr-state.unvalidated'), 'W3 style de l etiquette');
-  ok(appSrc.includes("typeof state.settings.rangeNotif !== 'boolean') state.settings.rangeNotif = false"), 'W4 notifications range coupees par defaut');
-  ok(appSrc.includes('data-range-notif="1"'), 'W5 bascule manuelle presente');
-  ok(appSrc.includes('state.settings.rangeNotif = !state.settings.rangeNotif'), 'W6 bascule reversible');
-
-  /* Une notification de range non validee n'est jamais envoyee : l'app la
-     ramene a l'etat muet avant de decider. */
-  {
-    const { createScalpNotifState, nextScalpNotification } = await load('js/scalp_notify.js');
-    const box = createScalpNotifState();
-    const muted = nextScalpNotification(
-      box,
-      { kind: 'rien', direction: 'BUY', triggerEpoch: 1000, price: 3617, levels: null },
-      Date.now(),
-      { mode: 'all' },
-    );
-    eq(muted.notify, false, 'W7 range non validee : aucune notification');
-  }
-
   /* V46 : Pullback+Rejet intact. */
   ok(appSrc.includes("from './pullback_rejet.js';"), 'V46 Pullback+Rejet toujours branche');
   ok(appSrc.includes('function prCard'), 'V47 carte Pullback+Rejet intacte');
 }
 
 /* --------------------------- vocabulaire, cassure, forward test (X, Y, Z) */
-
-section = 'X. vocabulaire sans mot d entree';
-{
-  const { scalpNotificationText } = await load('js/scalp_notify.js');
-  const forbidden = /confirmé|entrer|signal d.entrée/i;
-  const events = [
-    { event: 'potentiel', direction: 'BUY', score: 66, price: 3600, regime: 'TENDANCE', adxM15: 24, adx: 21, levels: { entry: 3600, stopLoss: 3598, tp1: 3604 } },
-    { event: 'confirme', direction: 'SELL', score: 78, price: 3600, regime: 'TENDANCE', adxM15: 24, adx: 21, levels: { entry: 3600, stopLoss: 3602, tp1: 3596, tp2: 3592 } },
-    { event: 'invalide', direction: 'SELL', score: 61 },
-    { event: 'expire' },
-    { event: 'expire', why: 'prix' },
-    { event: 'range_signal', direction: 'BUY', score: 72, price: 3600, regime: 'RANGE', adxM15: 14.4, levels: { entry: 3600, stopLoss: 3598, tp1: 3603, tp2: 3606 } },
-  ];
-  for (const view of events) {
-    const text = scalpNotificationText(view);
-    ok(!forbidden.test(`${text.title} ${text.body}`), `X1 ${view.event}${view.why ? ` ${view.why}` : ''} : aucun mot d entree`);
-  }
-  const t = scalpNotificationText(events[1]);
-  eq(t.title, '⚠️ Conditions SELL réunies', 'X2 titre impose');
-  ok(t.body.includes('prix 3600.00') && t.body.includes('note 78/100'), 'X3 prix et score dans le corps');
-  ok(t.body.includes('ADX M15 24.0') && t.body.includes('ADX M5 21.0'), 'X4 ADX etiquete M15 et M5');
-  ok(t.body.includes('régime TENDANCE'), 'X5 regime nomme');
-  ok(t.body.includes('Non validé par le labo 12 mois'), 'X6 verdict du labo rappele');
-
-  const alerte = scalpNotificationText({
-    ...events[1],
-    alerts: ['résistance opposé à 1.20 USD (3601.20)', 'H1 neutre', 'momentum 7/20', 'session Asie, liquidité mince'],
-  });
-  ok(alerte.body.includes('Alertes contraires :'), 'X7 les alertes contraires sont listees');
-  ok(alerte.body.includes('résistance opposé à 1.20 USD') && alerte.body.includes('H1 neutre') &&
-    alerte.body.includes('momentum 7/20') && alerte.body.includes('session Asie'), 'X8 chaque alerte est reprise');
-  ok(appSrc.includes('function contraryAlerts'), 'X9 calcul des alertes contraires present');
-}
 
 section = 'Y. cassure sans rejet';
 {
@@ -1719,36 +1388,6 @@ section = 'AA. plan a la cloture (analyse manuelle)';
   m5Bsans.push({ epochSeconds: m5Epoch(38, 39), open: 3600, high: 3600.3, low: 3597, close: 3598.5 });
   eq(run(m5Bsans, 3599, 'PR').label, plan.PLAN_STATES.PULLBACK, 'AA19 pullback sans rejet : pas de signal');
 
-  /* Cas C : BUY reprise, stop sous le pullback de reprise et non sous le swing. */
-  const m5C = flat(37);
-  m5C.push({ epochSeconds: m5Epoch(37, 39), open: 3586, high: 3591, low: 3584, close: 3586 });
-  m5C.push({ epochSeconds: m5Epoch(38, 39), open: 3588, high: 3593, low: 3588, close: 3592.90 });
-  const C = run(m5C, 3592.90, 'SCALP');
-  eq(C.label, plan.PLAN_STATES.SIGNAL_BUY_SCALP, 'AA20 BUY scalp de reprise');
-  eq(C.direction, 'BUY', 'AA21 direction BUY');
-  eq(C.level, 3591, 'AA22 niveau de reprise affiche');
-  eq(C.levels.entry, 3592.90, 'AA23 entree au prix de cloture');
-  ok(C.levels.stopLoss > 3586 && C.levels.stopLoss < 3589, 'AA24 stop pres du pullback, pas du swing 3584');
-  ok(Math.abs(C.levels.stopLoss - 3587.5) < 0.5, 'AA25 stop autour de 3587,50');
-  eq(C.levels.tp1R, 1, 'AA26 TP1 scalp vaut 1,00 R');
-  ok(Math.abs(C.levels.tp1 - 3598) < 1, 'AA27 TP1 autour de 3598');
-  ok(Math.abs(C.levels.tp2 - 3602.95) < 0.01, 'AA28 TP2 sur la resistance');
-  eq(C.maxCandles, 3, 'AA29 expiration scalp a 3 bougies M5');
-
-  /* Cas C bis : cloture sous le niveau de reprise, aucun BUY. */
-  const m5Cbis = flat(37);
-  m5Cbis.push({ epochSeconds: m5Epoch(37, 39), open: 3586, high: 3591, low: 3584, close: 3586 });
-  m5Cbis.push({ epochSeconds: m5Epoch(38, 39), open: 3588, high: 3590.5, low: 3588, close: 3589 });
-  eq(run(m5Cbis, 3589, 'SCALP').label, plan.PLAN_STATES.REPRISE, 'AA30 sous le niveau : attente de reprise');
-
-  /* Cas D : montee en cours de bougie puis cloture sous le niveau. */
-  const m5D = flat(37);
-  m5D.push({ epochSeconds: m5Epoch(37, 39), open: 3586, high: 3593, low: 3584, close: 3592 });
-  m5D.push({ epochSeconds: m5Epoch(38, 39), open: 3593, high: 3593.5, low: 3588.5, close: 3589 });
-  const D = run(m5D, 3593.4, 'SCALP');
-  ok(D.phase !== 'SIGNAL', 'AA31 faux signal : aucun BUY valide');
-  ok(D.label !== plan.PLAN_STATES.SIGNAL_BUY_SCALP, 'AA32 libelle sans BUY');
-
   /* Cas E : lot cent et standard. */
   const cent = sizePosition({ capital: 200, riskPercent: 10, accountType: 'cent', stopUsd: 6 });
   eq(cent.tailleContrat, 1, 'AA33 mode cent : contrat 1 once');
@@ -1784,21 +1423,16 @@ section = 'AA. plan a la cloture (analyse manuelle)';
   ok(G.levels.tp1 < G.levels.tp2 === false || G.levels.tp2R < 1, 'AA48 TP1 plus loin que la zone');
   ok(G.direction === 'SELL' && /PAS RENTABLE/.test(G.label), 'AA49 aucun signal valide');
 
-  /* Cas H : expiration 3 bougies scalp, 6 bougies PR. */
+  /* Cas H : expiration du plan PR. */
   const apres = (n) => Array.from({ length: n }, (_, i) => ({ epochSeconds: m5Epoch(38, 39) + 300 + i * 300, open: 3593, high: 3593.5, low: 3592, close: 3593 }));
-  eq(plan.advancePlan(C, apres(1)).remaining, 2, 'AA50 2 bougies restantes apres 1 bougie');
-  eq(plan.advancePlan(C, apres(1)).phase, 'SIGNAL', 'AA51 scalp encore valide apres 1 bougie');
-  eq(plan.advancePlan(C, apres(2)).remaining, 1, 'AA52 1 bougie restante');
-  eq(plan.advancePlan(C, apres(3)).phase, 'EXPIRE', 'AA53 scalp expire apres 3 bougies');
   eq(plan.advancePlan(B, apres(3)).phase, 'SIGNAL', 'AA54 PR toujours valide apres 3 bougies');
   eq(plan.advancePlan(B, apres(6)).phase, 'EXPIRE', 'AA55 PR expire apres 6 bougies');
   const bougieStop = [{ epochSeconds: m5Epoch(38, 39) + 300, open: 3592, high: 3592.5, low: 3585, close: 3586 }];
-  eq(plan.advancePlan(C, bougieStop).phase, 'INVALIDE', 'AA56 cloture sous le stop : invalide');
 
   /* Branchement dans l'application, journal intact. */
   ok(appSrc.includes("from './plan.js'"), 'AA57 app.js importe le module de plan');
   ok(appSrc.includes('updatePlan(nowSeconds, mid);'), 'AA58 plan calcule a chaque recompute');
-  ok(appSrc.includes("planBlock('PR')") && appSrc.includes("planBlock('SCALP')"), 'AA59 deux cartes, deux plans');
+  ok(appSrc.includes("planBlock('PR')"), 'AA59 une seule carte de plan');
   ok(appSrc.includes('setInterval(tickPlanClock, 1000);'), 'AA60 compte a rebours rafraichi chaque seconde');
   ok(read('index.html').includes('id="lot-manuel"'), 'AA61 champ lot manuel present');
   ok(/placeholder="0,01"/.test(read('index.html')) && /value="0,01"/.test(read('index.html')), 'AA62 lot par defaut 0,01 propose');
@@ -1809,7 +1443,7 @@ section = 'AA. plan a la cloture (analyse manuelle)';
   const nf2 = (value, digits = 2) => (value == null || Number.isNaN(value) ? '—' : Number(value).toFixed(digits).replace('.', ','));
   const stampStub = (epoch) => new Date(epoch * 1000).toISOString();
   const planBlock = new Function('state', 'nf', 'stamp', `${extractFunction(appSrc, 'planBlock')}\n return planBlock;`)(
-    { plan: { PR: B, SCALP: C }, quote: { bid: 3601, ask: 3601.2 } }, nf2, stampStub,
+    { plan: { PR: B }, quote: { bid: 3601, ask: 3601.2 } }, nf2, stampStub,
   );
   const carte = planBlock('PR');
   for (const champ of ['Direction', 'Module', 'Entrée de référence', 'Stop Loss', 'TP1', 'TP2', 'Risque', 'Invalidation', 'Validé à la clôture', 'Support', 'Résistance', 'Prix actuel', 'Distance au support', 'Distance à la résistance', 'Expiration']) {
@@ -1820,7 +1454,6 @@ section = 'AA. plan a la cloture (analyse manuelle)';
   ok(carte.includes('CONDITIONS RÉUNIES · NON VALIDÉ'), 'AA68 etiquette non valide conservee');
   ok(!carte.includes('CONFIRMÉ'), 'AA69 jamais ecrit CONFIRME');
   ok(carte.includes('plan-wait-PR') && carte.includes('EN ATTENTE DE CLÔTURE'), 'AA70 compte a rebours present');
-  ok(planBlock('SCALP').includes('3 bougies M5'), 'AA71 expiration scalp sur sa carte');
 }
 
 section = 'AB. moteur unique trend pullback (checklist)';
@@ -2015,11 +1648,11 @@ section = 'AB. moteur unique trend pullback (checklist)';
   const html = read('index.html');
   ok(html.includes('id="tp-card"') && !html.includes('tp-card-signaux'), 'AB73 une seule carte, aucun doublon');
   ok(/id="decision" hidden/.test(html) && !html.includes('id="signals"'), 'AB74 anciennes cartes supprimees');
-  ok(/id="scalp" hidden/.test(html) && !/data-go="scalp"/.test(html), 'AB75 module scalp caché, plus aucun onglet');
+  ok(!/data-tab="scalp"/.test(html) && !/id="scalp"/.test(html), 'AB75 section scalp supprimee du HTML');
   ok(src.includes('Extension zone'), 'AB76 extension de zone affichée');
   ok(src.includes('BLOC INSUFFISANT'), 'AB77 bloc fautif affiché sur la carte');
-  ok(read('sw.js').includes('gsp-v63'), 'AB78 cache gsp-v63');
-  ok(html.includes('v29.6.2'), 'AB79 build v29.6.2');
+  ok(read('sw.js').includes('gsp-v64'), 'AB78 cache gsp-v64');
+  ok(html.includes('v29.6.3'), 'AB79 build v29.6.3');
 
 /* ========== AC. contrat du robot, interface 4 onglets, biais ========== */
 
@@ -2211,6 +1844,30 @@ const garde24 = tp.normalizeJournal(journalHerite);
 eq(garde24.length, 24, 'AC63 journal : 24 entrées conservées');
 ok(garde24.every((e, i) => e.marque === `note-${i}` && e.entry === 3600 + i), 'AC64 journal : champs d origine intacts');
 ok(garde24.filter((e) => e.engine === 'TREND_PULLBACK').length === 12, 'AC65 journal : moteurs d origine conservés');
+
+
+/* ---------------------------------------- nettoyage du scalp (AD) */
+
+section = 'AD. nettoyage scalp';
+{
+  const fichiers = ['index.html', 'styles.css', 'sw.js', 'js/app.js', 'js/analysis.js', 'js/plan.js', 'js/engine.js', 'js/stats.js'];
+  const sales = fichiers.filter((f) => /scalp|range_rejet|score_v2/i.test(read(f)));
+  ok(sales.length === 0, `AD1 aucune reference scalp/range_rejet/score_v2 (${sales.join(', ') || 'aucune'})`);
+  ok(!/data-tab="scalp"/.test(indexHtml), 'AD2 aucun onglet scalp dans le HTML');
+  ok(!/id="mode-select"/.test(indexHtml) && !/id="scalp"/.test(indexHtml), 'AD3 selecteur M5/M15 et conteneur scalp supprimes');
+  const presents = ['js/scalp_notify.js', 'js/range_rejet.js', 'js/score_v2.js'].filter((f) => {
+    try { read(f); return true; } catch { return false; }
+  });
+  ok(presents.length === 0, `AD4 modules scalp/range/score v2 supprimes (${presents.join(', ') || 'aucun'})`);
+  ok(!/scalp_notify|range_rejet|score_v2/.test(swSrc), 'AD5 cache PWA sans ces modules');
+  ok(!appSrc.includes('renderScalp') && !appSrc.includes('scalpStateCard') && !appSrc.includes('updateScalpState'), 'AD6 vues et cartes scalp supprimees');
+  ok(!appSrc.includes('SCALP_NOTIF_TAG') && !appSrc.includes('evaluateRangeRejet'), 'AD7 notifs scalp et rejet de range debranches');
+  ok(!appSrc.includes('scalpNotifMode') && !appSrc.includes('rangeNotif'), 'AD8 reglages scalp et range retires');
+  ok(!appSrc.includes('Taux TP2') && !appSrc.includes('Espérance TP3') && !appSrc.includes('Total TP1 / TP2 / TP3'), 'AD9 stats : plus de colonnes TP2/TP3');
+  ok(appSrc.includes("row('Trades résolus'") && appSrc.includes("row('Gains / pertes'")
+    && appSrc.includes("row('Total en R'") && appSrc.includes("row('Espérance par trade'"), 'AD10 stats : resolus, gains/pertes, total R, esperance');
+  ok(!/\b(manageSignal|formatNumber|lotCalculation|manualLotRisk|divergenceFor)\b/.test(appSrc), 'AD11 aucun import mort ne subsiste dans app.js');
+}
 
 }/* -------------------------------------------------------------- resultat */
 

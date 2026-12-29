@@ -9,21 +9,16 @@ import {
   atr,
   ema,
   evaluate,
-  fmt,
-  levelsFor,
   sizePosition,
 } from './engine.js';
-import { ARBITRATION, CONFLIT_TEXTE, REGIMES, arbitrate, regimeFor } from './regime_arbiter.js';
+import { ARBITRATION, CONFLIT_TEXTE, arbitrate, regimeFor } from './regime_arbiter.js';
 import { PR_STATES, evaluatePullbackRejet, prAlertKey } from './pullback_rejet.js';
-import { PLAN_STATES, advancePlan, closeClock, evaluatePlan, lotCalculation, manualLotRisk } from './plan.js';
+import { PLAN_STATES, advancePlan, closeClock, evaluatePlan } from './plan.js';
 import { TP_DEFAULTS, TP_LABEL, TP_STATES, evaluateTrendPullback, laboModuleSignal, laboResolve, laboStats, lotRisk, normalizeJournal } from './trend_pullback.js';
 import { PR_FORWARD_MAX, prForwardRecord, prForwardResolve, prForwardStamp, prForwardText } from './pr_forward.js';
 import { PR_NOTIF_MODES, PR_NOTIF_TAG, createPrNotifState, nextPrNotification, prNotificationText } from './pr_notify.js';
-import { RANGE_STATES, evaluateRangeRejet } from './range_rejet.js';
-import { scoreV2 } from './score_v2.js';
-import { SCALP_MODES, SCALP_NOTIF_TAG, createScalpNotifState, nextScalpNotification, scalpNotificationText } from './scalp_notify.js';
 import { blackoutAt, formatCountdown, stampMada, upcomingEvents } from './news.js';
-import { BREAKEVEN, TRACK_HORIZON, divergenceFor, isMarketClosed, manageSignal, replay, resolveTrade, summarizeTracking } from './stats.js';
+import { BREAKEVEN, TRACK_HORIZON, isMarketClosed, replay, resolveTrade, summarizeTracking } from './stats.js';
 import { SESSIONS, nyDayKey, nyLabel, sessionOf } from './session.js';
 import { buildAlert, shouldAlert } from './alerts.js';
 import {
@@ -45,7 +40,6 @@ import {
   DEFAULT_ANALYSIS_SETTINGS,
   analyze,
   aggregate,
-  formatNumber,
   MODES,
   prepareInputs,
   stamp,
@@ -62,7 +56,6 @@ const STORAGE = {
   tracking: 'gsp.tracking.v2',
   counters: 'gsp.counters.v2',
   prNotif: 'gsp.prnotif.v1',
-  scalpNotif: 'gsp.scalpnotif.v1',
   prForward: 'gsp.prforward.v1',
   labo: 'gsp.labo.v1',
 };
@@ -88,8 +81,6 @@ const state = {
   prNotif: createPrNotifState(),
   h4: [],
   range: null,
-  scalp: null,
-  scalpNotif: createScalpNotifState(),
   symbols: [],
   decision: null,
   analysis: {},
@@ -98,7 +89,7 @@ const state = {
   tp: null,
   labo: [],
   tpMemo: null,
-  mode: 'M15_SCALPING',
+  mode: 'M15',
   chartTf: 300,
   chartView: { offset: 0, count: 90 },
   logs: [],
@@ -130,7 +121,7 @@ const state = {
     maxOpenTrades: 1,
     alertFollowUp: true,
   },
-  stats: { mode: 'M15_SCALPING', result: null, running: false, at: null },
+  stats: { mode: 'M15', result: null, running: false, at: null },
 };
 
 const el = (id) => document.getElementById(id);
@@ -148,7 +139,6 @@ const CONFIRM_ALERT_COOLDOWN_MS = 30 * 60 * 1000;
   /* Le labo 12 mois ne valide aucune variante du rejet de range : le signal
    reste affiche, mais jamais presente comme une entree. A retirer le jour
    ou une variante passe les quatre criteres. */
-const RANGE_LAB_VERDICT = 'NON VALIDÉ · labo 12 mois : -0,168 R/trade';
 
 const scoreLabel = (value) =>
   value == null || !Number.isFinite(Number(value)) ? '—' : String(Math.round(Number(value)));
@@ -201,15 +191,12 @@ function load() {
     const saved = JSON.parse(localStorage.getItem(STORAGE.settings) || 'null');
     if (saved) state.settings = { ...state.settings, ...saved };
     if (!state.settings.prNotifMode) state.settings.prNotifMode = PR_NOTIF_MODES.ALL;
-    if (!state.settings.scalpNotifMode) state.settings.scalpNotifMode = SCALP_MODES.ALL;
-  if (typeof state.settings.rangeNotif !== 'boolean') state.settings.rangeNotif = false;
     /* Migration douce : aucune entrée perdue, champs neufs à leur valeur par défaut. */
     state.journal = normalizeJournal(JSON.parse(localStorage.getItem(STORAGE.journal) || '[]'));
     state.labo = JSON.parse(localStorage.getItem(STORAGE.labo) || '[]');
     state.tracking = JSON.parse(localStorage.getItem(STORAGE.tracking) || '[]');
       state.prForward = JSON.parse(localStorage.getItem(STORAGE.prForward) || '[]');
     state.prNotif = createPrNotifState(JSON.parse(localStorage.getItem(STORAGE.prNotif) || 'null'));
-    state.scalpNotif = createScalpNotifState(JSON.parse(localStorage.getItem(STORAGE.scalpNotif) || 'null'));
     const counters = JSON.parse(localStorage.getItem(STORAGE.counters) || 'null');
     if (counters) state.counters = { lastCandle: null, byCode: {}, scoreBuckets: {}, ...counters };
     state.robotMutedDay = JSON.parse(localStorage.getItem('gsp.robot.muted') || 'null');
@@ -384,7 +371,7 @@ async function testAlert() {
     direction: 'BUY',
     state: 'CONDITIONS RÉUNIES',
     score: 78,
-    mode: { key: 'demo', label: 'M5 SCALP (test)' },
+    mode: { key: 'demo', label: 'M5 (test)' },
     triggerCandleEpoch: now(),
     levels: { entryLow: 3648.1, entryHigh: 3648.9, stopLoss: 3642.1, tp1: 3655.1 },
   };
@@ -622,11 +609,6 @@ function alertOn(snapshot) {
 
   /* Rien à journaliser tant que le moteur n'a pas émis de signal confirmé. */
   if (snapshot.state !== 'CONFIRMÉ' || !snapshot.levels) {
-    state.lastSkipped = {
-      at: now(),
-      reason: `${snapshot.state === 'ATTENDRE' ? 'Attente' : 'Potentiel non confirmé'} : ${snapshot.reasons[0] || 'configuration incomplète'}`,
-      title: `${snapshot.mode.label} · ${snapshot.direction}`,
-    };
     if (snapshot.state === 'POTENTIEL') {
       const levels = snapshot.potentialLevels;
       if (snapshot.potentialTier === 'risky' && levels && state.settings.notifyRiskyEntry) {
@@ -667,7 +649,7 @@ function alertOn(snapshot) {
 
   /* Un seul régime actif : en range M15, le moteur tendance ne peut pas
      envoyer d'entrée, et un désaccord entre les deux modules bloque tout. */
-  const arbRangeDir = rangeSignalDirection();
+  const arbRangeDir = null;
   const arb = arbitrate({
     adxM15: state.adxM15,
     feedActive: feedActiveNow(),
@@ -711,11 +693,6 @@ function alertOn(snapshot) {
   trackStart(entry);
 
   if (!eligible) {
-    state.lastSkipped = {
-      at: now(),
-      reason: rejectReason,
-      title: `${snapshot.mode.label} · ${snapshot.direction}`,
-    };
     return;
   }
 
@@ -1056,21 +1033,8 @@ function handlePullbackRejet(result) {
   toast(`SIGNAL ${result.direction} — PULLBACK + REJET — ${body}`, result.direction === 'BUY' ? 'ok' : 'bad');
 }
 
-/* ------------------------------------- moteur scalp : trois niveaux et régime */
-
-function plannedLevels(direction, snap, price) {
-  const spread = state.quote ? state.quote.spread : 0.3;
-  const stopUsd = Math.max(
-    DEFAULT_SETTINGS.slAtrMultiplier * snap.atr,
-    DEFAULT_SETTINGS.slSpreadMultiplier * spread,
-    3 * spread,
-  );
-  const entry = Number.isFinite(price) ? price : snap.atr;
-  return levelsFor({ direction, entry, stopUsd, settings: DEFAULT_SETTINGS });
-}
-
 /** Un seul ADX par timeframe, toujours etiquete. */
-const tfLabel = (mode) => (mode === 'M15_SCALPING' ? 'M15' : 'M5');
+const tfLabel = (mode) => (mode === 'M15' ? 'M15' : 'M5');
 
 function refusalLabel(code, mode) {
   const label = REFUSAL_LABELS[code] || code || 'ATTENTE';
@@ -1087,396 +1051,13 @@ function feedActiveNow() {
   return now() - state.m5[state.m5.length - 1].epochSeconds <= MARKET_CLOSED_SECONDS;
 }
 
-function rangeSignalDirection() {
-  const r = state.range;
-  if (!r) return null;
-  if (r.state === RANGE_STATES.SIGNAL_BUY) return 'BUY';
-  if (r.state === RANGE_STATES.SIGNAL_SELL) return 'SELL';
-  return null;
-}
-
-function scalpView(adxM15) {
-  const d = state.decision;
-  const snap = (d && d.snapshot) || {};
-  const score = Number.isFinite(snap.score) ? snap.score : null;
-  const price = state.quote ? (state.quote.bid + state.quote.ask) / 2 : null;
-  const regime = regimeFor(adxM15);
-  const feed = feedActiveNow();
-  const rangeDir = rangeSignalDirection();
-  const trendConfirmed = Boolean(d && d.type === 'signal');
-  const trendDir = trendConfirmed ? d.signal.direction : null;
-
-  let v2 = null;
-  if (snap.direction && Number.isFinite(snap.atr) && Number.isFinite(snap.emaSlow)) {
-    v2 = scoreV2({ direction: snap.direction, atrValue: snap.atr, m15Atr: state.m15Atr, snapshot: snap, settings: DEFAULT_SETTINGS });
-  }
-
-  const arb = arbitrate({
-    adxM15,
-    feedActive: feed,
-    trend: { confirmed: trendConfirmed, direction: trendDir, score },
-    range: { signal: Boolean(rangeDir), direction: rangeDir },
-  });
-
-  let kind = 'rien';
-  let direction = arb.direction;
-  let levels = null;
-  let reason = arb.reason;
-  let triggerEpoch = snap.lastCandleEpoch ?? null;
-
-  if (arb.state === ARBITRATION.CONFLIT) {
-    kind = 'conflit';
-    reason = arb.reason;
-  } else if (arb.state === ARBITRATION.BLOQUE) {
-    kind = 'bloque';
-    reason = arb.reason;
-  } else if (arb.state === ARBITRATION.SIGNAL && arb.source === 'RANGE') {
-    kind = 'range_signal';
-    levels = state.range.levels;
-    triggerEpoch = (state.range.levels && state.range.levels.triggerCandleEpoch) || triggerEpoch;
-  } else if (arb.state === ARBITRATION.SIGNAL && arb.source === 'TENDANCE') {
-    kind = 'confirme';
-    levels = d.signal.levels;
-  } else if (regime === REGIMES.RANGE && state.range && state.range.state === RANGE_STATES.VEILLE) {
-    kind = 'range_veille';
-    direction = null;
-  } else if (regime === REGIMES.TENDANCE && feed && snap.direction && score !== null && score >= 65 && score < 70) {
-    kind = 'potentiel';
-    direction = snap.direction;
-    levels = Number.isFinite(snap.atr) ? plannedLevels(direction, snap, price) : null;
-    reason = `Note ${score}/100 : potentiel, il manque ${70 - score} point(s). Aucune entrée.`;
-  }
-
-  const risk = kind === 'confirme' && levels ? riskFor001({ levels }).amount : null;
-
-  return {
-    kind,
-    direction,
-    score,
-    scoreV2: v2 ? v2.total : null,
-    levels,
-    reason,
-    regime,
-    adxM15,
-    adx: Number.isFinite(snap.adx) ? snap.adx : null,
-    price,
-    triggerEpoch,
-    risk,
-    feedActive: feed,
-    trendDirection: snap.direction || null,
-    trendScore: score,
-    conflict: arb.state === ARBITRATION.CONFLIT,
-    arb,
-  };
-}
-
-/** Mode ombre : les 65-69 sont journalisés à part, jamais présentés comme signaux. */
-function journalShadow(view) {
-  if (!view || view.kind !== 'potentiel' || !view.direction) return;
-  const snap = state.decision && state.decision.snapshot;
-  if (!snap) return;
-  const id = `OMBRE|${view.direction}|${snap.lastCandleEpoch}`;
-  if (state.journal.some((e) => e.id === id)) return;
-  const levels = view.levels || plannedLevels(view.direction, snap, view.price);
-  const entry = {
-    id,
-    at: now(),
-    trigger: snap.lastCandleEpoch,
-    mode: 'OMBRE 65-69',
-    regime: view.regime || 'RÉGIME ?',
-    direction: view.direction,
-    state: 'OMBRE',
-    score: view.score,
-    scoreV2: view.scoreV2,
-    factors: [],
-    entry: levels.entry,
-    stop: levels.stopLoss,
-    tp1: levels.tp1,
-    tp2: levels.tp2,
-    tp3: levels.tp3,
-    adx: snap.adx ?? null,
-    rsi: snap.rsi ?? null,
-    atr: snap.atr ?? null,
-    spread: state.quote ? state.quote.spread : null,
-    lot: null,
-    riskUsd: null,
-    riskPct: null,
-    capital: null,
-    capitalReal: null,
-    unit: null,
-    accountType: null,
-    contractSize: null,
-    alertEligible: false,
-    alertRejectReason: 'ombre 65-69 : pas d entree',
-  };
-  addJournal(entry);
-  trackStart(entry);
-}
-
-function journalRangeSignal(view) {
-  if (!view || view.kind !== 'range_signal' || !view.levels) return;
-  const l = view.levels;
-  const id = `RANGE|${view.direction}|${view.triggerEpoch}`;
-  if (state.journal.some((e) => e.id === id)) return;
-  const entry = {
-    id,
-    at: now(),
-    trigger: view.triggerEpoch,
-    mode: 'CONDITIONS RÉUNIES',
-    regime: 'RANGE',
-    direction: view.direction,
-    state: 'SIGNAL',
-    score: view.score,
-    scoreV2: view.scoreV2,
-    factors: [],
-    entry: l.entry,
-    stop: l.stopLoss,
-    tp1: l.tp1,
-    tp2: l.tp2,
-    tp3: l.tp2,
-    adx: view.adx ?? null,
-    rsi: null,
-    atr: null,
-    spread: state.quote ? state.quote.spread : null,
-    lot: null,
-    riskUsd: null,
-    riskPct: null,
-    capital: null,
-    capitalReal: null,
-    unit: null,
-    accountType: null,
-    contractSize: null,
-    alertEligible: true,
-    alertRejectReason: '',
-  };
-  addJournal(entry);
-  trackStart(entry);
-}
-
-function journalConflict(view) {
-  if (!view || view.kind !== 'conflit') return;
-  const d = state.decision;
-  const snap = (d && d.snapshot) || {};
-  const id = `CONFLIT|${view.trendDirection || '?'}|${snap.lastCandleEpoch}`;
-  if (state.journal.some((e) => e.id === id)) return;
-  addJournal({
-    id,
-    at: now(),
-    trigger: snap.lastCandleEpoch,
-    mode: 'CONFLIT',
-    regime: view.regime,
-    direction: view.trendDirection || 'NEUTRE',
-    state: 'CONFLIT',
-    score: view.score,
-    scoreV2: view.scoreV2,
-    factors: [],
-    entry: null,
-    stop: null,
-    tp1: null,
-    tp2: null,
-    tp3: null,
-    adx: view.adx ?? null,
-    rsi: snap.rsi ?? null,
-    atr: snap.atr ?? null,
-    spread: state.quote ? state.quote.spread : null,
-    lot: null,
-    riskUsd: null,
-    riskPct: null,
-    capital: null,
-    capitalReal: null,
-    unit: null,
-    accountType: null,
-    contractSize: null,
-    alertEligible: false,
-    alertRejectReason: 'conflit de régime : aucune entrée',
-  });
-}
-
-function contraryAlerts(view) {
-  const snap = (state.decision && state.decision.snapshot) || {};
-  const side = view.direction;
-  if (side !== 'BUY' && side !== 'SELL') return [];
-  const opposite = side === 'BUY' ? 'SELL' : 'BUY';
-  const structure = snap.structure || {};
-  const ref = Number.isFinite(view.price) ? view.price : null;
-  const alerts = [];
-  const level = side === 'BUY' ? structure.resistance : structure.support;
-  if (Number.isFinite(level) && ref !== null) {
-    const gap = Math.abs(level - ref);
-    if (gap <= 2) alerts.push(`${side === 'BUY' ? 'résistance' : 'support'} opposé à ${gap.toFixed(2)} USD (${level.toFixed(2)})`);
-  }
-  for (const event of snap.priceAction || []) {
-    if (event.direction === opposite) alerts.push(`price action contraire : ${event.name}`);
-  }
-  const h1 = snap.confirmation;
-  if (h1 && h1.direction === 'NEUTRE') alerts.push('H1 neutre');
-  else if (h1 && h1.direction === opposite) alerts.push(`H1 contraire (${h1.direction})`);
-  const momentum = (snap.factors || []).find((f) => /momentum/i.test(f.label || ''));
-  if (momentum && Number.isFinite(momentum.points) && momentum.points < 10) {
-    alerts.push(`momentum ${momentum.points}/${momentum.maxPoints || 20}`);
-  }
-  if (snap.session === SESSIONS.ASIE) alerts.push('session Asie, liquidité mince');
-  return alerts;
-}
-function blockReason(view) {
-  if (view.kind === 'conflit') return 'conflit de régime, aucun sens retenu';
-  if (view.kind === 'bloque') return 'flux inactif';
-  if (view.regime === REGIMES.RANGE && view.kind === 'confirme') return 'signal de tendance en régime range';
-  if (view.regime === REGIMES.TENDANCE && view.kind === 'range_signal') return 'signal de range en régime tendance';
-  if (view.kind === 'range_signal' && !state.settings.rangeNotif) return 'rejet de range non validé par le labo 12 mois';
-  if (openTrades() > 0) return 'position suivie en cours';
-  return null;
-}
-function journalBlock(view, reason) {
-  const id = `BLOCAGE|${view.kind}|${view.direction || 'NA'}|${view.triggerEpoch || 0}|${reason}`;
-  if (state.journal.some((e) => e.id === id)) return;
-  const snap = (state.decision && state.decision.snapshot) || {};
-  const levels = view.levels || {};
-  addJournal({
-    id,
-    at: now(),
-    trigger: view.triggerEpoch || now(),
-    mode: 'BLOCAGE',
-    regime: view.regime || 'RÉGIME ?',
-    direction: view.direction || '—',
-    state: 'BLOQUÉ',
-    score: view.score ?? null,
-    scoreV2: view.scoreV2 ?? null,
-    factors: [],
-    entry: levels.entry ?? null,
-    stop: levels.stopLoss ?? null,
-    tp1: levels.tp1 ?? null,
-    tp2: levels.tp2 ?? null,
-    tp3: null,
-    adx: view.adx ?? null,
-    rsi: snap.rsi ?? null,
-    atr: snap.atr ?? null,
-    spread: state.quote ? state.quote.spread ?? null : null,
-    lot: null,
-    riskUsd: null,
-    riskPct: null,
-    capital: null,
-    capitalReal: null,
-    unit: null,
-    accountType: null,
-    contractSize: null,
-    alertEligible: false,
-    alertRejectReason: reason,
-  });
-}
-
-function updateScalpState(adxM15) {
-  const view = scalpView(adxM15);
-  state.scalp = view;
-  journalShadow(view);
-  journalRangeSignal(view);
-  journalConflict(view);
-
-  /* Aucun blocage ne produit de notification : conflit, flux inactif, signal
-     d'un régime absent, rejet de range non validé, position déjà suivie. */
-  const blocked = blockReason(view);
-  if (blocked) journalBlock(view, blocked);
-  const muted = Boolean(blocked);
-  const decision = nextScalpNotification(
-    state.scalpNotif,
-    {
-      kind: muted ? 'rien' : view.kind,
-      direction: view.direction,
-      triggerEpoch: view.triggerEpoch,
-      price: view.price,
-      levels: view.levels,
-    },
-    Date.now(),
-    { mode: state.settings.scalpNotifMode || SCALP_MODES.ALL },
-  );
-  state.scalpNotif = decision.next;
-  persist(STORAGE.scalpNotif, state.scalpNotif);
-  if (muted || !decision.notify) return;
-  if (!state.settings.notif) return;
-  if (!view.feedActive) return;
-
-  const payload = { ...view, event: decision.event, why: decision.why, alerts: contraryAlerts(view) };
-  if (decision.event === 'invalide') payload.direction = state.scalpNotif.lastDirection || view.direction;
-  if (decision.event === 'expire') payload.direction = view.direction;
-  const text = scalpNotificationText(payload);
-  showNotification(text.title, text.body, SCALP_NOTIF_TAG, {
-    silent: !text.sound,
-    vibrate: text.sound ? [140, 70, 140] : [],
-  }).catch((error) => {
-    state.notifError = error.message;
-  });
-  if (text.sound && document.visibilityState === 'visible') beep('signal');
-}
-
-function scalpNotifModeBar() {
-  const mode = state.settings.scalpNotifMode || SCALP_MODES.ALL;
-  const range = Boolean(state.settings.rangeNotif);
-  return `
-    <div class="row-buttons" id="scalp-mode-bar">
-      <button class="${mode === 'all' ? 'primary' : 'ghost'}" data-scalp-mode="all">Notif : Potentiel + Conditions réunies</button>
-      <button class="${mode === 'confirm' ? 'primary' : 'ghost'}" data-scalp-mode="confirm">Notif : Conditions réunies seulement</button>
-    <button class="${range ? 'primary' : 'ghost'}" data-range-notif="1">Notif range : ${range ? 'activées' : 'désactivées (labo non validé)'}</button>
-    </div>`;
-}
-
-function scalpStateCard() {
-  const v = state.scalp;
-  if (!v) return '';
-  const tone = v.kind === 'conflit'
-    ? 'conflict'
-    : v.kind === 'bloque'
-      ? 'frozen'
-      : v.kind === 'confirme' || v.kind === 'range_signal'
-        ? (v.direction === 'SELL' ? 'sell' : 'buy')
-        : v.kind === 'potentiel' ? 'idle' : '';
-  const head = v.kind === 'conflit'
-    ? CONFLIT_TEXTE
-    : v.kind === 'bloque'
-      ? '⛔ FLUX INACTIF'
-      : v.kind === 'confirme'
-        ? `✅ CONDITIONS RÉUNIES · NON VALIDÉ ${v.direction} ${v.score ?? '—'}/100`
-        : v.kind === 'potentiel'
-          ? `👀 POTENTIEL ${v.direction} ${v.score ?? '—'}/100`
-          : v.kind === 'range_signal'
-            ? (v.direction === 'BUY' ? RANGE_STATES.SIGNAL_BUY : RANGE_STATES.SIGNAL_SELL)
-            : v.kind === 'range_veille' ? RANGE_STATES.VEILLE : '⏳ RIEN À FAIRE';
-  const nf2 = (x) => (Number.isFinite(x) ? x.toFixed(2) : '—');
-  const l = v.levels
-    ? `<div class="levels" style="margin-top:6px">
-         <div class="row"><span>${v.kind === 'potentiel' ? 'Entrée prévue' : 'Entrée'}</span><span>${nf2(v.levels.entry)}</span></div>
-         <div class="row"><span>Stop</span><span>${nf2(v.levels.stopLoss)}</span></div>
-         <div class="row"><span>TP1</span><span>${nf2(v.levels.tp1)}</span></div>
-         <div class="row"><span>TP2</span><span>${nf2(v.levels.tp2)}</span></div>
-       </div>`
-    : '';
-  const contexte = `<div class="levels" style="margin-top:6px">
-      <div class="row"><span>Régime (ADX M15)</span><span>${v.regime || '—'}${Number.isFinite(v.adxM15) ? ` · ADX M15 ${v.adxM15.toFixed(1)}` : ''}</span></div>
-      <div class="row"><span>ADX M5</span><span>${Number.isFinite(v.adx) ? v.adx.toFixed(2) : '—'}</span></div>
-      <div class="row"><span>Note tendance (diagnostic)</span><span>${v.trendScore === null ? '—' : `${v.trendScore}/100`}</span></div>
-      <div class="row"><span>Score v2 (ombre)</span><span>${v.scoreV2 === null ? '—' : `${v.scoreV2}/100`}</span></div>
-      ${v.kind === 'confirme' && Number.isFinite(v.risk) ? `<div class="row"><span>Risque 0,01 lot</span><span>${v.risk.toFixed(2)} $</span></div>` : ''}
-    </div>`;
-  return `
-    <article class="card">
-      <div class="card-head"><h3>SCALP M5/M15</h3><span class="badge ${tone === 'buy' ? 'ok' : tone === 'sell' ? 'bad' : 'warn'}">${v.direction || 'M5'}</span></div>
-      <div class="pr-state ${tone}">${head}</div>
-      ${planBlock('SCALP')}
-      ${l}
-      ${contexte}
-      ${v.kind === 'range_signal' ? `<div class="pr-state unvalidated">${RANGE_LAB_VERDICT}</div>` : ''}
-      <p class="muted tiny">${v.reason}</p>
-      ${v.kind === 'potentiel' ? '<p class="muted tiny">⚠️ NE PAS ENTRER, attendre confirmation 70+</p>' : ''}
-      ${scalpNotifModeBar()}
-    </article>`;
-}
-
 /* ------------------------------------------- plan à la clôture (analyse manuelle) */
 
 /* Les deux modules gardent leur carte. Le plan ne remplace rien : il ajoute la
    lecture « clôture M5, zone, rejet, entrée/SL/TP » de l'analyse manuelle, sur
    bougies closes uniquement. */
 function updatePlan(nowSeconds, price) {
-  for (const module of ['PR', 'SCALP']) {
+  for (const module of ['PR']) {
     const fresh = evaluatePlan({
       h1: state.h1, m15: state.m15, m5: state.m5,
       nowSec: nowSeconds, price, module,
@@ -1500,7 +1081,7 @@ function tickPlanClock() {
   const label = closeClock(now(), 300).secondsLabel;
   const unique = el('tp-wait');
   if (unique) unique.textContent = `${TP_STATES.ATTENTE} - ${label}`;
-  for (const module of ['PR', 'SCALP']) {
+  for (const module of ['PR']) {
     const node = el(`plan-wait-${module}`);
     if (node) node.textContent = `${PLAN_STATES.ATTENTE} - ${label}`;
   }
@@ -1519,7 +1100,7 @@ function m1LineLabel(prState, plan) {
 function planBlock(module) {
   const plan = state.plan ? state.plan[module] : null;
   if (!plan) return '';
-  const titre = module === 'PR' ? 'Pullback + Rejet' : 'Scalp';
+  const titre = 'Pullback + Rejet';
   const z = plan.zones;
   const prix = state.quote ? (state.quote.bid + state.quote.ask) / 2 : null;
   const zonesRows = z
@@ -1867,8 +1448,6 @@ function recompute() {
   const adxM15 = adxM15Series[adxM15Series.length - 1];
   state.adxM15 = adxM15;
   if (LEGACY_ENGINE) {
-    state.range = evaluateRangeRejet({ m5: state.m5, m15: state.m15, adxM15, price: mid });
-    updateScalpState(adxM15);
     publishPrNotification(state.pr);
   }
 
@@ -2125,7 +1704,7 @@ function renderDecision() {
 
     /* Le moteur tendance a confirme, mais le regime M15 peut interdire l'entree :
        range, conflit avec le rejet, ou flux inactif. */
-    const dirRange = rangeSignalDirection();
+    const dirRange = null;
     const arbCard = arbitrate({
       adxM15: state.adxM15,
       feedActive: feedActiveNow(),
@@ -2148,12 +1727,12 @@ function renderDecision() {
           </div>
           <ul class="reasons">${tagReasons(s.reasons, s.mode).map((r) => `<li>${r}</li>`).join('')}</ul>
         </article>
-        ${scalpStateCard()}${prCard()}`;
+        ${prCard()}`;
       return;
     }
 
   const trailingLevel = s.levels
-    ? trailingStop(s.mode === 'M5_SCALPING' ? state.m5 : state.m15, {
+    ? trailingStop(s.mode === 'M5' ? state.m5 : state.m15, {
       direction: s.direction,
       stopLoss: s.levels.stopLoss,
       triggerEpoch: s.triggerCandleEpochSeconds,
@@ -2176,371 +1755,36 @@ function renderDecision() {
         </div>
         <ul class="reasons">${tagReasons(s.reasons, s.mode).map((r) => `<li>${r}</li>`).join('')}</ul>
       </article>
-      ${scalpStateCard()}${prCard()}`;
+      ${prCard()}`;
     return;
   }
-  const scalp = state.analysis[state.mode] || state.analysis.M5_SCALPING;
-  const scalpLabel = (scalp && scalp.mode && scalp.mode.entryLabel) || 'M5';
-  const showDir = Boolean(scalp && scalp.direction !== 'NEUTRE' && scalp.state !== 'ATTENDRE');
-  const potential = Boolean(scalp && scalp.state === 'POTENTIEL');
+  const analyse = state.analysis[state.mode] || state.analysis.M5;
+  const analyseLabel = (analyse && analyse.mode && analyse.mode.entryLabel) || 'M5';
+  const showDir = Boolean(analyse && analyse.direction !== 'NEUTRE' && analyse.state !== 'ATTENDRE');
+  const potential = Boolean(analyse && analyse.state === 'POTENTIEL');
   const potentialLabel =
-    scalp && scalp.potentialTier === 'risky'
+    analyse && analyse.potentialTier === 'risky'
       ? 'Potentiel · entrée possible mais risquée'
       : 'Potentiel · ne pas entrer';
   /* Un seul moteur : la note et les niveaux viennent du M5, quelle que soit la
      lecture affichee. On le dit plutot que de laisser croire a deux notes. */
-  const lectureM15 = Boolean(scalp && scalp.mode && scalp.mode.entryLabel !== 'M5');
+  const lectureM15 = Boolean(analyse && analyse.mode && analyse.mode.entryLabel !== 'M5');
   const noteOrigine = lectureM15 ? ' · note moteur M5' : '';
   const dirLine = showDir
-    ? `<div class="direction ${scalp.direction === 'BUY' ? 'buy' : 'sell'}" style="margin:10px 0 0">
-         <strong>${scalp.direction}${potential ? ' potentiel' : ''}</strong>
-         <span>${potential ? potentialLabel : 'Conditions réunies · non validé'} · score ${scoreLabel(scalp.score)}/100${noteOrigine}</span>
+    ? `<div class="direction ${analyse.direction === 'BUY' ? 'buy' : 'sell'}" style="margin:10px 0 0">
+         <strong>${analyse.direction}${potential ? ' potentiel' : ''}</strong>
+         <span>${potential ? potentialLabel : 'Conditions réunies · non validé'} · score ${scoreLabel(analyse.score)}/100${noteOrigine}</span>
        </div>`
     : '';
   box.innerHTML = `
     <article class="card">
       <div class="card-head">
-        <h3>AUCUN SIGNAL ${scalpLabel}</h3>
+        <h3>AUCUN SIGNAL ${analyseLabel}</h3>
         <span class="badge warn">${refusalLabel(decision.code, state.mode)}</span>
       </div>
       <ul class="reasons">${tagReasons(decision.reasons, state.mode).map((r) => `<li>${r}</li>`).join('')}</ul>
       ${dirLine}
     </article>`;
-}
-
-function renderSignals() {
-  const decision = state.decision;
-  const box = el('signals');
-  if (!decision) {
-    box.innerHTML = `<article class="card"><p class="muted small">Analyse en attente du flux.</p></article>${scalpStateCard()}${prCard()}`;
-    return;
-  }
-  const budget = (state.settings.capital * state.settings.risk) / 100;
-  if (decision.type !== 'signal') {
-    box.innerHTML = `
-      <article class="card">
-        <div class="card-head"><h3>SIGNAUX M5</h3><span class="badge warn">${refusalLabel(decision.code, state.mode)}</span></div>
-        <ul class="reasons">${tagReasons(decision.reasons, state.mode).map((r) => `<li>${r}</li>`).join('')}</ul>
-        <div class="levels" style="margin-top:10px">
-          <div class="row"><span>Capital</span><span>${nf(state.settings.capital, 0)} ${state.settings.accountType === 'cent' ? 'cent' : 'USD'}</span></div>
-          <div class="row"><span>Risque par trade</span><span>${nf(state.settings.risk, 1)} % = ${nf(budget, 2)} ${state.settings.accountType === 'cent' ? 'cent' : 'USD'}</span></div>
-        </div>
-        <p class="muted tiny" style="margin-top:6px">Budget prêt pour le prochain signal confirmé.</p>
-      </article>
-      ${scalpStateCard()}${prCard()}`;
-    return;
-  }
-  const s = decision.signal;
-  const activeNews = blackoutAt(Math.floor(Date.now() / 1000), state.settings.newsWindow ?? 30);
-  const newsWarning = activeNews
-    ? `<p class="tiny bad" style="margin:6px 0 0">Annonce ${activeNews.label} : entrée déconseillée, le spread peut doubler.</p>`
-    : '';
-  const risk = Math.abs(s.levels.entry - s.levels.stopLoss);
-  /* Point 1 et 2 : le lot vient du moteur, aucun recalcul ici. */
-  const plan = s.sizing;
-  box.innerHTML = `
-    <article class="signal-card ${s.direction === 'BUY' ? 'buy' : 'sell'}">
-      <div class="signal-head">
-        <span class="signal-dir ${s.direction === 'BUY' ? 'buy' : 'sell'}">${s.direction}</span>
-        <span class="signal-score">${scoreLabel(s.score)}/100</span>
-      </div>
-      <p class="muted tiny">Bougie ${stamp(s.triggerCandleEpochSeconds)} · expire ${stamp(s.expiresAtEpochSeconds)}</p>
-      ${newsWarning}
-      <div class="levels">
-        <div class="row"><span>Entrée</span><span>${nf(s.levels.entry)}</span></div>
-        <div class="row"><span>Stop Loss</span><span>${nf(s.levels.stopLoss)}</span></div>
-        <div class="row"><span>TP1</span><span>${nf(s.levels.tp1)} <small>1.0 R</small></span></div>
-        <div class="row"><span>TP2</span><span>${nf(s.levels.tp2)} <small>1.6 R</small></span></div>
-        <div class="row"><span>TP3</span><span>${nf(s.levels.tp3)} <small>2.2 R</small></span></div>
-        ${trailingLevel === null ? '' : `<div class="row"><span>Stop suiveur (2 ATR)</span><span class="ok">${nf(trailingLevel)}</span></div>`}
-        ${trailingLevel === null ? '' : '<p class="tiny muted" style="margin:4px 0 0">Dès que le prix avance, remonte le stop à ce niveau. Ne le redescends jamais.</p>'}
-        <div class="row"><span>Distance SL</span><span>${nf(risk)} USD</span></div>
-        <div class="row"><span>Capital affiché</span><span>${nf(plan.capitalDisplay, 0)} ${plan.unit}</span></div>
-        <div class="row"><span>Capital réel</span><span>${nf(plan.capitalReal)} USD</span></div>
-        <div class="row"><span>Taille du contrat</span><span>${nf(plan.tailleContrat, 0)} once(s) / lot</span></div>
-        <div class="row"><span>Risque</span><span>${nf(plan.riskPct, 1)} % = ${plan.accountType === 'cent' ? `${nf(plan.riskDisplay, 2)} cent = ` : ''}${nf(plan.riskReal)} $</span></div>
-        <div class="row"><span>Volume</span><span>${plan.lots ? `${nf(plan.lots)} lot` : 'refusé'}</span></div>
-      </div>
-      <p class="muted tiny" style="margin-top:8px">${plan.message}</p>
-      <div class="row-buttons">
-        <button class="ghost" id="copy-levels">COPIER LES NIVEAUX</button>
-      </div>
-      <ul class="reasons">${tagReasons(s.reasons, s.mode).map((r) => `<li>${r}</li>`).join('')}</ul>
-    </article>`;
-}
-
-function renderScalp() {
-  /* Un signal confirme peut ne pas partir : annonce, position deja ouverte,
-     session, note trop basse, alertes coupees. On l'affiche au lieu de le taire. */
-  const skipped = state.lastSkipped;
-  const skippedHtml = skipped
-    ? `<p class="muted tiny" style="margin-top:8px">Dernier signal non envoyé : ${skipped.title} · ${skipped.reason} · il y a ${Math.max(1, Math.round((now() - skipped.at) / 60000))} min</p>`
-    : '';
-  const snapshot = state.analysis[state.mode];
-  const box = el('scalp');
-  if (!snapshot) {
-    box.innerHTML = '<article class="card"><p class="muted small">Analyse en attente : la surveillance doit être active et l’historique suffisant (60 bougies clôturées).</p></article>';
-    return;
-  }
-
-  const feedOk = feedActiveNow();
-  const conflit = state.scalp && state.scalp.conflict;
-  const bannerHtml = conflit
-    ? `<article class="card"><div class="pr-state conflict">${CONFLIT_TEXTE}</div>
-         <p class="muted tiny">Le rejet de range et le moteur tendance se contredisent au même prix.
-         Aucune entrée, aucune notification d'entrée. Le conflit est journalisé.</p></article>`
-    : feedOk
-      ? ''
-      : `<article class="card"><div class="pr-state frozen">⛔ FLUX INACTIF</div>
-           <p class="muted tiny">Cotation ou bougies trop anciennes : les signaux sont bloqués et aucune
-           notification d'entrée ne part.</p></article>`;
-
-  const openTracked = state.tracking.filter((t) => t.status === 'open');
-  const oldestOpen = openTracked[openTracked.length - 1];
-  const trackingHtml = `<article class="card">
-      <div class="card-head"><h3>POSITION SUIVIE</h3><span class="badge ${openTracked.length ? 'warn' : 'ok'}">${
-        openTracked.length ? `${openTracked.length} en cours` : 'aucune'
-      }</span></div>
-      <p class="muted tiny">${
-        openTracked.length
-          ? `Occupe le slot depuis ${Math.max(1, Math.round((now() - oldestOpen.trigger) / 60))} min. ` +
-            "Tant qu'elle est ouverte, les nouveaux signaux sont retenus : le motif exact est affiché sous la carte d'analyse. " +
-            'Elle expire seule après 4 h sans TP ni SL touché.'
-          : 'Aucune position suivie : les signaux ne sont pas retenus par ce slot.'
-      }</p>
-      <div class="row-buttons"><button class="ghost" id="reset-tracking">RÉINITIALISER LA POSITION SUIVIE</button></div>
-    </article>`;
-
-  /* En range M15, un signal du moteur tendance reste un diagnostic : il ne
-     s'affiche jamais comme confirmé. */
-  const trendSuppressed = regimeFor(state.adxM15) === REGIMES.RANGE && snapshot.state === 'CONFIRMÉ';
-
-  const badge = (() => {
-    if (trendSuppressed) return ['DIAGNOSTIC · RANGE', 'warn'];
-    if (snapshot.state === 'CONFIRMÉ' && snapshot.executionBlocked) return ['RISQUE REFUSÉ', 'bad'];
-    if (snapshot.state === 'CONFIRMÉ') return ['CONDITIONS RÉUNIES', 'warn'];
-    if (snapshot.state === 'POTENTIEL') {
-      return snapshot.potentialTier === 'risky' ? ['ENTRÉE RISQUÉE', 'warn'] : ['NE PAS ENTRER', 'bad'];
-    }
-    return ['ATTENDRE', ''];
-  })();
-
-  const stateText = (() => {
-    if (trendSuppressed) {
-      return (
-        `Moteur tendance ${snapshot.direction} à ${scoreLabel(snapshot.score)}/100, ` +
-        `mais ADX M15 ${Number.isFinite(state.adxM15) ? state.adxM15.toFixed(1) : '—'} sous 20 : régime range. ` +
-        "Ce score reste un diagnostic. Aucune entrée tendance, aucune notification d'entrée."
-      );
-    }
-    if (snapshot.state === 'CONFIRMÉ' && snapshot.executionBlocked) {
-      return 'Conditions techniquement réunies, mais NON EXÉCUTABLE dans ce budget.';
-    }
-    if (snapshot.state === 'CONFIRMÉ') return 'Toutes les conditions sont réunies, mais non validé par le labo 12 mois.';
-    if (snapshot.state === 'POTENTIEL' && snapshot.potentialTier === 'risky') {
-      return (
-        `Potentiel ${snapshot.direction} : toutes les conditions techniques sont réunies, ` +
-        `la note du setup reste sous le seuil (${scoreLabel(snapshot.score)}/100). ` +
-        "Une entrée reste possible avec un risque assumé, mais elle n'est pas confirmée : " +
-        "l'app ne propose ni niveau ni volume, ne journalise rien et n'envoie aucune alerte."
-      );
-    }
-    if (snapshot.state === 'POTENTIEL') {
-      return (
-        `Potentiel ${snapshot.direction} mais ne pas entrer : ` +
-        `${snapshot.reasons[0] || 'configuration incomplète'}. ` +
-        "Il manque une brique, ou la note est trop basse : aucun niveau, aucun volume, aucune alerte."
-      );
-    }
-    return "Aucune entrée autorisée dans l'état actuel des données.";
-  })();
-
-  const structure = snapshot.structure;
-  const dirRows = [
-    row('Prix actuel', `${nf(snapshot.price)} USD`),
-    row('Spread reçu', snapshot.spread == null ? '—' : `${nf(snapshot.spread)} USD`),
-    row(
-      'Régime (ADX M15)',
-      `${regimeFor(state.adxM15)}${Number.isFinite(state.adxM15) ? ` · ADX M15 ${nf(state.adxM15, 1)}` : ''}`,
-    ),
-    row(`ATR ${snapshot.mode.entryLabel}`, snapshot.atr == null ? '—' : `${nf(snapshot.atr)} USD`),
-    row(`ADX ${snapshot.mode.entryLabel}`, snapshot.adx == null ? '—' : nf(snapshot.adx)),
-    row('RSI', snapshot.rsi == null ? '—' : nf(snapshot.rsi)),
-  ];
-  if (structure) {
-    const breaks = [
-      structure.bosUp ? 'BOS ↑' : null,
-      structure.bosDown ? 'BOS ↓' : null,
-      structure.chochUp ? 'CHOCH ↑' : null,
-      structure.chochDown ? 'CHOCH ↓' : null,
-    ].filter(Boolean).join(' · ') || 'aucune';
-    dirRows.push(
-      row('Structure', structure.trend),
-      row('Cassure (BOS / CHOCH)', breaks),
-      row('Support / résistance', `${nf(structure.support)} / ${nf(structure.resistance)}`),
-      row('Pullback sur EMA 21', structure.pullback ? 'oui' : 'non'),
-    );
-  }
-  if (snapshot.confirmation) {
-    dirRows.push(row(
-      `Confirmation ${snapshot.confirmation.label}`,
-      `${snapshot.confirmation.direction} (${snapshot.confirmation.candles} bougies)`,
-      snapshot.confirmation.aligned ? 'ok' : 'warn',
-    ));
-  }
-  if (snapshot.context) {
-    dirRows.push(row(
-      `Contexte ${snapshot.context.label}`,
-      `${snapshot.context.direction} (${snapshot.context.candles} bougies)`,
-      snapshot.context.aligned ? 'ok' : 'warn',
-    ));
-  }
-  const entryCandles = snapshot.mode.entrySeconds === 900 ? state.m15 : state.m5;
-  const divergence = divergenceFor(entryCandles.filter((c) => c.epochSeconds + snapshot.mode.entrySeconds <= now()));
-  if (divergence) {
-    dirRows.push(row('Divergence RSI', divergence.toLowerCase(), 'warn'));
-  }
-  dirRows.push(row('Session', sessionOf(snapshot.triggerCandleEpoch)));
-  dirRows.push(row('Heure de New York', nyLabel(snapshot.triggerCandleEpoch)));
-  dirRows.push(row('Bougie analysée', stamp(snapshot.triggerCandleEpoch)));
-
-  const levels = snapshot.levels;
-  const trailingLevel = levels && snapshot.direction
-    ? trailingStop(entryCandles, {
-      direction: snapshot.direction,
-      stopLoss: levels.stopLoss,
-      triggerEpoch: snapshot.triggerCandleEpoch,
-      atrValue: snapshot.atr,
-    })
-    : null;
-  const levelsHtml = trendSuppressed
-    ? `<p class="muted small">Niveaux du moteur tendance non retenus en range : aucun ordre, aucun lot.
-         Le rejet de range, s'il se déclenche, donne ses propres niveaux.</p>`
-    : levels
-    ? [
-        row("Prix d'entrée", nf(levels.entry ?? levels.entryLow)),
-        row('Stop Loss', nf(levels.stopLoss)),
-        row(`TP1 (${levels.rewardRisk1}R)`, nf(levels.tp1)),
-        row(`TP2 (${levels.rewardRisk2}R)`, nf(levels.tp2)),
-        row(`TP3 (${levels.rewardRisk3}R)`, nf(levels.tp3)),
-        ...(trailingLevel === null ? [] : [row('Stop suiveur (2 ATR)', nf(trailingLevel), 'ok')]),
-        row('Distance SL', `${nf(levels.riskPerUnit)} USD`),
-        row('Capital affiché', levels.sizing ? `${nf(levels.sizing.capitalDisplay, 0)} ${levels.sizing.unit}` : '—'),
-        row('Capital réel', levels.sizing ? `${nf(levels.sizing.capitalReal)} USD` : '—'),
-        row('Taille du contrat', levels.sizing ? `${nf(levels.sizing.tailleContrat, 0)} once(s) / lot` : '—'),
-        row('Risque', levels.sizing ? `${nf(levels.sizing.riskPct, 1)} % = ${levels.sizing.accountType === 'cent' ? `${nf(levels.sizing.riskDisplay, 2)} cent = ` : ''}${nf(levels.sizing.riskReal)} $` : '—'),
-        row('Volume', levels.lots ? `${nf(levels.lots)} lot` : 'refusé'),
-      ].join('')
-    : `<p class="muted small">Aucun niveau : aucune direction dominante.</p>`;
-
-  const factors = snapshot.factors
-    .map((f) => `<div class="factor"><span>${f.label}</span><span class="${f.positive ? 'pos' : 'neg'}">${nf(f.points, 0)} / ${nf(f.maxPoints, 0)}</span></div>`)
-    .join('');
-
-  const priceAction = snapshot.priceAction.length
-    ? `<div class="levels">${snapshot.priceAction.map((e) => row(e.name, e.direction)).join('')}</div>`
-    : '<p class="muted tiny">Aucune configuration de price action sur la dernière bougie.</p>';
-
-  const managementHtml = (() => {
-    if (!levels || snapshot.state !== 'CONFIRMÉ' || trendSuppressed) return '';
-    const sinceTrigger = entryCandles.filter((c) => c.epochSeconds > snapshot.triggerCandleEpoch);
-    const managed = manageSignal({ direction: snapshot.direction, levels }, sinceTrigger);
-    if (!managed) return '';
-    const status = managed.stopHit
-      ? [
-          'Clôturé',
-          managed.resultR > 0
-            ? `+${nf(managed.resultR, 2)} R (TP3)`
-            : managed.resultR === 0
-              ? "0 R (stop ramené à l'entrée)"
-              : '−1 R (stop initial)',
-          managed.resultR >= 0 ? 'ok' : 'bad',
-        ]
-      : managed.tp1Hit
-        ? ['En cours', `TP1 atteint · stop à l'entrée · ${nf(managed.progressR, 2)} R`, 'ok']
-        : ['En cours', `${nf(managed.progressR, 2)} R · stop initial`, 'warn'];
-    return `
-    <article class="card">
-      <h3>GESTION DE LA POSITION</h3>
-      <div class="levels">
-        ${row('État', status[0], status[2])}
-        ${row('Résultat', status[1], status[2])}
-        ${row('Stop à utiliser', nf(managed.tp1Hit ? levels.entry : levels.stopLoss))}
-      </div>
-      <p class="muted tiny" style="margin-top:6px">Dès que le TP1 est touché, le stop passe à l'entrée : la perte devient impossible sur ce trade.</p>
-    </article>`;
-  })();
-
-  const smc = snapshot.smc;
-  const smcTone = (status) => (status === 'CONFIRMÉ' ? 'ok' : status === 'CONTRAIRE' ? 'bad' : 'warn');
-  const smcHtml = smc
-    ? `<article class="card">
-      <h3>LECTURE SMART MONEY</h3>
-      <div class="kv">
-        ${row('Biais global', smc.bias === 'NEUTRE' ? 'neutre' : smc.bias.toLowerCase(), smc.bias === 'NEUTRE' ? 'warn' : '')}
-        ${row('Votes', `${smc.votes.bull} haussier · ${smc.votes.bear} baissier`)}
-        ${smc.modules.map((m) => row(m.label, `${m.status.toLowerCase()} · ${m.detail}`, smcTone(m.status))).join('')}
-      </div>
-      ${smc.conflict ? `<p class="small" style="margin-top:8px;color:#ffb020">Conflit : la structure et la liquidité contredisent les indicateurs. Aucune direction n'est retenue, attente imposée.</p>` : ''}
-      <p class="muted tiny" style="margin-top:6px">Ces modules ne notent pas le signal : ils le confirment ou le contredisent.</p>
-    </article>`
-    : '';
-
-  const dirClass = snapshot.direction === 'BUY' ? 'buy' : snapshot.direction === 'SELL' ? 'sell' : '';
-  const dirText = snapshot.direction === 'NEUTRE' ? 'PAS DE DIRECTION' : snapshot.direction;
-  const dirNote = snapshot.direction === 'NEUTRE'
-    ? 'Écart de preuves insuffisant pour trancher.'
-    : trendSuppressed
-      ? `DIAGNOSTIC · score ${scoreLabel(snapshot.score)}/100 · non retenu en range`
-      : `${snapshot.state} · score ${scoreLabel(snapshot.score)}/100`;
-
-  box.innerHTML = `
-    ${bannerHtml}
-    <div class="direction ${dirClass}">
-      <strong>${dirText}</strong>
-      <span>${dirNote}</span>
-    </div>
-    <article class="card">
-      <div class="card-head">
-        <h3>ANALYSE DIRECTIONNELLE ${snapshot.mode.entryLabel}</h3>
-        <span class="badge ${badge[1]}">${badge[0]}</span>
-      </div>
-      <p class="muted tiny">Entrée ${snapshot.mode.entryLabel} · Confirmation ${snapshot.mode.confirmLabel} · Contexte ${snapshot.mode.contextLabel}${snapshot.mode.entryLabel === 'M5' ? '' : ' · note et niveaux : moteur M5'}</p>
-      <p class="small" style="margin:8px 0 10px">${stateText}</p>
-      <div class="kv">${dirRows.join('')}</div>
-      <ul class="reasons">${tagReasons(snapshot.reasons, state.mode).map((r) => `<li>${r}</li>`).join('')}</ul>
-      ${skippedHtml}
-    </article>
-
-    <article class="card">
-      <h3>SCORE DE CONFIANCE ${scoreLabel(snapshot.score)}/100</h3>
-                  <p class="muted tiny" style="margin-top:2px">non validé par le labo 12 mois</p>
-      <div class="progress"><i style="width:${snapshot.score == null ? 0 : Math.min(100, Math.max(0, snapshot.score))}%"></i></div>
-      <p class="muted tiny">Indice de qualité de la configuration, calculé par le moteur M5. La lecture ${snapshot.mode.entryLabel} affiche la même note : ce n'est pas une seconde mesure. Ce n'est pas une probabilité de gain.</p>
-    </article>
-
-    <article class="card">
-      <h3>NIVEAUX THÉORIQUES${snapshot.mode.entryLabel === 'M5' ? '' : ' · MOTEUR M5'}</h3>
-      <div class="levels">${levelsHtml}</div>
-      ${levels?.message ? `<p class="muted tiny" style="margin-top:8px">${levels.message}</p>` : ''}
-    </article>
-    ${managementHtml}
-
-    ${trackingHtml}
-
-    ${smcHtml}
-
-    <article class="card">
-      <h3>DÉTAIL DU SCORE</h3>
-      ${factors}
-    </article>
-
-    <article class="card">
-      <h3>PRICE ACTION</h3>
-      ${priceAction}
-    </article>
-
-    <p class="muted tiny">Le score mesure la qualité de la configuration, pas une probabilité de gain. Aucun ordre n'est envoyé : l'exécution reste manuelle.</p>`;
 }
 
 function chartCandles() {
@@ -2919,8 +2163,8 @@ function runStats() {
         modeKey: mode,
         m5: state.m5,
         m15: state.m15,
-        limit: mode === 'M5_SCALPING' ? 200 : 300,
-        horizon: mode === 'M5_SCALPING' ? 12 : 8,
+        limit: mode === 'M5' ? 200 : 300,
+        horizon: mode === 'M5' ? 12 : 8,
         capitalUsd: state.settings.capital,
         riskPercent: state.settings.risk,
       });
@@ -3085,34 +2329,15 @@ function renderJournal() {
 }
 
 function statsRows(stats) {
-  const avg = (v, d = 1) => (v == null ? '—' : nf(v, d));
   const warn =
     stats.resolved < 50
       ? '<p class="muted small">Moins de 50 trades résolus : aucun verdict possible, les chiffres restent instables.</p>'
       : '';
   return [
-    row('Signaux', `${stats.signals}`),
-    row('Résolus', `${stats.resolved}`, stats.resolved >= 50 ? 'ok' : 'warn'),
-    row('En cours', `${stats.open}`),
-    row('Inconnus (exclus)', `${stats.unknown}`, stats.unknown ? 'warn' : ''),
-    row('Gagnants / perdants', `${stats.wins} / ${stats.losses}`),
-    row(`Taux TP1 (seuil ${nf(BREAKEVEN.tp1, 1)} %)`, `${nf(stats.winRate1, 1)} %`, stats.winRate1 >= BREAKEVEN.tp1 ? 'ok' : 'warn'),
-    row(`Taux TP2 (seuil ${nf(BREAKEVEN.tp2, 1)} %)`, `${nf(stats.winRate2, 1)} %`, stats.winRate2 >= BREAKEVEN.tp2 ? 'ok' : 'warn'),
-    row(`Taux TP3 (seuil ${nf(BREAKEVEN.tp3, 1)} %)`, `${nf(stats.winRate3, 1)} %`, stats.winRate3 >= BREAKEVEN.tp3 ? 'ok' : 'warn'),
-    row('Espérance TP1', `${nf(stats.expectancy1, 2)} R`),
-    row('Espérance TP2', `${nf(stats.expectancy2, 2)} R`),
-    row('Espérance TP3', `${nf(stats.expectancy3, 2)} R`),
-    row('Espérance stop suiveur', `${nf(stats.expectancyManaged, 2)} R`),
-    row('Total TP1 / TP2 / TP3', `${nf(stats.total1, 1)} / ${nf(stats.total2, 1)} / ${nf(stats.total3, 1)} R`),
-    row('Total stop suiveur', `${nf(stats.totalManaged, 2)} R`, stats.totalManaged > 0 ? 'ok' : 'bad'),
-    row('Profit factor', Number.isFinite(stats.profitFactor) ? nf(stats.profitFactor, 2) : '∞'),
-    row('Pire série de pertes', `${stats.worstStreak}`),
-    row('Drawdown max', `${nf(stats.maxDrawdownR, 2)} R`, 'bad'),
-    row('Résultat en $', `${nf(stats.resultUsd, 2)} $`, stats.resultUsd > 0 ? 'ok' : 'bad'),
-    row('Résultat en % du capital', stats.resultPct == null ? '—' : `${nf(stats.resultPct, 2)} %`, stats.resultPct > 0 ? 'ok' : 'bad'),
-    row('Score moyen gagnants / perdants', `${avg(stats.avgWinner.score)} / ${avg(stats.avgLoser.score)}`),
-    row('ADX M5 moyen gagnants / perdants', `${avg(stats.avgWinner.adx)} / ${avg(stats.avgLoser.adx)}`),
-    row('RSI moyen gagnants / perdants', `${avg(stats.avgWinner.rsi)} / ${avg(stats.avgLoser.rsi)}`),
+    row('Trades résolus', `${stats.resolved}`),
+    row('Gains / pertes', `${stats.wins} / ${stats.losses}`),
+    row('Total en R', `${nf(stats.totalManaged, 2)} R`, stats.totalManaged > 0 ? 'ok' : 'bad'),
+    row('Espérance par trade', `${nf(stats.expectancyManaged, 2)} R`),
     warn,
   ].join('');
 }
@@ -3123,10 +2348,10 @@ function renderJournalStats() {
   /* Le risque journalisé est en dollars réels : le pourcentage doit l'être aussi. */
   const capitalReal = state.settings.accountType === 'cent' ? state.settings.capital / 100 : state.settings.capital;
   const { all, alertable } = summarizeTracking(state.tracking, { capital: capitalReal });
-  /* Chaque strategie se lit seule : regime et mode, jamais melanges. */
+  /* Chaque moteur se lit seul : le Trend Pullback et l'historique ne se melangent pas. */
   const groups = new Map();
   for (const entry of state.journal) {
-    const key = `${entry.regime || 'RÉGIME ?'} · ${entry.mode || '—'}`;
+    const key = entry.engine === 'TREND_PULLBACK' ? 'TREND PULLBACK' : 'ENTRÉES HISTORIQUES';
     if (!groups.has(key)) groups.set(key, new Set());
     groups.get(key).add(entry.id);
   }
@@ -3491,7 +2716,6 @@ function render() {
   renderDecision();
   lotPanel();
   renderTrendPullback();
-  if (state.tab === 'scalp') renderScalp();
   if (state.tab === 'graphique') renderChart();
   if (state.tab === 'journal') {
     renderStats();
@@ -3643,27 +2867,6 @@ function wire() {
   el('start').addEventListener('click', startWatch);
   el('stop').addEventListener('click', stopWatch);
   document.addEventListener('click', (event) => {
-    const scalpMode = event.target.closest && event.target.closest('[data-scalp-mode]');
-    if (scalpMode) {
-      state.settings.scalpNotifMode = scalpMode.dataset.scalpMode === 'confirm' ? SCALP_MODES.CONFIRM : SCALP_MODES.ALL;
-      persist(STORAGE.settings, state.settings);
-      toast(`Notifications scalp : ${state.settings.scalpNotifMode === 'confirm' ? 'confirmé seulement' : 'potentiel + confirmé'}.`, 'ok');
-      render();
-      return;
-    }
-    const rangeNotif = event.target.closest && event.target.closest('[data-range-notif]');
-    if (rangeNotif) {
-      state.settings.rangeNotif = !state.settings.rangeNotif;
-      persist(STORAGE.settings, state.settings);
-      toast(
-        state.settings.rangeNotif
-          ? 'Notifications range réactivées : signal non validé, à vos risques.'
-          : 'Notifications range désactivées : labo 12 mois non validé.',
-        state.settings.rangeNotif ? 'warn' : 'ok',
-      );
-      render();
-      return;
-    }
     const exportForward = event.target.closest && event.target.closest('#pr-forward-export');
         if (exportForward) {
           const blob = new Blob([prForwardText(state.prForward, now())], { type: 'text/plain;charset=utf-8' });
@@ -3684,27 +2887,6 @@ function wire() {
       render();
       return;
     }
-    const resetTracking = event.target.closest && event.target.closest('#reset-tracking');
-    if (resetTracking) {
-      const open = state.tracking.filter((t) => t.status === 'open');
-      for (const trade of open) {
-        trade.status = 'expired';
-        trade.expiredBy = 'réinitialisée manuellement';
-        trade.exitAt = now();
-      }
-      state.lastAlertKey = null;
-      state.lastAlertAt = null;
-      persist(STORAGE.tracking, state.tracking);
-      toast(
-        open.length
-          ? `${open.length} position(s) suivie(s) réinitialisée(s) : les signaux repartent.`
-          : 'Aucune position suivie à réinitialiser.',
-        'ok',
-      );
-      render();
-      return;
-    }
-
     const button = event.target.closest && event.target.closest('#pr-notif-on, #pr-notif-test');
     if (!button) return;
     if (button.id === 'pr-notif-on') enableNotifications();
@@ -3728,14 +2910,6 @@ function wire() {
   });
 
   wireChart();
-
-  el('mode-select').addEventListener('click', (event) => {
-    const button = event.target.closest('button[data-mode]');
-    if (!button) return;
-    state.mode = button.dataset.mode;
-    for (const b of el('mode-select').children) b.classList.toggle('active', b === button);
-    renderScalp();
-  });
 
   bindNumberField('capital', {
     label: 'Capital',
@@ -3844,26 +3018,6 @@ function wire() {
   el('wake-lock').checked = Boolean(state.settings.wakeLock);
     el('voice').classList.toggle('on', state.settings.voice);
     if (state.settings.voice) announce('Annonce vocale activée.');
-  });
-
-  el('signals').addEventListener('click', async (event) => {
-    if (event.target.id !== 'copy-levels') return;
-    const signal = state.decision?.signal;
-    if (!signal) return;
-    const text = [
-      `XAUUSD ${signal.direction}`,
-      `Entrée ${nf(signal.levels.entry)}`,
-      `Stop ${nf(signal.levels.stopLoss)}`,
-      `TP1 ${nf(signal.levels.tp1)}`,
-      `TP2 ${nf(signal.levels.tp2)}`,
-      `TP3 ${nf(signal.levels.tp3)}`,
-    ].join(' · ');
-    try {
-      await navigator.clipboard.writeText(text);
-      toast('Niveaux copiés dans le presse-papiers.', 'ok');
-    } catch {
-      toast('Copie refusée par le navigateur.', 'bad');
-    }
   });
 
   el('wake-lock').addEventListener('change', (event) => {

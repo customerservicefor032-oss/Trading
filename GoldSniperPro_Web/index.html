@@ -25,7 +25,7 @@
     <header class="topbar">
       <div>
         <h1>GOLD SNIPER PRO</h1>
-        <p>XAUUSD &nbsp;•&nbsp; <span id="freshness" class="freshness idle">flux inactif</span> &nbsp;•&nbsp; <span id="build">v29.6.2</span></p>
+        <p>XAUUSD &nbsp;•&nbsp; <span id="freshness" class="freshness idle">flux inactif</span> &nbsp;•&nbsp; <span id="build">v29.6.3</span></p>
       </div>
       <button id="install-btn" class="icon-btn" title="Installer l'application" aria-label="Installer l'application" hidden>⬇️</button>
       <button id="voice" class="icon-btn" title="Annonce vocale" aria-label="Annonce vocale">🔊</button>
@@ -123,19 +123,6 @@
         </article>
       </section>
 
-      <!-- SCALP -->
-      <section data-tab="scalp" hidden>
-        <div class="segmented" id="mode-select">
-          <button data-mode="M5_SCALPING" class="active">
-            <span>SCALPING</span><strong>M5</strong><small>Entrée M5 · Conf. M15 · Contexte H1</small>
-          </button>
-          <button data-mode="M15_SCALPING">
-            <span>SCALPING</span><strong>M15</strong><small>Entrée M15 · Conf. H1 · Contexte H4</small>
-          </button>
-        </div>
-        <div id="scalp" hidden style="display:none"></div>
-      </section>
-
       <!-- JOURNAL -->
       <section data-tab="journal" hidden>
         <div class="card" hidden style="display:none">
@@ -144,8 +131,8 @@
             <button id="stats-run" class="link">Calculer</button>
           </div>
           <div class="segmented" style="margin-bottom:10px">
-            <button class="active" data-stats-mode="M5_SCALPING"><strong>M5</strong><small>SCALPING</small></button>
-            <button data-stats-mode="M15_SCALPING"><strong>M15</strong><small>SCALPING</small></button>
+            <button class="active" data-stats-mode="M5"><strong>M5</strong><small>ANALYSE</small></button>
+            <button data-stats-mode="M15"><strong>M15</strong><small>ANALYSE</small></button>
           </div>
           <p class="muted tiny">Rejeu du moteur sur les bougies déjà reçues. Ce n'est pas le journal en avant : aucun signal n'est suivi en direct ici.</p>
           <div id="stats" class="kv"></div>
@@ -331,6 +318,6 @@
 
     <div id="toast" class="toast"></div>
     <script type="module" src="js/pwa.js?v=30"></script>
-    <script type="module" src="js/app.js?v=29.6.2"></script>
+    <script type="module" src="js/app.js?v=29.6.3"></script>
   </body>
 </html>

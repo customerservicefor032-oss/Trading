@@ -10,18 +10,14 @@ Aucune installation, aucun compte, aucune clé API : le flux public Deriv est lu
 3. Ouvrir l'app depuis la nouvelle icône (elle s'ouvre en plein écran, sans barre Safari).
 4. Onglet **Réglages** → **Activer les notifications** → autoriser.
 
-## Les huit onglets (comme l'APK)
+## Les quatre onglets
 
 | Onglet | Contenu |
 |---|---|
-| Accueil | Tableau de bord, prix, cotation, décision M5 avec direction BUY/SELL, capital et risque, état de la liaison, notifications |
+| Accueil | Tableau de bord, prix, cotation, carte Trend Pullback (score, blocs, direction retenue, plan), capital et risque, état de la liaison, notifications |
 | Graphique | Chandeliers M5 / M15 / H1 déplaçables (glisser) et zoomables (pincement, molette, boutons), EMA 9/21/50, OHLC, indicateurs |
-| Signaux | Signal M5 : entrée, stop, TP1–TP3, risque par unité, volume théorique, copie des niveaux |
-| Scalp | Analyse directionnelle complète : SCALPING M5 et M15, structure, score détaillé, niveaux, price action |
-| Journal | Signaux enregistrés avec état et score |
-| Diagno | Compteurs de bougies, âges, symboles, journal technique |
-| CFD | Indices Volatility et Boom découverts sur le flux (profils non calibrés : aucune analyse) |
-| Réglages | Capital, risque, alertes confirmées / potentielles, annonce vocale, écran maintenu allumé |
+| Journal | Statistiques (trades résolus, gains / pertes, total en R, espérance par trade), refus par motif, journal en avant, mode labo |
+| Réglages | Capital, risque, alertes, annonce vocale, écran maintenu allumé, diagnostic |
 
 ### Mesurer au lieu de croire
 
@@ -101,8 +97,8 @@ moteur Kotlin sur les mêmes données :
 - moteur M5 : mêmes valeurs (ATR `2.9355963668819465`, bande `2.929334681518977`–`5.044797812076557`,
   code de refus `CROISEMENT`, mêmes motifs) ;
 - analyse directionnelle : mêmes directions, états, scores, facteurs et niveaux
-  (SCALPING M5 : SELL / POTENTIEL / 59, ATR 2.9355963668819465, stop 3677.3527156402583 ;
-  SCALPING M15 : SELL / POTENTIEL / 46, ATR 6.325587678880948, stop 3684.6083815183215).
+  (ANALYSE M5 : SELL / POTENTIEL / 59, ATR 2.9355963668819465, stop 3677.3527156402583 ;
+  ANALYSE M15 : SELL / POTENTIEL / 46, ATR 6.325587678880948, stop 3684.6083815183215).
 
 ## Notifications : ce qu'iOS autorise vraiment
 

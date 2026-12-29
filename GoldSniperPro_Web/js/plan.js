@@ -10,8 +10,7 @@
  *   2. zone support / résistance / milieu : au milieu, aucune entrée ;
  *   3. SELL pullback : biais baissier, pullback dans la résistance, clôture
  *      sous la zone, puis mèche haute ou englobement baissier ;
- *   4. BUY reprise (scalp) : clôture au-dessus du niveau de reprise calculé ;
- *   5. plan complet : entrée, SL, TP1, TP2, invalidation, R, heure.
+ *   4. plan complet : entrée, SL, TP1, TP2, invalidation, R, heure.
  *
  * Les niveaux de SL reprennent la marge 0,3 × ATR du module Pullback + Rejet ;
  * aucun seuil existant n'est modifié ici.
@@ -21,11 +20,8 @@ export const PLAN_STATES = {
   ATTENTE: 'EN ATTENTE DE CLÔTURE',
   MILIEU: "PAS D'ENTRÉE - MILIEU DE RANGE",
   PULLBACK: 'PULLBACK EN COURS - PAS ENCORE DE REJET',
-  REPRISE: 'ATTENTE DE REPRISE',
   SIGNAL_SELL_PR: 'SELL PULLBACK + REJET',
   SIGNAL_BUY_PR: 'BUY PULLBACK + REJET',
-  SIGNAL_BUY_SCALP: 'BUY SCALP DE REPRISE',
-  SIGNAL_SELL_SCALP: 'SELL SCALP DE REJET',
   INVALIDE: 'INVALIDÉ',
   EXPIRE: 'EXPIRÉ',
   PAS_RENTABLE: 'PAS RENTABLE - TP1 < 1R',
@@ -41,7 +37,6 @@ export const PLAN_DEFAULTS = {
   rejectWick: 0.5,
   stopBuffer: 0.3,
   pullbackLookback: 3,
-  scalpCandles: 3,
   prCandles: 6,
   maxRiskPct: 10,
 };
@@ -167,8 +162,8 @@ export function planZones(m15, price, { fractal = PLAN_DEFAULTS.fractal, width =
 }
 
 /**
- * Un plan à la clôture. `module` vaut 'PR' (pullback + rejet) ou 'SCALP'
- * (reprise). Renvoie toujours l'attente de clôture, puis l'état du module.
+ * Un plan à la clôture pour le module Pullback + Rejet. Renvoie toujours
+ * l'attente de clôture, puis l'état du module.
  */
 export function evaluatePlan({
   h1 = [],
@@ -191,7 +186,7 @@ export function evaluatePlan({
   const prev = closedM5.at(-2) || null;
   const zones = planZones(closedM15, last ? candleClose(last) : price, opt);
 
-  const vie = module === 'SCALP' ? opt.scalpCandles : opt.prCandles;
+  const vie = opt.prCandles;
 
   const base = {
     module,
@@ -235,19 +230,6 @@ export function evaluatePlan({
   const recent = closedM5.slice(-opt.pullbackLookback);
   const touchedResistance = recent.some((c) => num(c.high) >= zones.resistance - zones.width);
   const touchedSupport = recent.some((c) => num(c.low) <= zones.support + zones.width);
-  /* Stop scalp serre : extreme du pullback APRES la bougie de touche, pas tout
-     le swing. */
-  const extremeAfter = (test, pick) => {
-    const from = Math.max(0, closedM5.length - opt.pullbackLookback - 1);
-    let index = -1;
-    for (let i = closedM5.length - 1; i >= from; i--) {
-      if (test(closedM5[i])) { index = i; break; }
-    }
-    const values = (index >= 0 ? closedM5.slice(index + 1) : []).map(pick).filter((v) => v !== null);
-    return values.length ? Math.min(...values) : null;
-  };
-  const pullbackLowSinceTouch = extremeAfter((c) => num(c.low) <= zones.support + zones.width, (c) => num(c.low));
-  const pullbackHighSinceTouch = extremeAfter((c) => num(c.high) >= zones.resistance - zones.width, (c) => -num(c.high));
   const nearResistance = zones.zone === 'resistance';
   const nearSupport = zones.zone === 'support';
 
@@ -319,48 +301,6 @@ export function evaluatePlan({
         ? 'Prix près de la résistance : il faut un biais H1 baissier pour un SELL.'
         : 'Prix près du support : il faut un biais H1 haussier pour un BUY.',
     };
-  }
-
-  /* 4. Scalp : la clôture doit dépasser le niveau de reprise, jamais un simple
-     rebond en cours de bougie. */
-  if (touchedSupport) {
-    const level = repriseUp === null ? zones.support : repriseUp;
-    if (close <= level) {
-      return {
-        ...base,
-        phase: 'REPRISE',
-        direction: 'BUY',
-        label: PLAN_STATES.REPRISE,
-        level,
-        reason: `${zones.belowSupport ? 'Prix sous le support' : 'Support touché'} : il faut une clôture M5 au-dessus de ${level.toFixed(2)} (dernière clôture ${close.toFixed(2)}).`,
-      };
-    }
-    const pullbackLow = pullbackLowSinceTouch ?? num(last.low);
-    const stop = pullbackLow - buffer;
-    return emit('BUY', PLAN_STATES.SIGNAL_BUY_SCALP,
-      buildLevels({ direction: 'BUY', entry: close, stop, target: zones.resistance }),
-      `Support ${zones.support.toFixed(2)} tenu, clôture M5 ${close.toFixed(2)} au-dessus du niveau de reprise ${level.toFixed(2)}, stop sous le pullback ${fr(pullbackLow)}.`,
-      { level });
-  }
-
-  if (touchedResistance) {
-    const level = repriseDown === null ? zones.resistance : repriseDown;
-    if (close >= level) {
-      return {
-        ...base,
-        phase: 'REPRISE',
-        direction: 'SELL',
-        label: PLAN_STATES.REPRISE,
-        level,
-        reason: `${zones.aboveResistance ? 'Prix au-dessus de la résistance' : 'Résistance touchée'} : il faut une clôture M5 sous ${level.toFixed(2)} (dernière clôture ${close.toFixed(2)}).`,
-      };
-    }
-    const pullbackHigh = pullbackHighSinceTouch === null ? num(last.high) : -pullbackHighSinceTouch;
-    const stop = pullbackHigh + buffer;
-    return emit('SELL', PLAN_STATES.SIGNAL_SELL_SCALP,
-      buildLevels({ direction: 'SELL', entry: close, stop, target: zones.support }),
-      `Résistance ${zones.resistance.toFixed(2)} tenue, clôture M5 ${close.toFixed(2)} sous le niveau de reprise ${level.toFixed(2)}, stop au-dessus du pullback ${fr(pullbackHigh)}.`,
-      { level });
   }
 
   return {

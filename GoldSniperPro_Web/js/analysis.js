@@ -7,9 +7,9 @@ import { smcReading } from './smc.js';
 import { SESSIONS, nyLabel, sessionOf } from './session.js';
 
 export const MODES = {
-  M5_SCALPING: {
-    key: 'M5_SCALPING',
-    label: 'SCALPING M5',
+  M5: {
+    key: 'M5',
+    label: 'ANALYSE M5',
     entryLabel: 'M5',
     confirmLabel: 'M15',
     contextLabel: 'H1',
@@ -18,9 +18,9 @@ export const MODES = {
     contextSeconds: 3600,
     stopsAtr: 1.2,
   },
-  M15_SCALPING: {
-    key: 'M15_SCALPING',
-    label: 'SCALPING M15',
+  M15: {
+    key: 'M15',
+    label: 'ANALYSE M15',
     entryLabel: 'M15',
     confirmLabel: 'H1',
     contextLabel: 'H4',
@@ -139,7 +139,7 @@ export function closedOnly(candles, seconds, nowEpochSeconds) {
 export function prepareInputs(modeKey, m5, m15, nowEpochSeconds, h4 = null) {
   const mode = MODES[modeKey];
   const h1 = aggregate(m15, 900, 3600);
-  if (modeKey === 'M5_SCALPING') {
+  if (modeKey === 'M5') {
     return {
       mode,
       entry: closedOnly(m5, 300, nowEpochSeconds),
