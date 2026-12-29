@@ -557,6 +557,7 @@ nav button { min-height: 44px; }
 .pr-state.sell { background: rgba(217, 74, 85, 0.12); color: var(--red); }
 .pr-state.conflict { background: rgba(217, 74, 85, 0.22); color: var(--red); font-weight: 700; }
 .pr-state.frozen { background: rgba(255, 255, 255, 0.08); color: var(--muted, #aab); }
+.pr-state.unvalidated { background: rgba(224, 158, 42, 0.16); color: #e09e2a; font-weight: 600; margin-top: 6px; }
 ul.checklist {
   list-style: none;
   margin: 6px 0 0;

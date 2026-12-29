@@ -573,7 +573,7 @@ function stalledClient() {
 
 section = 'G. integration';
 
-ok(swSrc.includes("const CACHE = 'gsp-v57';"), 'cache gsp-v57');
+ok(swSrc.includes("const CACHE = 'gsp-v58';"), 'cache gsp-v58');
 ok(swSrc.includes("'./js/ui.js'"), 'ui.js dans les assets du SW');
 ok(swSrc.includes("'./tests/'") === false, 'les tests ne sont pas precaches');
 ok(indexHtml.includes('id="freshness"'), 'index: emplacement de l\'age');
@@ -582,8 +582,8 @@ ok(indexHtml.includes('inputmode="decimal"'), 'index: inputmode decimal');
 ok(indexHtml.includes('inputmode="numeric"'), 'index: inputmode numeric');
 ok(!/id="capital"[^>]*type="number"/.test(indexHtml), 'capital n\'est plus type=number');
 ok(!/id="slippage"[^>]*type="number"/.test(indexHtml), 'slippage n\'est plus type=number');
-ok(indexHtml.includes('js/app.js?v=29.5.22'), 'app.js versionne v29.5.22');
-    ok(indexHtml.includes('<span id="build">v29.5.22</span>'), 'bandeau de build v29.5.22');
+ok(indexHtml.includes('js/app.js?v=29.5.23'), 'app.js versionne v29.5.23');
+    ok(indexHtml.includes('<span id="build">v29.5.23</span>'), 'bandeau de build v29.5.23');
 ok(stylesCss.includes('font-size: 16px'), 'champs a 16 px');
 ok(/min-height: 44px/.test(stylesCss), 'cibles tactiles 44 px');
 ok(stylesCss.includes('.live[hidden]'), 'badge LIVE masquable');
@@ -1505,7 +1505,12 @@ section = 'M. historique pagine';
   ok(appSrc.includes('entr'), 'V25 motif de blocage present');
 
   /* V26 : le scalp ne notifie pas en conflit ni en flux inactif. */
-  ok(appSrc.includes("const muted = view.kind === 'conflit' || view.kind === 'bloque';"), 'V26 conflit et flux muets');
+  ok(
+    appSrc.includes("view.kind === 'conflit' ||") &&
+      appSrc.includes("view.kind === 'bloque' ||") &&
+      appSrc.includes("(view.kind === 'range_signal' && !state.settings.rangeNotif)"),
+    'V26 conflit, flux inactif et range non valide muets',
+  );
   ok(appSrc.includes('if (!view.feedActive) return;'), 'V27 aucune notification si flux inactif');
   ok(appSrc.includes('if (!feedActiveNow()) return;'), 'V28 notifications PR coupees si flux inactif');
   ok(appSrc.includes("kind = 'conflit';"), 'V29 vue scalp : etat conflit');
@@ -1544,6 +1549,29 @@ section = 'M. historique pagine';
   /* V53 : en range, les niveaux et la gestion du moteur tendance ne s'affichent pas. */
   ok(appSrc.includes('Niveaux du moteur tendance non retenus en range'), 'V53 niveaux tendance masques en range');
   ok(appSrc.includes("snapshot.state !== 'CONFIRMÉ' || trendSuppressed"), 'V54 gestion masquee en range');
+
+  /* ------------------------------------------------- W. etiquette labo */
+  section = 'W. etiquette labo';
+  ok(appSrc.includes("const RANGE_LAB_VERDICT = 'NON VALIDÉ · labo 12 mois : -0,168 R/trade';"), 'W1 libelle du labo exact');
+  ok(appSrc.includes('RANGE_LAB_VERDICT}</div>'), 'W2 etiquette affichee sur le signal range');
+  ok(stylesCss.includes('.pr-state.unvalidated'), 'W3 style de l etiquette');
+  ok(appSrc.includes("typeof state.settings.rangeNotif !== 'boolean') state.settings.rangeNotif = false"), 'W4 notifications range coupees par defaut');
+  ok(appSrc.includes('data-range-notif="1"'), 'W5 bascule manuelle presente');
+  ok(appSrc.includes('state.settings.rangeNotif = !state.settings.rangeNotif'), 'W6 bascule reversible');
+
+  /* Une notification de range non validee n'est jamais envoyee : l'app la
+     ramene a l'etat muet avant de decider. */
+  {
+    const { createScalpNotifState, nextScalpNotification } = await load('js/scalp_notify.js');
+    const box = createScalpNotifState();
+    const muted = nextScalpNotification(
+      box,
+      { kind: 'rien', direction: 'BUY', triggerEpoch: 1000, price: 3617, levels: null },
+      Date.now(),
+      { mode: 'all' },
+    );
+    eq(muted.notify, false, 'W7 range non validee : aucune notification');
+  }
 
   /* V46 : Pullback+Rejet intact. */
   ok(appSrc.includes("from './pullback_rejet.js';"), 'V46 Pullback+Rejet toujours branche');

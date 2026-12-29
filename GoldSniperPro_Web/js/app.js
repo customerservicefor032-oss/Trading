@@ -129,7 +129,12 @@ const CONFIRM_ALERT_COOLDOWN_MS = 30 * 60 * 1000;
 /* Le signal porte l'objet de score, la carte affiche son total. */
   const signalScore = (s) => (s && s.score && typeof s.score === 'object' ? s.score.total : s && s.score);
 
-  const scoreLabel = (value) =>
+  /* Le labo 12 mois ne valide aucune variante du rejet de range : le signal
+   reste affiche, mais jamais presente comme une entree. A retirer le jour
+   ou une variante passe les quatre criteres. */
+const RANGE_LAB_VERDICT = 'NON VALIDÉ · labo 12 mois : -0,168 R/trade';
+
+const scoreLabel = (value) =>
   value == null || !Number.isFinite(Number(value)) ? '—' : String(Math.round(Number(value)));
 
 let toastTimer = null;
@@ -181,6 +186,7 @@ function load() {
     if (saved) state.settings = { ...state.settings, ...saved };
     if (!state.settings.prNotifMode) state.settings.prNotifMode = PR_NOTIF_MODES.ALL;
     if (!state.settings.scalpNotifMode) state.settings.scalpNotifMode = SCALP_MODES.ALL;
+  if (typeof state.settings.rangeNotif !== 'boolean') state.settings.rangeNotif = false;
     state.journal = JSON.parse(localStorage.getItem(STORAGE.journal) || '[]');
     state.tracking = JSON.parse(localStorage.getItem(STORAGE.tracking) || '[]');
     state.prNotif = createPrNotifState(JSON.parse(localStorage.getItem(STORAGE.prNotif) || 'null'));
@@ -1233,8 +1239,12 @@ function updateScalpState(adxM15) {
   journalRangeSignal(view);
   journalConflict(view);
 
-  /* Ni conflit ni flux inactif ne produisent une notification d'entrée. */
-  const muted = view.kind === 'conflit' || view.kind === 'bloque';
+  /* Ni conflit, ni flux inactif, ni rejet de range non validé par le labo
+     ne produisent une notification d'entrée. */
+  const muted =
+    view.kind === 'conflit' ||
+    view.kind === 'bloque' ||
+    (view.kind === 'range_signal' && !state.settings.rangeNotif);
   const decision = nextScalpNotification(
     state.scalpNotif,
     {
@@ -1268,10 +1278,12 @@ function updateScalpState(adxM15) {
 
 function scalpNotifModeBar() {
   const mode = state.settings.scalpNotifMode || SCALP_MODES.ALL;
+  const range = Boolean(state.settings.rangeNotif);
   return `
     <div class="row-buttons" id="scalp-mode-bar">
       <button class="${mode === 'all' ? 'primary' : 'ghost'}" data-scalp-mode="all">Notif : Potentiel + Confirmé</button>
       <button class="${mode === 'confirm' ? 'primary' : 'ghost'}" data-scalp-mode="confirm">Notif : Confirmé seulement</button>
+    <button class="${range ? 'primary' : 'ghost'}" data-range-notif="1">Notif range : ${range ? 'activées' : 'désactivées (labo non validé)'}</button>
     </div>`;
 }
 
@@ -1318,6 +1330,7 @@ function scalpStateCard() {
       <div class="pr-state ${tone}">${head}</div>
       ${l}
       ${contexte}
+      ${v.kind === 'range_signal' ? `<div class="pr-state unvalidated">${RANGE_LAB_VERDICT}</div>` : ''}
       <p class="muted tiny">${v.reason}</p>
       ${v.kind === 'potentiel' ? '<p class="muted tiny">⚠️ NE PAS ENTRER, attendre confirmation 70+</p>' : ''}
       ${scalpNotifModeBar()}
@@ -3157,6 +3170,19 @@ function wire() {
       state.settings.scalpNotifMode = scalpMode.dataset.scalpMode === 'confirm' ? SCALP_MODES.CONFIRM : SCALP_MODES.ALL;
       persist(STORAGE.settings, state.settings);
       toast(`Notifications scalp : ${state.settings.scalpNotifMode === 'confirm' ? 'confirmé seulement' : 'potentiel + confirmé'}.`, 'ok');
+      render();
+      return;
+    }
+    const rangeNotif = event.target.closest && event.target.closest('[data-range-notif]');
+    if (rangeNotif) {
+      state.settings.rangeNotif = !state.settings.rangeNotif;
+      persist(STORAGE.settings, state.settings);
+      toast(
+        state.settings.rangeNotif
+          ? 'Notifications range réactivées : signal non validé, à vos risques.'
+          : 'Notifications range désactivées : labo 12 mois non validé.',
+        state.settings.rangeNotif ? 'warn' : 'ok',
+      );
       render();
       return;
     }
