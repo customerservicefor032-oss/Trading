@@ -668,3 +668,39 @@ ul.checklist li.done { color: var(--green); font-weight: 600; }
       margin-left: auto;
     }
   }
+
+/* ------------------------------------------------------ pack pro (v29.6.4) */
+/* Blocs de la carte signal : lot, checklist, limites. */
+.pro-block {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line, rgba(15, 42, 74, 0.1));
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.pro-block .card-head h4 { margin: 0; font-size: 12px; letter-spacing: 0.4px; }
+.pro-block .row { display: flex; justify-content: space-between; font-size: 12px; gap: 10px; }
+.pro-block .row span:first-child { color: var(--muted); }
+.pro-block .row span:last-child { font-weight: 700; font-variant-numeric: tabular-nums; }
+.pro-block .field { margin: 4px 0 2px; }
+.pro-block .switch span { font-size: 12px; }
+
+/* Historique des confirmés : une carte par signal. */
+#confirmed-list { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
+.confirmed-row {
+  border: 1px solid var(--line, rgba(15, 42, 74, 0.12));
+  border-left-width: 3px;
+  border-radius: 12px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.confirmed-row.buy { border-left-color: var(--green); }
+.confirmed-row.sell { border-left-color: var(--red); }
+.confirmed-row .card-head { justify-content: flex-start; gap: 8px; }
+.confirmed-row .row { display: flex; justify-content: space-between; font-size: 12px; }
+.confirmed-row .row span:first-child { color: var(--muted); }
+.confirmed-row .row span:last-child { font-weight: 700; font-variant-numeric: tabular-nums; }
+.empty { padding: 10px 0; text-align: center; }

@@ -10,7 +10,7 @@
 import { WebSocket } from 'ws';
 import webpush from 'web-push';
 import { nyDayKey } from '../GoldSniperPro_Web/js/session.js';
-import { decidePush, dayState, marketReady, pushKey, pushPayload, registerPush, trackedTrade } from './decide.mjs';
+import { decidePush, dayState, marketReady, pushKey, pushPayload, registerPush, robotLimit, trackedTrade } from './decide.mjs';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
@@ -347,6 +347,16 @@ async function runCycle() {
       console.log(`Suivi : ${trade.direction} → ${trade.status}.`);
       if (pushReady) await sendEventPush(subscriptions, trade);
     }
+  }
+
+  /* Compteur R du robot sur ses propres push résolus : il ne lit pas le journal
+     du téléphone, ses limites et celles de l'app peuvent donc différer. */
+  const limite = robotLimit(state, now);
+  console.log(`Compteur R du robot : jour ${limite.dayR} R · semaine ${limite.weekR} R.`);
+  if (limite.veto) {
+    console.log(`${limite.text} : aucun push.`);
+    saveState(state);
+    return;
   }
 
   const today = nyDayKey(now);

@@ -2,7 +2,9 @@
    Les alertes déclenchées par l'app passent par registration.showNotification ;
    le gestionnaire `push` est prêt pour un envoi serveur (Web Push / VAPID). */
 
-const CACHE = 'gsp-v64';
+const CACHE = 'gsp-v65';
+/* Push reçus app fermée, repris par l'app à la réouverture. */
+const PUSH_STASH = 'gsp-push-v1';
 const ASSETS = [
   './',
   './index.html',
@@ -25,6 +27,8 @@ const ASSETS = [
   './js/pullback_rejet.js',
   './js/pr_notify.js',
   './js/pr_forward.js',
+  './js/confirmed.js',
+  './js/lot_pro.js',
   './js/regime_arbiter.js',
   './manifest.webmanifest',
   './favicon.ico',
@@ -40,7 +44,9 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key))),
+      Promise.all(
+        keys.filter((key) => key !== CACHE && key !== PUSH_STASH).map((key) => caches.delete(key)),
+      ),
     ).then(() => self.clients.claim()),
   );
 });
@@ -71,16 +77,33 @@ self.addEventListener('push', (event) => {
     if (event.data) payload.body = event.data.text();
   }
   event.waitUntil(
-    self.registration.showNotification(payload.title, {
-      body: payload.body,
-      tag: payload.tag || 'gsp',
-      icon: 'icons/icon-192.png',
-      badge: 'icons/icon-192.png',
-      vibrate: [120, 60, 120],
-      data: { url: payload.url || './' },
-    }),
+    stashPush(payload).then(() =>
+      self.registration.showNotification(payload.title, {
+        body: payload.body,
+        tag: payload.tag || 'gsp',
+        icon: 'icons/icon-192.png',
+        badge: 'icons/icon-192.png',
+        vibrate: [120, 60, 120],
+        data: { url: payload.url || './' },
+      }),
+    ),
   );
 });
+
+/** Dépose le signal structuré dans un cache : l'app le lit à la réouverture. */
+async function stashPush(payload) {
+  if (!payload || !payload.signal) return;
+  try {
+    const cache = await caches.open(PUSH_STASH);
+    const url = new URL(`./__push__/${Date.now()}.json`, self.location.href);
+    await cache.put(
+      new Request(url.href),
+      new Response(JSON.stringify(payload), { headers: { 'content-type': 'application/json' } }),
+    );
+  } catch {
+    /* cache indisponible : la notification reste affichée */
+  }
+}
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();

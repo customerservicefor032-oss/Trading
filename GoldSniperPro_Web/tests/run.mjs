@@ -571,7 +571,7 @@ function stalledClient() {
 
 section = 'G. integration';
 
-ok(swSrc.includes("const CACHE = 'gsp-v64';"), 'cache gsp-v64');
+ok(swSrc.includes("const CACHE = 'gsp-v65';"), 'cache gsp-v65');
 ok(swSrc.includes("'./js/ui.js'"), 'ui.js dans les assets du SW');
 ok(swSrc.includes("'./tests/'") === false, 'les tests ne sont pas precaches');
 ok(indexHtml.includes('id="freshness"'), 'index: emplacement de l\'age');
@@ -580,8 +580,8 @@ ok(indexHtml.includes('inputmode="decimal"'), 'index: inputmode decimal');
 ok(indexHtml.includes('inputmode="numeric"'), 'index: inputmode numeric');
 ok(!/id="capital"[^>]*type="number"/.test(indexHtml), 'capital n\'est plus type=number');
 ok(!/id="slippage"[^>]*type="number"/.test(indexHtml), 'slippage n\'est plus type=number');
-ok(indexHtml.includes('js/app.js?v=29.6.3'), 'app.js versionne v29.6.3');
-    ok(indexHtml.includes('<span id="build">v29.6.3</span>'), 'bandeau de build v29.6.3');
+ok(indexHtml.includes('js/app.js?v=29.6.4'), 'app.js versionne v29.6.4');
+    ok(indexHtml.includes('<span id="build">v29.6.4</span>'), 'bandeau de build v29.6.4');
 ok(stylesCss.includes('font-size: 16px'), 'champs a 16 px');
 ok(/min-height: 44px/.test(stylesCss), 'cibles tactiles 44 px');
 ok(stylesCss.includes('.live[hidden]'), 'badge LIVE masquable');
@@ -1524,8 +1524,8 @@ section = 'AB. moteur unique trend pullback (checklist)';
   ok(src.includes('function trendDailyLoss') && src.includes('perte: trendDailyLoss(nowSeconds)'), 'AB8 perte du jour comptée sur le moteur unique seulement');
   ok(!/perte: dailyBlocked\(\)/.test(src), 'AB9 ancienne perte journalière plus utilisée');
   const enregistre = extractFunction(src, 'recordTrendJournal');
-  ok(/if \(state\.journal\.some\(\(e\) => e && e\.id === id\)\) return;/.test(enregistre), 'AB10 journalisation idempotente');
-  ok(/if \(tp\.direction && tp\.plan\) recordTrendJournal\(tp, nowSeconds\);/.test(src), 'AB11 journal écrit seulement sur signal validé');
+  ok(/const deja = state\.journal\.some\(/.test(enregistre) && /e\.id === id/.test(enregistre) && /confirmedKey\(e\) === entree\.key/.test(enregistre), 'AB10 journalisation idempotente (id et cle de zone)');
+  ok(/if \(tp\.direction && tp\.plan\) recordTrendJournal\(tp, nowSeconds, limite\);/.test(src), 'AB11 journal écrit même sous limite, la limite ne fait que marquer');
   ok(!/notifySignal|notifyPr|sendNotification/.test(enregistre), 'AB12 aucune notification dans le journal du moteur unique');
   ok(/function notifyOutcome\(trade\) \{\n  if \(!LEGACY_ENGINE\) return;/.test(src), 'AB12a suivi des anciens trades neutralisé');
   for (const nom of ['tpCardHtml', 'updateTrendPullback', 'renderTrendPullback']) {
@@ -1651,8 +1651,8 @@ section = 'AB. moteur unique trend pullback (checklist)';
   ok(!/data-tab="scalp"/.test(html) && !/id="scalp"/.test(html), 'AB75 section scalp supprimee du HTML');
   ok(src.includes('Extension zone'), 'AB76 extension de zone affichée');
   ok(src.includes('BLOC INSUFFISANT'), 'AB77 bloc fautif affiché sur la carte');
-  ok(read('sw.js').includes('gsp-v64'), 'AB78 cache gsp-v64');
-  ok(html.includes('v29.6.3'), 'AB79 build v29.6.3');
+  ok(read('sw.js').includes('gsp-v65'), 'AB78 cache gsp-v65');
+  ok(html.includes('v29.6.4'), 'AB79 build v29.6.4');
 
 /* ========== AC. contrat du robot, interface 4 onglets, biais ========== */
 
@@ -1869,7 +1869,393 @@ section = 'AD. nettoyage scalp';
   ok(!/\b(manageSignal|formatNumber|lotCalculation|manualLotRisk|divergenceFor)\b/.test(appSrc), 'AD11 aucun import mort ne subsiste dans app.js');
 }
 
-}/* -------------------------------------------------------------- resultat */
+}/* ------------------------------------------------- pack pro et historique */
+{
+  section = 'AE. historique confirmes, lot pro, limites';
+  const cf = await load('js/confirmed.js');
+  const lotPro = await load('js/lot_pro.js');
+  const cfg = await load('js/session.js');
+
+  const m5 = (epochSeconds, o) => ({ epochSeconds, open: o.o, high: o.h, low: o.l, close: o.c });
+  const base = {
+    engine: 'TREND_PULLBACK',
+    direction: 'SELL',
+    state: 'SIGNAL',
+    score: 82,
+    entry: 3600,
+    stop: 3602,
+    tp1: 3598,
+    tp2: 3596,
+    trigger: 1000000,
+    at: 1000300,
+    zones: { support: 3597.5, resistance: 3603.25 },
+  };
+
+  /* --- confirmé accepté une fois, doublon refusé */
+  const un = cf.addConfirmed([], base);
+  ok(un.added === true && un.next.length === 1, 'AE1 confirmé ajouté une seule fois');
+  const bis = cf.addConfirmed(un.next, { ...base, at: base.at + 300 });
+  ok(bis.added === false && bis.reason === 'DOUBLON' && bis.next.length === 1, 'AE2 doublon refusé (sens + zone + heure)');
+  const autreHeure = cf.addConfirmed(un.next, { ...base, trigger: base.trigger + 300, at: base.at + 300 });
+  ok(autreHeure.added === true, 'AE3 même zone à une autre heure acceptée');
+  const sousSeuil = cf.addConfirmed([], { ...base, score: 74 });
+  ok(sousSeuil.added === false && sousSeuil.reason === 'NON_CONFIRME', 'AE4 score < 75 refusé');
+  const nonConfirme = cf.addConfirmed([], { ...base, state: 'EN ATTENTE - BLOC INSUFFISANT' });
+  ok(nonConfirme.added === false, 'AE5 état non confirmé refusé');
+  const autreMoteur = cf.addConfirmed([], { ...base, engine: 'HISTORIQUE' });
+  ok(autreMoteur.added === false, 'AE6 autre moteur refusé');
+  ok(cf.confirmedKey(base) === cf.confirmedKey({ ...base, at: base.at + 60 }), 'AE7 clé stable pendant la même bougie');
+
+  /* --- résolution TP1 / SL / expiré, règles de la carte */
+  const tp = cf.resolveConfirmed(base, [m5(1000300, { o: 3600, h: 3600, l: 3599, c: 3599 }), m5(1000600, { o: 3599, h: 3599, l: 3597, c: 3598 })]);
+  eq(tp, { r: 1, exitAt: 1000900, issue: 'tp1' }, 'AE8 TP1 touché = +1 R');
+  const sl = cf.resolveConfirmed(base, [m5(1000300, { o: 3600, h: 3601, l: 3599, c: 3600 }), m5(1000600, { o: 3600, h: 3603, l: 3600, c: 3602.5 })]);
+  eq(sl, { r: -1, exitAt: 1000900, issue: 'stop' }, 'AE9 clôture au-delà du stop = -1 R');
+  const bougies = Array.from({ length: 6 }, (_, i) => m5(1000300 + i * 300, { o: 3600, h: 3601, l: 3599, c: 3600 }));
+  eq(cf.resolveConfirmed(base, bougies), { r: 0, exitAt: 1002100, issue: 'expire' }, 'AE10 six bougies sans issue = 0 R');
+  ok(cf.resolveConfirmed(base, []) === null, 'AE11 aucune bougie : reste en cours');
+  eq(cf.resultLabel({ r: 1 }), 'TP1 +1R', 'AE12 libellé TP1');
+  eq(cf.resultLabel({ r: -1 }), 'SL -1R', 'AE13 libellé SL');
+  eq(cf.resultLabel({ r: 0 }), 'EXPIRÉ 0R', 'AE14 libellé expiré');
+  eq(cf.resultLabel({}), 'EN COURS', 'AE15 libellé en cours');
+
+  /* --- stats R de l'historique confirmé */
+  const hist = [
+    { ...base, at: 1000300, trigger: 1000000, r: 1 },
+    { ...base, at: 1003300, trigger: 1003000, r: -1 },
+    { ...base, at: 1006300, trigger: 1006000, r: 1 },
+    { ...base, at: 1009300, trigger: 1009000, r: 0 },
+    { ...base, at: 1012300, trigger: 1012000, r: -1 },
+    { ...base, at: 1015300, trigger: 1015000 },
+    { ...base, at: 1018300, trigger: 1018000, score: 60, state: 'EN ATTENTE - SCORE 60-74' },
+  ];
+  const stats = cf.confirmedStats(hist);
+  eq(stats.count, 6, 'AE16 seuls les confirmés comptent (6 sur 7)');
+  eq([stats.resolved, stats.wins, stats.losses, stats.expired], [5, 2, 2, 1], 'AE17 résolus 5 = 2 gains, 2 pertes, 1 expiré');
+  eq(stats.totalR, 0, 'AE18 total R = 0');
+  eq(stats.expectancyR, 0, 'AE19 espérance 0,00 R par trade');
+  eq(stats.profitFactor, 1, 'AE20 profit factor 2 gains / 2 pertes = 1');
+  eq(stats.maxDrawdownR, 1, 'AE21 drawdown max 1 R sur cette serie');
+  eq(cf.confirmedStats([{ ...base, r: 1 }, { ...base, r: -1 }, { ...base, r: -1 }, { ...base, r: 1 }]).maxDrawdownR, 2, 'AE21b deux pertes de suite : drawdown 2 R');
+  eq(stats.worstLossStreak, 1, 'AE22 pire série de pertes = 1');
+  ok(stats.enough === false, 'AE23 avertissement sous 50 trades résolus');
+  eq(stats.sessions.londres.count + stats.sessions.newyork.count, 6, 'AE24 sessions Londres + New York couvrent tout');
+  const sansPerte = cf.confirmedStats([{ ...base, r: 1 }]);
+  ok(sansPerte.profitFactor === null, 'AE25 profit factor indéfini sans perte');
+  ok(cf.confirmedStats([]).expectancyR === null, 'AE26 historique vide : espérance inconnue');
+
+  /* --- calcul de lot Cent contre Standard, exemples chiffrés */
+  const cent = lotPro.proLot({ capital: 200, accountType: 'cent', riskPct: 2, entry: 3600, stop: 3598 });
+  ok(cent.valid && cent.lot === 0.02, 'AE27 cent : 200 cent = 2 $, risque 2 % = 0,04 $, stop 2 $ → 0,02 lot');
+  eq([cent.capitalReal, cent.contractSize, cent.riskRealUsd], [2, 1, 0.04], 'AE28 cent : capital réel 2 $, contrat 1 once, risque 0,04 $');
+  eq(cent.riskDisplay, '4 cent (0,04 $)', 'AE29 cent : risque affiché en cent et en dollars');
+  eq(cent.realRiskPct, 2, 'AE30 cent : risque réel 2 %');
+  const standard = lotPro.proLot({ capital: 1000, accountType: 'standard', riskPct: 2, entry: 3600, stop: 3598 });
+  ok(standard.lot === 0.1, 'AE31 standard : 1 000 $, risque 20 $, contrat 100 onces → 0,10 lot');
+  eq([standard.contractSize, standard.riskRealUsd], [100, 20], 'AE32 standard : contrat 100 onces, risque 20 $');
+  const minimum = lotPro.proLot({ capital: 200, accountType: 'cent', riskPct: 1, entry: 3600, stop: 3595 });
+  ok(minimum.minimum === true && minimum.lot === 0.01, 'AE33 lot sous 0,01 ramené au minimum');
+  ok(minimum.realRiskPct > 1 && /LOT MINIMUM 0,01 = RISQUE RÉEL/.test(minimum.warnText), 'AE34 alerte lot minimum : risque réel affiché, jamais arrondi en silence');
+  ok(lotPro.proLot({ capital: 0, riskPct: 2, entry: 3600, stop: 3598 }).valid === false, 'AE35 capital nul : calcul invalide');
+  ok(lotPro.proLot({ capital: 200, riskPct: 2, entry: null, stop: 3598 }).valid === false, 'AE36 sans entrée : calcul invalide');
+  eq(lotPro.stepDownLots(0.0199), 0.01, 'AE37 lot arrondi vers le bas');
+
+  /* --- checklist d'exécution */
+  const vide = cf.checklistState({});
+  ok(vide.ready === false && vide.label === 'NE PAS ENTRER' && vide.total === 6, 'AE38 checklist vide = NE PAS ENTRER');
+  const partiel = cf.checklistState({ session: true, spread: true, news: true, slTp: true, risque: true });
+  ok(partiel.ready === false && partiel.done === 5 && partiel.missing.length === 1, 'AE39 checklist incomplète = NE PAS ENTRER');
+  const plein = cf.checklistState({ session: true, spread: true, news: true, slTp: true, risque: true, revenge: true });
+  ok(plein.ready === true && plein.label === 'PLAN PRÊT', 'AE40 checklist complète = PLAN PRÊT');
+
+  /* --- limites jour et semaine */
+  const jour = cf.proLimits({ dayR: -2, weekR: -3 });
+  eq([jour.veto, jour.text.includes('LIMITE JOUR')], ['LIMITE_JOUR', true], 'AE41 -2 R sur la journée : veto LIMITE JOUR');
+  const semaine = cf.proLimits({ dayR: -1, weekR: -5 });
+  eq([semaine.veto, semaine.text.includes('LIMITE SEMAINE')], ['LIMITE_SEMAINE', true], 'AE42 -5 R sur la semaine : veto LIMITE SEMAINE');
+  ok(cf.proLimits({ dayR: -1.5, weekR: -4.5 }).veto === null, 'AE43 sous les limites : aucun veto');
+  ok(cf.proLimits({ dayR: -2, weekR: -5 }).veto === 'LIMITE_JOUR', 'AE44 les deux atteintes : le jour prime');
+  ok(cf.proLimits({ dayR: -9, weekR: -9, dayLimit: -10, weekLimit: -20 }).veto === null, 'AE45 limites réglables');
+
+  const lundi = cfg.nyDayKey(1000000);
+  const periode = cf.rByPeriod(hist, 1000300);
+  ok(typeof periode.dayR === 'number' && typeof periode.weekR === 'number', 'AE46 R du jour et de la semaine calculés');
+  ok(cf.weekKey(1000000).length === 10 && cf.weekKey(1000000) <= lundi, 'AE47 clé de semaine stable et antérieure au jour');
+
+  /* --- export CSV de l'historique confirmé */
+  const csv = cf.confirmedCsv(hist);
+  const lignes = csv.split('\n');
+  eq(lignes[0], 'date;sens;score;entree;sl;tp1;tp2;resultat_R', 'AE48 entête CSV');
+  eq(lignes.length, 7, 'AE49 CSV : une ligne par confirmé');
+  ok(lignes[1].includes(';SELL;82;3600;3602;3598;3596;'), 'AE50 CSV : colonnes sens, score et niveaux');
+  ok(csv.includes(';en cours'), 'AE51 CSV : signal encore ouvert marqué en cours');
+
+  /* --- signal push repris à la réouverture */
+  const pousse = cf.fromPushSignal({ direction: 'BUY', score: 80, entry: 3590, stop: 3588, tp1: 3592, tp2: 3594, at: 1000300, zones: { support: 3589, resistance: 3595 } }, 1000400);
+  ok(pousse && pousse.engine === 'TREND_PULLBACK' && pousse.source === 'push' && pousse.state === 'SIGNAL', 'AE52 push converti en confirmé local');
+  ok(cf.addConfirmed([], pousse).added === true, 'AE53 push ajouté à l\'historique');
+  ok(cf.addConfirmed([pousse], cf.fromPushSignal({ ...pousse, at: 1000400 })) .added === false, 'AE54 push identique non dupliqué à la réouverture');
+  ok(cf.fromPushSignal({ direction: 'BUY', score: 60, entry: 1, stop: 2, tp1: 3 }, 1000) === null, 'AE55 push sous le seuil ignoré');
+  ok(cf.fromPushSignal({ title: 'test' }, 1000) === null, 'AE56 push sans niveaux ignoré');
+
+  /* --- carte signal : calculateur de lot, checklist, limites */
+  const fauxState = { settings: { capital: 200, accountType: 'cent', riskPro: 2, limitDayR: -2, limitWeekR: -5 }, checks: {}, journal: [], tp: null };
+  const lotProHtml = new Function(
+    'state', 'row', 'nf', 'proLot',
+    `${extractFunction(appSrc, 'lotProHtml')}\n return lotProHtml;`,
+  )(fauxState, (l, v, c = '') => `${l}=${v}|${c}`, (v, d = 2) => (v == null ? '—' : Number(v).toFixed(d).replace('.', ',')), lotPro.proLot);
+
+  ok(lotProHtml({ plan: { entry: 3600, stopLoss: 3598 } }).includes('CALCULATEUR DE LOT PRO'), 'AE57 carte : bloc lot pro present');
+  ok(lotProHtml({ plan: { entry: 3600, stopLoss: 3598 } }).includes('Lot calculé=0,02'), 'AE58 carte : lot calcule affiche');
+  const lotMin = lotProHtml({ plan: { entry: 3600, stopLoss: 3595 } });
+  ok(lotMin.includes('LOT MINIMUM 0,01 = RISQUE RÉEL'), 'AE59 carte : alerte lot minimum visible');
+  ok(lotProHtml({ plan: null }) === '', 'AE60 carte : sans plan, aucun bloc lot');
+  ok(lotProHtml({ plan: { entry: 3600 } }) === '', 'AE61 carte : sans stop, aucun bloc lot');
+
+  const checklistProHtml = new Function(
+    'state', 'row', 'confirmedKey', 'checklistState', 'CHECKLIST_ITEMS', 'LIMIT_TAGS',
+    `${extractFunction(appSrc, 'checklistProHtml')}\n return checklistProHtml;`,
+  )(fauxState, (l, v, c = '') => `${l}=${v}`, cf.confirmedKey, cf.checklistState, cf.CHECKLIST_ITEMS, cf.LIMIT_TAGS);
+
+  const carteVide = checklistProHtml({ direction: 'SELL', trigger: 1000000, entry: 3600 });
+  ok(carteVide.includes("CHECKLIST D'EXÉCUTION") && carteVide.includes('NE PAS ENTRER'), 'AE62 carte : checklist vide = NE PAS ENTRER');
+  fauxState.checks[cf.confirmedKey({ direction: 'SELL', trigger: 1000000, entry: 3600 })] = {
+    session: true, spread: true, news: true, slTp: true, risque: true, revenge: true,
+  };
+  ok(checklistProHtml({ direction: 'SELL', trigger: 1000000, entry: 3600 }).includes('PLAN PRÊT'), 'AE63 carte : tout coche = PLAN PRÊT');
+  fauxState.checks = {};
+
+  const codeLimites = [
+    extractFunction(appSrc, 'limitePro'),
+    extractFunction(appSrc, 'limitesHtml'),
+    'return limitesHtml;',
+  ].join('\n');
+  const limitesHtml = new Function(
+    'state', 'row', 'nf', 'proLimits', 'rByPeriod', 'now', 'PRO_LIMITS', 'LIMIT_TAGS', codeLimites,
+  )(fauxState, (l, v, c = '') => `${l}=${v}|${c}`, (v, d = 2) => (v == null ? '—' : Number(v).toFixed(d).replace('.', ',')), cf.proLimits, cf.rByPeriod, () => 1000300, cf.PRO_LIMITS, cf.LIMIT_TAGS);
+
+  ok(limitesHtml(null).includes('SOUS LES LIMITES'), 'AE64 carte : limites sous les plafonds');
+  const veto = { veto: 'LIMITE_JOUR', text: 'LIMITE JOUR — -2,00 R', dayR: -2, weekR: -2, dayLimit: -2, weekLimit: -5 };
+  ok(limitesHtml({ limitVeto: veto }).includes('VETO · LIMITE JOUR'), 'AE65 carte : veto limite jour affiche');
+
+  const signalConfirme = new Function(
+    'TP_STATES', 'CONFIRMED_MIN_SCORE',
+    `${extractFunction(appSrc, 'signalConfirme')}\n return signalConfirme;`,
+  )({ SIGNAL: 'SIGNAL', SIGNAL_FORT: 'SIGNAL FORT' }, cf.CONFIRMED_MIN_SCORE);
+
+  ok(signalConfirme({ state: 'SIGNAL', scoreTotal: 80 }) === true, 'AE66 signal confirme : 80/100 sans veto');
+  ok(signalConfirme({ state: 'SIGNAL FORT', scoreTotal: 90 }) === true, 'AE67 signal confirme : signal fort');
+  ok(signalConfirme({ state: 'SIGNAL', scoreTotal: 74 }) === false, 'AE68 score 74 : pas un confirme');
+  ok(signalConfirme({ state: 'EN ATTENTE - BLOC INSUFFISANT', scoreTotal: 90 }) === false, 'AE69 etat non valide : pas un confirme');
+  ok(signalConfirme({ state: 'SIGNAL', scoreTotal: 80, veto: 'news' }) === false, 'AE70 veto : pas un confirme');
+  ok(signalConfirme({ state: 'SIGNAL', scoreTotal: 80, limitVeto: veto }) === true, 'AE71 limite atteinte : signal toujours confirme, marque non tradable');
+
+  /* --- rendu du journal : resume, listes, stats pro */
+  const boites = {};
+  const el = (id) => (boites[id] = boites[id] || { innerHTML: '' });
+  const nfc = (v, d = 2) => (v == null ? '—' : Number(v).toFixed(d).replace('.', ','));
+  const roww = (l, v, c = '') => `<div class="row"><span>${l}</span><span class="${c}">${v}</span></div>`;
+  const stampFaux = () => '29/12 10:05';
+
+  const renderConfirmed = new Function(
+    'state', 'el', 'row', 'nf', 'stamp', 'confirmedStats', 'confirmedHistory', 'CONFIRMED_MIN_SCORE', 'nonTradableLabel',
+    `${extractFunction(appSrc, 'renderConfirmed')}\n return renderConfirmed;`,
+  )({ journal: hist }, el, roww, nfc, stampFaux, cf.confirmedStats, cf.confirmedHistory, cf.CONFIRMED_MIN_SCORE, cf.nonTradableLabel);
+
+  renderConfirmed();
+  ok(boites['confirmed-stats'].innerHTML.includes('Total en R'), 'AE72 journal : resume en haut avec total R');
+  ok(boites['confirmed-stats'].innerHTML.includes('Espérance par trade'), 'AE73 journal : esperance par trade dans le resume');
+  ok(boites['confirmed-list'].innerHTML.includes('confirmed-row sell'), 'AE74 journal : une ligne par confirme');
+  ok(boites['confirmed-list'].innerHTML.includes('TP1 +1R') && boites['confirmed-list'].innerHTML.includes('SL -1R'), 'AE75 journal : resultats TP1 et SL affiches');
+  ok(boites['confirmed-list'].innerHTML.includes('EN COURS'), 'AE76 journal : signal ouvert marque EN COURS');
+  ok(!boites['confirmed-list'].innerHTML.includes('60/100'), 'AE77 journal : le signal non confirme reste hors liste');
+
+  boites['confirmed-list'].innerHTML = '';
+  new Function(
+    'state', 'el', 'row', 'nf', 'stamp', 'confirmedStats', 'confirmedHistory', 'CONFIRMED_MIN_SCORE',
+    `${extractFunction(appSrc, 'renderConfirmed')}\n return renderConfirmed;`,
+  )({ journal: [] }, el, roww, nfc, stampFaux, cf.confirmedStats, cf.confirmedHistory, cf.CONFIRMED_MIN_SCORE)();
+  ok(boites['confirmed-list'].innerHTML.includes("Aucun signal confirmé"), 'AE78 journal : message quand aucun confirme');
+
+  const renderProStats = new Function(
+    'state', 'el', 'row', 'nf', 'confirmedStats', 'CONFIRMED_SAMPLE',
+    `${extractFunction(appSrc, 'renderProStats')}\n return renderProStats;`,
+  )({ journal: hist }, el, roww, nfc, cf.confirmedStats, cf.CONFIRMED_SAMPLE);
+
+  renderProStats();
+  const statsHtml = boites['pro-stats'].innerHTML;
+  ok(statsHtml.includes('Profit factor') && statsHtml.includes('Drawdown max'), 'AE79 stats pro : profit factor et drawdown');
+  ok(statsHtml.includes('Pire série de pertes'), 'AE80 stats pro : pire serie de pertes');
+  ok(statsHtml.includes('LONDRES') && statsHtml.includes('NEW YORK'), 'AE81 stats pro : Londres et New York separes');
+  ok(statsHtml.includes('Moins de 50 trades résolus'), 'AE82 stats pro : avertissement d echantillon');
+
+  /* --- l historique est bien en tete de l onglet Journal */
+  const posConfirmes = indexHtml.indexOf('id="confirmed-card"');
+  const posStats = indexHtml.indexOf('id="pro-stats-card"');
+  const posRejeu = indexHtml.indexOf('id="stats-run"');
+  ok(posConfirmes > 0 && posConfirmes < posStats && posStats < posRejeu, 'AE83 historique et stats pro en tete du journal');
+  ok(/id="confirmed-csv"/.test(indexHtml), 'AE84 bouton export CSV des confirmes present');
+  ok(/id="limit-day"/.test(indexHtml) && /id="limit-week"/.test(indexHtml), 'AE85 limites jour et semaine reglables');
+  ok(/js\/confirmed\.js/.test(swSrc) && /js\/lot_pro\.js/.test(swSrc), 'AE86 modules du pack pro dans le cache PWA');
+  ok(/PUSH_STASH/.test(swSrc) && /gsp-push-v1/.test(appSrc), 'AE87 signal push depose puis repris');
+  ok(stylesCss.includes('.pro-block') && stylesCss.includes('.confirmed-row'), 'AE88 styles du pack pro presents');
+  ok(!/renderScalp|scalpNotif/.test(appSrc), 'AE89 aucun retour du scalp');
+
+    /* --- limite atteinte : enregistrement, marquage, stats, checklist bloquée */
+    const limiteJour = { veto: 'LIMITE_JOUR', text: 'LIMITE JOUR — -2,00 R', dayR: -2, weekR: -2 };
+    const limiteSemaine = { veto: 'LIMITE_SEMAINE', text: 'LIMITE SEMAINE — -5,00 R', dayR: -1, weekR: -5 };
+    const marqueJour = cf.markNonTradable(base, limiteJour);
+    ok(marqueJour.nonTradable === 'LIMITE_JOUR' && marqueJour.nonTradableLabel === 'NON TRADABLE · LIMITE JOUR', 'AE90 limite jour : confirmé marqué non tradable');
+    ok(cf.markNonTradable(base, { veto: null }).nonTradable === null, 'AE91 sous les limites : aucun marquage');
+    ok(cf.nonTradableLabel(cf.markNonTradable(base, limiteSemaine)) === 'NON TRADABLE · LIMITE SEMAINE', 'AE92 limite semaine : libellé non tradable');
+    ok(cf.addConfirmed([], marqueJour).added === true, 'AE93 confirmé sous limite toujours accepté');
+    const statsLimite = cf.confirmedStats([
+      { ...base, trigger: 1000000, at: 1000300, r: 1, nonTradable: 'LIMITE_JOUR' },
+      { ...base, trigger: 1003000, at: 1003300, r: -1 },
+    ]);
+    eq(statsLimite.count, 2, 'AE94 stats : le confirmé non tradable compte');
+    eq(statsLimite.nonTradable, 1, 'AE95 stats : non tradables comptés à part');
+    eq(
+      cf.resolveConfirmed(
+        { ...base, nonTradable: 'LIMITE_JOUR' },
+        [
+          m5(1000300, { o: 3600, h: 3600, l: 3599, c: 3599 }),
+          m5(1000600, { o: 3599, h: 3599, l: 3597, c: 3597 }),
+          m5(1000900, { o: 3597, h: 3597, l: 3596, c: 3596 }),
+        ],
+      ),
+      { r: 1, exitAt: 1000900, issue: 'tp1' },
+      'AE96 non tradable : résolution R suivie normalement',
+    );
+    const tousCoches = { session: true, spread: true, news: true, slTp: true, risque: true, revenge: true };
+    eq(
+      cf.checklistState(tousCoches, { blocked: true }),
+      { done: 6, total: 6, ready: false, blocked: true, label: 'NE PAS ENTRER', missing: [] },
+      'AE97 checklist 6/6 bloquée par la limite',
+    );
+    ok(cf.checklistState(tousCoches).ready === true, 'AE98 checklist 6/6 sans limite : plan prêt');
+    fauxState.checks[cf.confirmedKey({ direction: 'SELL', trigger: 1000000, entry: 3600 })] = { ...tousCoches };
+    const htmlBloque = checklistProHtml({ direction: 'SELL', trigger: 1000000, entry: 3600, limitVeto: limiteJour });
+    ok(htmlBloque.includes('NE PAS ENTRER') && !htmlBloque.includes('PLAN PRÊT'), 'AE99 carte : checklist forcée NE PAS ENTRER sous limite');
+    ok(/data-check="[a-zA-Z]+"[^>]*disabled/.test(htmlBloque), 'AE100 carte : cases désactivées sous limite');
+    ok(htmlBloque.includes('NON TRADABLE · LIMITE JOUR'), 'AE101 carte : raison du blocage affichée');
+    fauxState.checks = {};
+
+    /* --- écriture au journal sous limite : extraite d'app.js, exercée pour de vrai */
+    const etatJournal = { journal: [], settings: { lotManuel: 0.01, capital: 200, accountType: 'cent' } };
+    const recordTrendJournal = new Function(
+      'state', 'persist', 'STORAGE', 'confirmedKey', 'isConfirmed', 'markNonTradable',
+      `${extractFunction(appSrc, 'recordTrendJournal')}\n return recordTrendJournal;`,
+    )(etatJournal, () => {}, { journal: 'gsp.journal.v2' }, cf.confirmedKey, cf.isConfirmed, cf.markNonTradable);
+    const tpFaux = {
+      direction: 'SELL', state: 'SIGNAL', scoreTotal: 82, zones: { support: 3597.5, resistance: 3603.25 },
+      plan: { entry: 3600, stopLoss: 3602, tp1: 3598, tp2: 3596 }, blocks: [{ key: 'Biais H1', points: 27, maxPoints: 30 }],
+      atrM5: 1.2, spread: 0.3,
+    };
+    recordTrendJournal(tpFaux, 1000300, limiteJour);
+    eq(etatJournal.journal.length, 1, 'AE102 limite jour : signal quand même enregistré');
+    eq(etatJournal.journal[0].nonTradable, 'LIMITE_JOUR', 'AE103 limite jour : entrée marquée non tradable');
+    recordTrendJournal(tpFaux, 1000300, limiteJour);
+    eq(etatJournal.journal.length, 1, 'AE104 doublon sous limite : un seul enregistrement');
+    recordTrendJournal(tpFaux, 1000600, limiteSemaine);
+    eq(etatJournal.journal.length, 2, 'AE105 limite semaine : signal suivant enregistré');
+    eq(etatJournal.journal[1].nonTradable, 'LIMITE_SEMAINE', 'AE106 limite semaine : marquage dédié');
+    recordTrendJournal(tpFaux, 1000900, null);
+    eq(etatJournal.journal.length, 3, 'AE107 sous les limites : enregistrement normal');
+    eq(etatJournal.journal[2].nonTradable, null, 'AE108 sous les limites : aucun marquage');
+
+    /* --- push reçu sous limite : importé puis marqué */
+    const pushLimite = cf.fromPushSignal(
+      { direction: 'BUY', score: 80, entry: 3600, stop: 3598, tp1: 3602, tp2: 3604, at: 1000000, zones: base.zones },
+      1000000,
+    );
+    const pushMarque = cf.markNonTradable(pushLimite, limiteSemaine);
+    ok(pushMarque.nonTradable === 'LIMITE_SEMAINE' && pushMarque.source === 'push', 'AE109 push sous limite importé et marqué');
+    ok(cf.addConfirmed([], pushMarque).added === true, "AE110 push marqué accepté dans l'historique");
+    ok(
+      /const marque = markNonTradable\(entree, limite\);/.test(appSrc) && /state\.journal\.push\(marque\);/.test(appSrc),
+      'AE111 app : push importé puis marqué, jamais refusé',
+    );
+    ok(
+      appSrc.includes('id="non-tradable"') && appSrc.includes('markNonTradable(entree, limite)'),
+      'AE112 carte et journal : marquage branché',
+    );
+
+    /* --- historique : la ligne non tradable est visible */
+    hist.push({ ...base, trigger: 2000000, at: 2000300, r: 1, nonTradable: 'LIMITE_JOUR' });
+    renderConfirmed();
+    ok(boites['confirmed-list'].innerHTML.includes('NON TRADABLE · LIMITE JOUR'), 'AE113 historique : ligne non tradable signalée');
+    hist.pop();
+    ok(limitesHtml({ limitVeto: limiteSemaine }).includes('NON TRADABLE · LIMITE SEMAINE'), 'AE114 carte : limite semaine en non tradable');
+  }
+
+  /* ========================== AF. compteur R du robot (v29.6.4) === */
+
+  section = 'AF. compteur R du robot';
+  {
+    const decideAf = await load('../push/decide.mjs');
+    const monitorAf = read('../push/monitor.mjs');
+    const decideSrcAf = read('../push/decide.mjs');
+    const LUNDI = 1797228000;     /* lundi 14/12/2026 01:00 New York */
+    const DIMANCHE = 1797220800;  /* dimanche 13/12/2026 23:00 New York */
+    const ferme = (status, at) => ({ engine: 'TREND_PULLBACK', status, at });
+
+    const deuxPertes = { closed: [ferme('loss', LUNDI), ferme('loss', LUNDI + 1800)], open: {}, alerted: {}, day: null };
+    const rDeux = decideAf.robotR(deuxPertes, LUNDI + 3600);
+    eq([rDeux.dayR, rDeux.weekR], [-2, -2], 'AF1 deux pertes du jour : -2 R au compteur robot');
+    const limiteDeux = decideAf.robotLimit(deuxPertes, LUNDI + 3600);
+    eq(limiteDeux.veto, 'LIMITE_JOUR_ROBOT', 'AF2 -2 R jour : limite jour du robot atteinte');
+    ok(limiteDeux.text.includes('LIMITE JOUR ROBOT'), 'AF3 journal : motif LIMITE JOUR ROBOT');
+
+    const melange = { closed: [ferme('loss', LUNDI), ferme('loss', LUNDI + 900), ferme('loss', LUNDI + 1800), ferme('win', LUNDI + 2700)] };
+    eq(decideAf.robotR(melange, LUNDI + 3600).dayR, -2, 'AF4 gains déduits : 3 pertes + 1 gain = -2 R');
+    eq(decideAf.robotLimit(melange, LUNDI + 3600).veto, 'LIMITE_JOUR_ROBOT', 'AF5 -2 R net : plus aucun push');
+
+    /* Une perte par jour, du lundi au vendredi : la journée reste sous -2 R,
+       seule la semaine atteint -5 R. */
+    const semaine = {
+      closed: [
+        ferme('loss', LUNDI),
+        ferme('loss', LUNDI + 86400),
+        ferme('loss', LUNDI + 2 * 86400),
+        ferme('loss', LUNDI + 3 * 86400),
+        ferme('loss', LUNDI + 4 * 86400),
+      ],
+    };
+    const rSemaine = decideAf.robotR(semaine, LUNDI + 4 * 86400 + 3600);
+    eq([rSemaine.dayR, rSemaine.weekR], [-1, -5], 'AF6 semaine : -5 R cumulés, -1 R sur la journée');
+    const limiteSemaineRobot = decideAf.robotLimit(semaine, LUNDI + 4 * 86400 + 3600);
+    eq(limiteSemaineRobot.veto, 'LIMITE_SEMAINE_ROBOT', 'AF7 -5 R semaine : limite semaine du robot atteinte');
+    ok(limiteSemaineRobot.text.includes('LIMITE SEMAINE ROBOT'), 'AF8 journal : motif LIMITE SEMAINE ROBOT');
+
+    const veille = { closed: [ferme('loss', DIMANCHE), ferme('loss', DIMANCHE - 600)] };
+    ok(decideAf.weekKey(DIMANCHE) !== decideAf.weekKey(LUNDI), 'AF9 semaine : dimanche 23:00 et lundi 01:00 ne sont pas la même semaine');
+    const rLundi = decideAf.robotR(veille, LUNDI);
+    eq([rLundi.dayR, rLundi.weekR], [0, 0], 'AF10 lundi 00:00 New York : compteur remis à zéro');
+    eq(decideAf.robotLimit(veille, LUNDI).veto, null, 'AF11 lundi : aucun veto hérité du dimanche');
+
+    const expire = { closed: [ferme('loss', LUNDI), ferme('loss', LUNDI + 900), ferme('timeout', LUNDI + 1800)] };
+    eq(decideAf.robotR(expire, LUNDI + 3600).dayR, -2, 'AF12 expiré compté 0 R, la limite tombe quand même à -2 R');
+
+    const etatQuota = {
+      closed: [ferme('loss', LUNDI), ferme('loss', LUNDI + 900)],
+      open: {},
+      alerted: {},
+      day: { key: '2026-12-14', tz: 'America/New_York', sent: ['K1'] },
+    };
+    const avant = JSON.stringify(etatQuota);
+    decideAf.robotLimit(etatQuota, LUNDI + 3600);
+    eq(JSON.stringify(etatQuota), avant, 'AF13 compteur R : état du robot jamais modifié par la lecture');
+    ok(decideAf.registerPush(etatQuota, 'K2', LUNDI + 3600).ok === true, 'AF14 dédup et quota 2/jour inchangés');
+    eq(decideAf.registerPush(etatQuota, 'K1', LUNDI + 3600).reason, 'DOUBLON', 'AF15 doublon toujours refusé');
+
+    ok(/robotLimit\(state, now\)/.test(monitorAf) && /Compteur R du robot/.test(monitorAf), 'AF16 monitor : compteur R branché sur les push du robot');
+    ok(/if \(limite\.veto\) \{[\s\S]{0,200}aucun push/.test(monitorAf), 'AF17 monitor : limite atteinte = aucun push');
+    ok(/Les deux compteurs sont/.test(indexHtml) && /indépendants/.test(indexHtml), 'AF18 app : les deux compteurs R expliqués');
+    ok(/ROBOT_LIMITS = \{ day: -2, week: -5 \}/.test(decideSrcAf), 'AF19 mêmes plafonds que la carte : -2 R / -5 R');
+  }
+
+  /* -------------------------------------------------------------- resultat */
 
 for (const [name, counts] of Object.entries(perSection)) {
   console.log(`  ${name.padEnd(38)} ${counts.pass} PASS / ${counts.fail} FAIL`);

@@ -19,6 +19,26 @@ import { PR_FORWARD_MAX, prForwardRecord, prForwardResolve, prForwardStamp, prFo
 import { PR_NOTIF_MODES, PR_NOTIF_TAG, createPrNotifState, nextPrNotification, prNotificationText } from './pr_notify.js';
 import { blackoutAt, formatCountdown, stampMada, upcomingEvents } from './news.js';
 import { BREAKEVEN, TRACK_HORIZON, isMarketClosed, replay, resolveTrade, summarizeTracking } from './stats.js';
+import {
+  CHECKLIST_ITEMS,
+  CONFIRMED_MIN_SCORE,
+  CONFIRMED_SAMPLE,
+  LIMIT_TAGS,
+  PRO_LIMITS,
+  markNonTradable,
+  checklistState,
+  confirmedCsv,
+  confirmedHistory,
+  confirmedKey,
+  confirmedStats,
+  fromPushSignal,
+  isConfirmed,
+  nonTradableLabel,
+  proLimits,
+  rByPeriod,
+  resolveConfirmed,
+} from './confirmed.js';
+import { proLot } from './lot_pro.js';
 import { SESSIONS, nyDayKey, nyLabel, sessionOf } from './session.js';
 import { buildAlert, shouldAlert } from './alerts.js';
 import {
@@ -50,6 +70,9 @@ const VERSION = '3.0.4 (web)';
    journalisé, notifié ni compté. Seule la lecture de son journal reste. */
 const LEGACY_ENGINE = false;
 
+/* Le service worker dépose les push reçus app fermée dans ce cache. */
+const PUSH_STASH = 'gsp-push-v1';
+
 const STORAGE = {
   settings: 'gsp.settings.v2',
   journal: 'gsp.journal.v2',
@@ -58,6 +81,7 @@ const STORAGE = {
   prNotif: 'gsp.prnotif.v1',
   prForward: 'gsp.prforward.v1',
   labo: 'gsp.labo.v1',
+  checks: 'gsp.confirmed.checks.v1',
 };
 
 const state = {
@@ -94,6 +118,7 @@ const state = {
   chartView: { offset: 0, count: 90 },
   logs: [],
   journal: [],
+  checks: {},
   tracking: [],
   lastAlertKey: null,
   lastRiskyKey: null,
@@ -120,6 +145,9 @@ const state = {
     dailyMaxLosses: 2,
     maxOpenTrades: 1,
     alertFollowUp: true,
+    riskPro: 2,
+    limitDayR: -2,
+    limitWeekR: -5,
   },
   stats: { mode: 'M15', result: null, running: false, at: null },
 };
@@ -199,6 +227,7 @@ function load() {
     state.prNotif = createPrNotifState(JSON.parse(localStorage.getItem(STORAGE.prNotif) || 'null'));
     const counters = JSON.parse(localStorage.getItem(STORAGE.counters) || 'null');
     if (counters) state.counters = { lastCandle: null, byCode: {}, scoreBuckets: {}, ...counters };
+    state.checks = JSON.parse(localStorage.getItem(STORAGE.checks) || '{}') || {};
     state.robotMutedDay = JSON.parse(localStorage.getItem('gsp.robot.muted') || 'null');
   } catch {
     /* stockage indisponible */
@@ -1198,30 +1227,11 @@ function resolveTrendJournal(nowSeconds) {
   let changed = false;
   for (const e of state.journal) {
     if (!e || e.engine !== 'TREND_PULLBACK' || e.r !== undefined) continue;
-    const apres = closed.filter((c) => c.epochSeconds > e.trigger);
-    let r = null;
-    for (let i = 0; i < apres.length; i += 1) {
-      const c = apres[i];
-      const sortie = c.epochSeconds + 300;
-      if (e.direction === 'BUY' ? c.close < e.stop : c.close > e.stop) {
-        r = -1;
-        e.exitAt = sortie;
-        break;
-      }
-      if (e.direction === 'BUY' ? c.high >= e.tp1 : c.low <= e.tp1) {
-        r = 1;
-        e.exitAt = sortie;
-        break;
-      }
-      if (i + 1 >= max) {
-        r = 0;
-        e.exitAt = sortie;
-        break;
-      }
-    }
-    if (r === null) continue;
-    e.r = r;
-    e.status = r > 0 ? 'win' : r < 0 ? 'loss' : 'expired';
+    const issue = resolveConfirmed(e, closed, max);
+    if (!issue) continue;
+    e.r = issue.r;
+    e.exitAt = issue.exitAt;
+    e.status = issue.r > 0 ? 'win' : issue.r < 0 ? 'loss' : 'expired';
     changed = true;
   }
   if (changed) persist(STORAGE.journal, state.journal);
@@ -1249,12 +1259,13 @@ function tpContext(nowSeconds) {
 }
 
 /** Journalise le signal validé, format inchangé, champ engine ajouté. */
-function recordTrendJournal(tp, nowSeconds) {
+function recordTrendJournal(tp, nowSeconds, limite = null) {
   const bougie = Math.floor(nowSeconds / 300) * 300 - 300;
   const id = `TP|${tp.direction}|${bougie}`;
-  if (state.journal.some((e) => e && e.id === id)) return;
-  state.journal.push({
+  const entree = {
     id,
+    key: confirmedKey({ direction: tp.direction, zones: tp.zones, trigger: bougie, entry: tp.plan.entry }),
+    zones: tp.zones ? { support: tp.zones.support, resistance: tp.zones.resistance } : null,
     at: nowSeconds,
     trigger: bougie,
     mode: 'CONDITIONS RÉUNIES',
@@ -1278,7 +1289,13 @@ function recordTrendJournal(tp, nowSeconds) {
     accountType: state.settings.accountType,
     alertEligible: false,
     alertRejectReason: 'moteur Trend Pullback : non validé',
-  });
+  };
+  Object.assign(entree, markNonTradable(entree, limite));
+  const deja = state.journal.some(
+    (e) => e && (e.id === id || (isConfirmed(entree) && confirmedKey(e) === entree.key)),
+  );
+  if (deja) return;
+  state.journal.push(entree);
   persist(STORAGE.journal, state.journal);
 }
 
@@ -1300,8 +1317,13 @@ function updateTrendPullback(nowSeconds) {
     newsBlackout: Boolean(ctx.blackout),
     newsText: ctx.blackout ? `${ctx.blackout.label || 'News'} à ±10 min` : '',
   });
+  const limite = limitePro();
+  if (limite.veto && (tp.state === TP_STATES.SIGNAL || tp.state === TP_STATES.SIGNAL_FORT)) {
+    tp.limitVeto = limite;
+  }
   state.tp = tp;
-  if (tp.direction && tp.plan) recordTrendJournal(tp, nowSeconds);
+  /* La limite R bloque l'exécution, jamais l'enregistrement ni les stats. */
+  if (tp.direction && tp.plan) recordTrendJournal(tp, nowSeconds, limite);
   updateLabo(nowSeconds);
   return tp;
 }
@@ -1363,6 +1385,7 @@ function tpCardHtml(tp) {
     <div class="tp-dir"><span>Direction retenue</span><strong>${bias.directionLabel || tp.directionLabel || '—'}</strong></div>
     <p class="tp-reason">${bias.reason || ''}</p>
     ${tp.veto ? `<p class="tiny bad">VETO · ${tp.veto.code} — ${tp.veto.text}</p>` : ''}
+    ${tp.limitVeto ? `<p class="tiny bad" id="non-tradable">${LIMIT_TAGS[tp.limitVeto.veto] || 'NON TRADABLE'} — enregistré, résolution suivie, exécution bloquée.</p>` : ''}
     ${!tp.veto && tp.insuffisants && tp.insuffisants.length
       ? `<p class="tiny bad">BLOC INSUFFISANT · ${tp.insuffisants.map((b) => `${b.key} ${b.points}/${b.maxPoints} (min ${b.min}, ${b.raison})`).join(' · ')}</p>`
       : ''}
@@ -1387,6 +1410,9 @@ function tpCardHtml(tp) {
       <div class="row"><span>Lot 0,01</span><span>${lot ? lot.text : '—'}</span></div>
     </div>
     ${lot && lot.warn ? `<p class="tiny bad">${lot.warnText}</p>` : ''}
+    ${lotProHtml(tp)}
+    ${signalConfirme(tp) ? checklistProHtml(tp) : ''}
+    ${limitesHtml(tp)}
     <p class="muted tiny">${tp.session.text}</p>`;
 }
 
@@ -1411,6 +1437,209 @@ function renderLabo() {
   node.innerHTML = `<div class="card-head"><h3>MODE LABO · SILENCIEUX</h3><span class="badge">${ouvert} ouvert(s)</span></div>
     <p class="muted tiny">Journalisé en R, jamais affiché comme signal à trader. Objectif : 50 signaux par module.</p>
     <div class="levels">${rows}</div>`;
+}
+
+/* ------------------------------------------------- pack pro · v29.6.4 */
+
+/** Signal confirmé : score ≥ 75, état SIGNAL, aucun veto moteur. Une limite R
+    n'enlève pas la confirmation : elle rend le signal non tradable. */
+function signalConfirme(tp) {
+  if (!tp || tp.veto) return false;
+  const confirme = tp.state === TP_STATES.SIGNAL || tp.state === TP_STATES.SIGNAL_FORT;
+  return confirme && Number(tp.scoreTotal) >= CONFIRMED_MIN_SCORE;
+}
+
+/** Limites Pro du jour et de la semaine, calculées sur les confirmés résolus. */
+function limitePro() {
+  const periode = rByPeriod(state.journal, now());
+  return proLimits({
+    dayR: periode.dayR,
+    weekR: periode.weekR,
+    dayLimit: state.settings.limitDayR ?? PRO_LIMITS.day,
+    weekLimit: state.settings.limitWeekR ?? PRO_LIMITS.week,
+  });
+}
+
+/** Calculateur de lot : part du risque, distance entrée-SL, contrat du compte. */
+function lotProHtml(tp) {
+  const plan = tp && tp.plan;
+  if (!plan || plan.entry == null || plan.stopLoss == null) return '';
+  const risque = proLot({
+    capital: state.settings.capital,
+    accountType: state.settings.accountType,
+    riskPct: state.settings.riskPro ?? 2,
+    entry: plan.entry,
+    stop: plan.stopLoss,
+  });
+  const alerte = risque.minimum
+    ? `<p class="tiny bad" id="lot-pro-alert">LOT MINIMUM 0,01 = RISQUE RÉEL ${nf(risque.realRiskPct, 1)} %</p>`
+    : `<p class="muted tiny" id="lot-pro-text">${risque.text}</p>`;
+  return `
+  <div class="pro-block" id="lot-pro">
+    <div class="card-head"><h4>CALCULATEUR DE LOT PRO</h4><span class="badge">${risque.accountType === 'cent' ? 'CENT' : 'STANDARD'}</span></div>
+    ${row('Capital réel', `${nf(risque.capitalReal, 2)} $`)}
+    ${row('Distance entrée-SL', `${nf(risque.stopUsd)} $`)}
+    ${row('Contrat', `${risque.contractSize} once / lot`)}
+    <label class="field">
+      <span>Risque par trade (%)</span>
+      <input id="risk-pro" type="text" inputmode="decimal" autocomplete="off" value="${nf(state.settings.riskPro ?? 2, 1)}" />
+    </label>
+    ${row('Lot calculé', risque.lot == null ? '—' : nf(risque.lot))}
+    ${row('Risque réel', risque.riskDisplay, risque.minimum ? 'bad' : '')}
+    ${alerte}
+    <p class="muted tiny">Calcul seulement : aucun ordre n'est envoyé. Recopie le lot dans MT5 et vérifie le stop avant d'entrer.</p>
+  </div>`;
+}
+
+/** Checklist d'exécution : elle encadre l'entrée, elle ne valide pas le signal. */
+function checklistProHtml(tp) {
+  const cle = confirmedKey(tp) || 'signal';
+  const coche = state.checks[cle] || {};
+  const bloque = Boolean(tp && tp.limitVeto);
+  const etat = checklistState(coche, { blocked: bloque });
+  const cases = CHECKLIST_ITEMS.map((item) => `
+    <label class="switch">
+      <span>${item.label}</span>
+      <input type="checkbox" data-check="${item.key}" ${coche[item.key] ? 'checked' : ''} ${bloque ? 'disabled' : ''} />
+    </label>`).join('');
+  return `
+  <div class="pro-block" id="checklist-pro">
+    <div class="card-head"><h4>CHECKLIST D'EXÉCUTION</h4><span class="badge ${etat.ready ? 'ok' : 'bad'}">${etat.label}</span></div>
+    ${cases}
+    <p class="tiny ${etat.ready ? 'ok' : 'bad'}">${etat.done}/${etat.total}${etat.ready ? ' — tout est coché, le plan est prêt.' : etat.blocked ? ` — ${LIMIT_TAGS[tp.limitVeto.veto] || 'limite atteinte'} : entrée interdite.` : ` — ${etat.missing.join(' · ')}`}</p>
+    <p class="muted tiny">La checklist ne crée ni ne valide un signal : elle encadre l'exécution.</p>
+  </div>`;
+}
+
+/** État des limites, sur la carte comme dans les réglages. */
+function limitesHtml(tp) {
+  const limite = (tp && tp.limitVeto) || limitePro();
+  return `
+  <div class="pro-block" id="limites-pro">
+    <div class="card-head"><h4>LIMITES PRO</h4><span class="badge ${limite.veto ? 'bad' : 'ok'}">${LIMIT_TAGS[limite.veto] || 'SOUS LES LIMITES'}</span></div>
+    ${row('R du jour', `${nf(limite.dayR)} / ${nf(limite.dayLimit)} R`, limite.dayR <= limite.dayLimit ? 'bad' : '')}
+    ${row('R de la semaine', `${nf(limite.weekR)} / ${nf(limite.weekLimit)} R`, limite.weekR <= limite.weekLimit ? 'bad' : '')}
+    ${limite.veto ? `<p class="tiny bad" id="limite-veto">VETO · ${limite.text} — exécution bloquée, le signal reste enregistré et suivi.</p>` : ''}
+  </div>`;
+}
+
+/** Même état des limites, en clair, dans les réglages. */
+function renderLimitesReglages() {
+  const box = el('limites-panel');
+  if (!box) return;
+  const limite = limitePro();
+  box.innerHTML = [
+    row('R du jour', `${nf(limite.dayR)} / ${nf(limite.dayLimit)} R`, limite.dayR <= limite.dayLimit ? 'bad' : ''),
+    row('R de la semaine', `${nf(limite.weekR)} / ${nf(limite.weekLimit)} R`, limite.weekR <= limite.weekLimit ? 'bad' : ''),
+    row('État', limite.veto || 'sous les limites', limite.veto ? 'bad' : 'ok'),
+  ].join('');
+}
+
+/** Historique des confirmés : résumé en haut, une ligne par signal. */
+function renderConfirmed() {
+  const resume = el('confirmed-stats');
+  const liste = el('confirmed-list');
+  if (!resume || !liste) return;
+  const stats = confirmedStats(state.journal);
+  resume.innerHTML = [
+    row('Confirmés', `${stats.count}`),
+    row('Résolus', `${stats.resolved}`),
+    row('Gains / pertes', `${stats.wins} / ${stats.losses}${stats.expired ? ` · ${stats.expired} expiré(s)` : ''}`),
+    row('Total en R', stats.resolved ? `${nf(stats.totalR)} R` : '—'),
+    row('Espérance par trade', stats.expectancyR === null ? '—' : `${nf(stats.expectancyR)} R`),
+  ].join('');
+
+  const lignes = confirmedHistory(state.journal);
+  if (!lignes.length) {
+    liste.innerHTML = `<p class="muted empty">Aucun signal confirmé pour l'instant. Un signal Trend Pullback à ${CONFIRMED_MIN_SCORE}/100 ou plus, sans veto, apparaît ici dès sa validation.</p>`;
+    return;
+  }
+  liste.innerHTML = lignes.map((e) => {
+    const ton = e.direction === 'BUY' ? 'buy' : 'sell';
+    const resultat = e.r === undefined || e.r === null ? '' : e.r > 0 ? 'ok' : e.r < 0 ? 'bad' : '';
+    return `
+    <div class="confirmed-row ${ton}">
+      <div class="card-head">
+        <strong>${e.direction}</strong>
+        <span class="muted tiny">${stamp(e.at)}</span>
+        <span class="badge">${nf(e.score, 0)}/100</span>
+      </div>
+      ${row('Entrée', nf(e.entry))}
+      ${row('SL', nf(e.stop))}
+      ${row('TP1', nf(e.tp1))}
+      ${row('TP2', nf(e.tp2))}
+      ${row('Résultat', e.resultLabel, resultat)}
+      ${nonTradableLabel(e) ? `<p class="tiny bad">${nonTradableLabel(e)}</p>` : ''}
+      ${e.source === 'push' ? '<p class="muted tiny">reçu par push</p>' : ''}
+    </div>`;
+  }).join('');
+}
+
+/** Stats Pro : espérance, profit factor, drawdown, série, par session. */
+function renderProStats() {
+  const box = el('pro-stats');
+  if (!box) return;
+  const s = confirmedStats(state.journal);
+  const session = (titre, b) => `
+    <h4>${titre}</h4>
+    ${row('Signaux', `${b.count}`)}
+    ${row('Résolus', `${b.resolved}`)}
+    ${row('Total en R', b.resolved ? `${nf(b.totalR)} R` : '—')}
+    ${row('Espérance', b.expectancyR === null ? '—' : `${nf(b.expectancyR)} R`)}`;
+  box.innerHTML = [
+    row('Espérance R par trade', s.expectancyR === null ? '—' : `${nf(s.expectancyR)} R`, s.expectancyR > 0 ? 'ok' : s.expectancyR < 0 ? 'bad' : ''),
+    row('Profit factor', s.profitFactor === null ? '—' : nf(s.profitFactor), s.profitFactor > 1 ? 'ok' : ''),
+    row('Drawdown max', `${nf(s.maxDrawdownR)} R`),
+    row('Pire série de pertes', `${s.worstLossStreak}`),
+    session('LONDRES', s.sessions.londres),
+    session('NEW YORK', s.sessions.newyork),
+    s.enough ? '' : `<p class="warn-line">Moins de ${CONFIRMED_SAMPLE} trades résolus (${s.resolved}) : ces chiffres restent indicatifs.</p>`,
+  ].join('');
+}
+
+/** Export du seul historique confirmé. */
+function exportConfirmedCsv() {
+  const lignes = confirmedHistory(state.journal);
+  if (!lignes.length) {
+    toast('Aucun confirmé à exporter.', 'warn');
+    return;
+  }
+  const csv = confirmedCsv(state.journal);
+  download(stampName('confirmes-csv'), 'text/csv;charset=utf-8', `\ufeff${csv}`, lignes.length);
+}
+
+/**
+ * Signaux reçus par push pendant que l'app était fermée : le service worker les
+ * dépose dans un cache, l'app les reprend ici à la réouverture.
+ */
+async function consumePushedSignals() {
+  if (typeof caches === 'undefined') return;
+  try {
+    const cache = await caches.open(PUSH_STASH);
+    const cles = await cache.keys();
+    if (!cles.length) return;
+    let ajoutes = 0;
+    for (const requete of cles) {
+      const reponse = await cache.match(requete);
+      const charge = reponse ? await reponse.json().catch(() => null) : null;
+      await cache.delete(requete);
+      const entree = fromPushSignal(charge && charge.signal, now());
+      if (!entree) continue;
+      const limite = limitePro();
+      const marque = markNonTradable(entree, limite);
+      if (state.journal.some((e) => e && (e.id === marque.id || confirmedKey(e) === confirmedKey(marque)))) continue;
+      state.journal.push(marque);
+      ajoutes += 1;
+      if (marque.nonTradable) log(`Push importé non tradable : ${marque.nonTradableLabel}.`);
+    }
+    if (ajoutes) {
+      persist(STORAGE.journal, state.journal);
+      toast(`${ajoutes} signal(s) push ajouté(s) à l'historique.`, 'ok');
+      render();
+    }
+  } catch (error) {
+    log(`Push en attente illisible : ${error.message}`);
+  }
 }
 
 function recompute() {
@@ -2708,6 +2937,7 @@ function render() {
   renderNews();
   checkPreAlert();
   if (state.tab === 'reglages') {
+    renderLimitesReglages();
     renderPushState();
     renderStorageState();
     renderDaily();
@@ -2718,6 +2948,8 @@ function render() {
   renderTrendPullback();
   if (state.tab === 'graphique') renderChart();
   if (state.tab === 'journal') {
+    renderConfirmed();
+    renderProStats();
     renderStats();
     renderJournalStats();
     renderCounters();
@@ -2964,6 +3196,37 @@ function wire() {
     persist(STORAGE.settings, state.settings);
   });
 
+  /* Calculateur de lot et checklist : tout se règle dans la carte signal. */
+  const carteSignal = el('tp-card');
+  if (carteSignal) {
+    carteSignal.addEventListener('change', (event) => {
+      const risque = event.target.closest('#risk-pro');
+      if (risque) {
+        const valeur = Number(String(risque.value || '').trim().replace(',', '.'));
+        if (!Number.isFinite(valeur) || valeur <= 0 || valeur > 100) {
+          toast('Risque : valeur ignorée (0 à 100 %).', 'warn');
+          risque.value = nf(state.settings.riskPro ?? 2, 1);
+          return;
+        }
+        state.settings.riskPro = valeur;
+        persist(STORAGE.settings, state.settings);
+        renderTrendPullback();
+        return;
+      }
+      const coche = event.target.closest('input[data-check]');
+      if (!coche) return;
+      const cle = confirmedKey(state.tp || {});
+      if (!cle) return;
+      const courant = { ...(state.checks[cle] || {}), [coche.dataset.check]: coche.checked };
+      state.checks[cle] = courant;
+      /* Une checklist par signal : on ne garde que les 40 dernières. */
+      const cles = Object.keys(state.checks);
+      for (const vieille of cles.slice(0, Math.max(0, cles.length - 40))) delete state.checks[vieille];
+      persist(STORAGE.checks, state.checks);
+      renderTrendPullback();
+    });
+  }
+
   el('daily-stop').addEventListener('change', (event) => {
     state.settings.dailyStop = event.target.checked;
     persist(STORAGE.settings, state.settings);
@@ -2973,6 +3236,30 @@ function wire() {
   el('alert-follow').addEventListener('change', (event) => {
     state.settings.alertFollowUp = event.target.checked;
     persist(STORAGE.settings, state.settings);
+  });
+
+  bindNumberField('limit-day', {
+    label: 'Limite jour',
+    min: -50,
+    max: -0.5,
+    current: () => state.settings.limitDayR ?? PRO_LIMITS.day,
+    apply: (value) => {
+      state.settings.limitDayR = value;
+      persist(STORAGE.settings, state.settings);
+      render();
+    },
+  });
+
+  bindNumberField('limit-week', {
+    label: 'Limite semaine',
+    min: -50,
+    max: -0.5,
+    current: () => state.settings.limitWeekR ?? PRO_LIMITS.week,
+    apply: (value) => {
+      state.settings.limitWeekR = value;
+      persist(STORAGE.settings, state.settings);
+      render();
+    },
   });
 
   bindNumberField('max-open', {
@@ -3050,6 +3337,7 @@ function wire() {
   }
 
   el('journal-csv').addEventListener('click', exportCsv);
+  if (el('confirmed-csv')) el('confirmed-csv').addEventListener('click', exportConfirmedCsv);
   el('journal-json').addEventListener('click', exportJson);
 
   el('journal-clear').addEventListener('click', () => {
@@ -3078,11 +3366,14 @@ function boot() {
   el('daily-stop').checked = state.settings.dailyStop !== false;
   el('alert-follow').checked = state.settings.alertFollowUp !== false;
   el('max-open').value = state.settings.maxOpenTrades ?? 1;
+  if (el('limit-day')) el('limit-day').value = String(state.settings.limitDayR ?? PRO_LIMITS.day);
+  if (el('limit-week')) el('limit-week').value = String(state.settings.limitWeekR ?? PRO_LIMITS.week);
   el('slippage').value = state.settings.slippageUsd ?? 0.2;
   el('voice').classList.toggle('on', state.settings.voice);
   el('version').textContent = `GoldSniperPro ${VERSION} — moteur identique à l'APK (mêmes seuils, mêmes refus).`;
   wire();
   render();
+  consumePushedSignals();
   setInterval(tickFreshness, 1000);
   document.addEventListener('pointerdown', unlockSpeech, { once: true });
   document.addEventListener('keydown', unlockSpeech, { once: true });

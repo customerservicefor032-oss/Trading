@@ -25,7 +25,7 @@
     <header class="topbar">
       <div>
         <h1>GOLD SNIPER PRO</h1>
-        <p>XAUUSD &nbsp;•&nbsp; <span id="freshness" class="freshness idle">flux inactif</span> &nbsp;•&nbsp; <span id="build">v29.6.3</span></p>
+        <p>XAUUSD &nbsp;•&nbsp; <span id="freshness" class="freshness idle">flux inactif</span> &nbsp;•&nbsp; <span id="build">v29.6.4</span></p>
       </div>
       <button id="install-btn" class="icon-btn" title="Installer l'application" aria-label="Installer l'application" hidden>⬇️</button>
       <button id="voice" class="icon-btn" title="Annonce vocale" aria-label="Annonce vocale">🔊</button>
@@ -125,6 +125,22 @@
 
       <!-- JOURNAL -->
       <section data-tab="journal" hidden>
+        <article class="card" id="confirmed-card">
+          <div class="card-head">
+            <h3>HISTORIQUE DES CONFIRMÉS</h3>
+            <button id="confirmed-csv" class="link">CSV</button>
+          </div>
+          <p class="muted tiny">Uniquement les signaux Trend Pullback confirmés : score 75/100 ou plus, aucun veto.</p>
+          <div id="confirmed-stats" class="kv"></div>
+          <div id="confirmed-list"></div>
+          <p class="muted tiny">Historique sur cet appareil. Un signal reçu par push est ajouté à la réouverture de l'app.</p>
+        </article>
+
+        <article class="card" id="pro-stats-card">
+          <div class="card-head"><h3>STATS PRO</h3></div>
+          <div id="pro-stats" class="kv"></div>
+        </article>
+
         <div class="card" hidden style="display:none">
           <div class="card-head">
             <h3>REJEU — BACKTEST SUR L'HISTORIQUE CHARGÉ</h3>
@@ -192,6 +208,20 @@
           </label>
           <div id="lot-panel" class="levels" style="margin-top:8px"></div>
         </article>
+        <article class="card">
+          <h3>LIMITES PRO</h3>
+          <p class="muted tiny">Perte maximale en R. La coupure après 2 pertes le même jour reste active en plus.</p>
+          <label class="field">
+            <span>Perte max jour (R)</span>
+            <input id="limit-day" type="text" inputmode="decimal" autocomplete="off" value="-2" />
+          </label>
+          <label class="field">
+            <span>Perte max semaine (R)</span>
+            <input id="limit-week" type="text" inputmode="decimal" autocomplete="off" value="-5" />
+          </label>
+          <div id="limites-panel" class="kv" style="margin-top:8px"></div>
+        </article>
+
         <article class="card">
           <h3>ALERTES</h3>
           <label class="switch">
@@ -269,8 +299,13 @@
           </p>
           <p class="muted tiny">
             Coupure après 2 pertes : le robot applique la sienne sur les signaux qu'il a
-            lui-même envoyés. Il ne peut pas lire le journal de ton téléphone, donc la
-            coupure calculée sur ton journal reste dans l'app.
+            lui-même envoyés. Il ne peut pas lire le journal de ton téléphone.
+          </p>
+          <p class="muted tiny">
+            Limites R : le robot tient son propre compteur, sur ses push résolus
+            (−2 R par jour, −5 R par semaine, semaine à lundi 00:00 New York). Le
+            téléphone tient le sien sur ton journal. Les deux compteurs sont
+            indépendants : ils peuvent différer et l'un peut couper avant l'autre.
           </p>
           <div id="push-state" class="kv"></div>
           <div class="row-buttons">
@@ -318,6 +353,6 @@
 
     <div id="toast" class="toast"></div>
     <script type="module" src="js/pwa.js?v=30"></script>
-    <script type="module" src="js/app.js?v=29.6.3"></script>
+    <script type="module" src="js/app.js?v=29.6.4"></script>
   </body>
 </html>

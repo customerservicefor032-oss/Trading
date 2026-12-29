@@ -69,6 +69,18 @@ import { nyDayKey } from '../GoldSniperPro_Web/js/session.js';
         `score ${tp.scoreTotal}/100`,
       tag: `gsp-tp-${tp.direction}`,
       url: './',
+      /* Même signal que la carte : l'app le verse dans l'historique des confirmés
+         à la réouverture. Sans ces champs, la notification reste seule. */
+      signal: {
+        direction: tp.direction,
+        score: tp.scoreTotal,
+        entry: plan.entry,
+        stop: plan.stopLoss,
+        tp1: plan.tp1,
+        tp2: plan.tp2,
+        at: Number(tp.at) || Math.floor(Date.now() / 1000),
+        zones: tp.zones ? { support: tp.zones.support, resistance: tp.zones.resistance } : null,
+      },
     });
   }
 
@@ -109,7 +121,61 @@ import { nyDayKey } from '../GoldSniperPro_Web/js/session.js';
     return { ok: true, reason: null, day: { ...jour, sent: [...jour.sent, key] } };
   }
 
-  /** Position suivie par le robot : mêmes niveaux que le plan affiché. */
+  /** Lundi 00:00 America/New_York : borne de la semaine du compteur R du robot. */
+export function weekKey(nowSeconds) {
+  const jour = nyDayKey(nowSeconds);
+  const minuit = Date.parse(`${jour}T00:00:00Z`) / 1000;
+  const jourSemaine = new Date(minuit * 1000).getUTCDay();
+  const recul = (jourSemaine + 6) % 7;
+  return new Date((minuit - recul * 86400) * 1000).toISOString().slice(0, 10);
+}
+
+/** Limites R du robot : les mêmes valeurs que la carte, comptées sur ses pushes. */
+export const ROBOT_LIMITS = { day: -2, week: -5 };
+
+const baremeR = (statut) => (statut === 'win' ? 1 : statut === 'loss' ? -1 : 0);
+
+/**
+ * Compteur R propre au robot : seuls ses propres push suivis comptent
+ * (state.closed), jamais le journal du téléphone. Semaine à lundi 00:00 New York.
+ */
+export function robotR(state, nowSeconds) {
+  const dayKey = nyDayKey(nowSeconds);
+  const semaine = weekKey(nowSeconds);
+  let dayR = 0;
+  let weekR = 0;
+  const closed = state && Array.isArray(state.closed) ? state.closed : [];
+  for (const trade of closed) {
+    const at = Number(trade && trade.at);
+    if (!Number.isFinite(at) || at <= 0) continue;
+    const r = baremeR(trade.status);
+    if (weekKey(at) === semaine) weekR += r;
+    if (nyDayKey(at) === dayKey) dayR += r;
+  }
+  return { dayR, weekR, dayKey, weekKey: semaine };
+}
+
+/** Limite atteinte : plus aucun push aujourd'hui / cette semaine. */
+export function robotLimit(state, nowSeconds, limits = ROBOT_LIMITS) {
+  const compteur = robotR(state, nowSeconds);
+  if (compteur.dayR <= limits.day) {
+    return {
+      ...compteur,
+      veto: 'LIMITE_JOUR_ROBOT',
+      text: `LIMITE JOUR ROBOT — ${compteur.dayR} R aujourd'hui (plafond ${limits.day} R)`,
+    };
+  }
+  if (compteur.weekR <= limits.week) {
+    return {
+      ...compteur,
+      veto: 'LIMITE_SEMAINE_ROBOT',
+      text: `LIMITE SEMAINE ROBOT — ${compteur.weekR} R cette semaine (plafond ${limits.week} R)`,
+    };
+  }
+  return { ...compteur, veto: null, text: '' };
+}
+
+/** Position suivie par le robot : mêmes niveaux que le plan affiché. */
   export function trackedTrade(tp, market) {
     const last = market.m5[market.m5.length - 1];
     return {
