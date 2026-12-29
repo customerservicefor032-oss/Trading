@@ -573,7 +573,7 @@ function stalledClient() {
 
 section = 'G. integration';
 
-ok(swSrc.includes("const CACHE = 'gsp-v59';"), 'cache gsp-v59');
+ok(swSrc.includes("const CACHE = 'gsp-v62';"), 'cache gsp-v62');
 ok(swSrc.includes("'./js/ui.js'"), 'ui.js dans les assets du SW');
 ok(swSrc.includes("'./tests/'") === false, 'les tests ne sont pas precaches');
 ok(indexHtml.includes('id="freshness"'), 'index: emplacement de l\'age');
@@ -582,8 +582,8 @@ ok(indexHtml.includes('inputmode="decimal"'), 'index: inputmode decimal');
 ok(indexHtml.includes('inputmode="numeric"'), 'index: inputmode numeric');
 ok(!/id="capital"[^>]*type="number"/.test(indexHtml), 'capital n\'est plus type=number');
 ok(!/id="slippage"[^>]*type="number"/.test(indexHtml), 'slippage n\'est plus type=number');
-ok(indexHtml.includes('js/app.js?v=29.5.24'), 'app.js versionne v29.5.24');
-    ok(indexHtml.includes('<span id="build">v29.5.24</span>'), 'bandeau de build v29.5.24');
+ok(indexHtml.includes('js/app.js?v=29.6.1'), 'app.js versionne v29.6.1');
+    ok(indexHtml.includes('<span id="build">v29.6.1</span>'), 'bandeau de build v29.6.1');
 ok(stylesCss.includes('font-size: 16px'), 'champs a 16 px');
 ok(/min-height: 44px/.test(stylesCss), 'cibles tactiles 44 px');
 ok(stylesCss.includes('.live[hidden]'), 'badge LIVE masquable');
@@ -1704,6 +1704,365 @@ section = 'Z. forward test pullback';
   ok(appSrc.includes("prForward: 'gsp.prforward.v1'"), 'Z20 stockage dedie');
   ok(appSrc.includes('FORWARD TEST · ') && appSrc.includes('pr-forward-export'), 'Z21 carte PR : compteur et export');
   ok(!read('js/pr_forward.js').includes('evaluatePullbackRejet'), 'Z22 le journal ne touche pas aux regles du module');
+}
+
+section = 'AA. plan a la cloture (analyse manuelle)';
+{
+  const plan = await load('js/plan.js');
+  const { sizePosition } = await load('js/engine.js');
+
+  /* M15 donne support 3584 et resistance 3602.95, H1 donne un biais baissier,
+     M5 porte la bougie de decision. Aucune donnee live. */
+  const nowSec = 1700000000 - (1700000000 % 300) + 120;
+  const m5Epoch = (i, n) => nowSec - (n - i) * 300;
+  const m15Epoch = (i, n) => nowSec - (n - i) * 900;
+  const h1Epoch = (i, n) => nowSec - (n - i) * 3600;
+
+  const M15 = Array.from({ length: 40 }, (_, i) => ({ epochSeconds: m15Epoch(i, 40), open: 3592, high: 3593, low: 3591, close: 3592 }));
+  M15[20] = { ...M15[20], open: 3590, high: 3591, low: 3584, close: 3585 };
+  M15[25] = { ...M15[25], open: 3592, high: 3602.95, low: 3592.5, close: 3596 };
+
+  const H1 = Array.from({ length: 40 }, (_, i) => ({ epochSeconds: h1Epoch(i, 40), open: 3600, high: 3600.5, low: 3595, close: 3598 }));
+  H1[30] = { ...H1[30], high: 3612, low: 3599 };
+  H1[31] = { ...H1[31], high: 3600.4, low: 3590 };
+  H1[36] = { ...H1[36], high: 3606, low: 3598 };
+  H1[37] = { ...H1[37], high: 3601, low: 3582 };
+
+  const flat = (n) => Array.from({ length: n }, (_, i) => ({ epochSeconds: m5Epoch(i, n + 1), open: 3592, high: 3592.5, low: 3590.5, close: 3592 }));
+  const run = (m5, price, module, m15 = M15) => plan.evaluatePlan({ h1: H1, m15, m5, nowSec, price, module });
+
+  /* Cas A : milieu de range, bougie M5 en cours. */
+  const A = run([...flat(39), { epochSeconds: m5Epoch(39, 40), open: 3592.9, high: 3593, low: 3592, close: 3592.9 }], 3592.90, 'PR');
+  ok(/^EN ATTENTE DE CLÔTURE - \d{2}:\d{2}$/.test(A.waitLine), 'AA1 attente de cloture avec compte a rebours');
+  eq(A.label, plan.PLAN_STATES.MILIEU, 'AA2 milieu de range : pas d entree');
+  eq(A.zones.support, 3584, 'AA3 support M15 lu');
+  eq(A.zones.resistance, 3602.95, 'AA4 resistance M15 lue');
+  ok(Math.abs(A.zones.distanceSupport - 8.9) < 0.01 && Math.abs(A.zones.distanceResistance - 10.05) < 0.01, 'AA5 distances en dollars');
+  ok(A.levels === null, 'AA6 milieu : aucun BUY ni SELL');
+  eq(A.maxCandles, 6, 'AA7 expiration PR a 6 bougies M5');
+
+  /* Cas B : SELL pullback avec rejet, TP1 = 1 R. */
+  const m5B = flat(38);
+  m5B.push({ epochSeconds: m5Epoch(38, 39), open: 3596, high: 3602.9, low: 3595.5, close: 3599 });
+  const B = run(m5B, 3601, 'PR');
+  eq(B.label, plan.PLAN_STATES.SIGNAL_SELL_PR, 'AA8 SELL pullback + rejet');
+  eq(B.direction, 'SELL', 'AA9 direction SELL');
+  eq(B.levels.entry, 3599, 'AA10 entree = prix de cloture de validation');
+  ok(B.levels.stopLoss > 3602.95, 'AA11 stop au-dessus de la zone');
+  eq(B.levels.tp1R, 1, 'AA12 TP1 vaut 1,00 R');
+  ok(Math.abs(B.levels.tp1 - (3599 - B.levels.risk)) < 0.001, 'AA13 TP1 = entree - 1 R');
+  eq(B.levels.tp2, 3584, 'AA14 TP2 sur le support');
+  ok(B.levels.tp2R > 1, 'AA15 TP2 au-dela de 1 R');
+  ok(/^Annulé si clôture M5 > /.test(B.levels.invalidation), 'AA16 invalidation en texte');
+  eq(B.validatedAt, m5Epoch(38, 39) + 300, 'AA17 heure de la clôture validante');
+  eq(B.remaining, 6, 'AA18 6 bougies devant le plan PR');
+
+  /* Cas B bis : pullback sans rejet, aucune entree. */
+  const m5Bsans = flat(38);
+  m5Bsans.push({ epochSeconds: m5Epoch(38, 39), open: 3600, high: 3600.3, low: 3597, close: 3598.5 });
+  eq(run(m5Bsans, 3599, 'PR').label, plan.PLAN_STATES.PULLBACK, 'AA19 pullback sans rejet : pas de signal');
+
+  /* Cas C : BUY reprise, stop sous le pullback de reprise et non sous le swing. */
+  const m5C = flat(37);
+  m5C.push({ epochSeconds: m5Epoch(37, 39), open: 3586, high: 3591, low: 3584, close: 3586 });
+  m5C.push({ epochSeconds: m5Epoch(38, 39), open: 3588, high: 3593, low: 3588, close: 3592.90 });
+  const C = run(m5C, 3592.90, 'SCALP');
+  eq(C.label, plan.PLAN_STATES.SIGNAL_BUY_SCALP, 'AA20 BUY scalp de reprise');
+  eq(C.direction, 'BUY', 'AA21 direction BUY');
+  eq(C.level, 3591, 'AA22 niveau de reprise affiche');
+  eq(C.levels.entry, 3592.90, 'AA23 entree au prix de cloture');
+  ok(C.levels.stopLoss > 3586 && C.levels.stopLoss < 3589, 'AA24 stop pres du pullback, pas du swing 3584');
+  ok(Math.abs(C.levels.stopLoss - 3587.5) < 0.5, 'AA25 stop autour de 3587,50');
+  eq(C.levels.tp1R, 1, 'AA26 TP1 scalp vaut 1,00 R');
+  ok(Math.abs(C.levels.tp1 - 3598) < 1, 'AA27 TP1 autour de 3598');
+  ok(Math.abs(C.levels.tp2 - 3602.95) < 0.01, 'AA28 TP2 sur la resistance');
+  eq(C.maxCandles, 3, 'AA29 expiration scalp a 3 bougies M5');
+
+  /* Cas C bis : cloture sous le niveau de reprise, aucun BUY. */
+  const m5Cbis = flat(37);
+  m5Cbis.push({ epochSeconds: m5Epoch(37, 39), open: 3586, high: 3591, low: 3584, close: 3586 });
+  m5Cbis.push({ epochSeconds: m5Epoch(38, 39), open: 3588, high: 3590.5, low: 3588, close: 3589 });
+  eq(run(m5Cbis, 3589, 'SCALP').label, plan.PLAN_STATES.REPRISE, 'AA30 sous le niveau : attente de reprise');
+
+  /* Cas D : montee en cours de bougie puis cloture sous le niveau. */
+  const m5D = flat(37);
+  m5D.push({ epochSeconds: m5Epoch(37, 39), open: 3586, high: 3593, low: 3584, close: 3592 });
+  m5D.push({ epochSeconds: m5Epoch(38, 39), open: 3593, high: 3593.5, low: 3588.5, close: 3589 });
+  const D = run(m5D, 3593.4, 'SCALP');
+  ok(D.phase !== 'SIGNAL', 'AA31 faux signal : aucun BUY valide');
+  ok(D.label !== plan.PLAN_STATES.SIGNAL_BUY_SCALP, 'AA32 libelle sans BUY');
+
+  /* Cas E : lot cent et standard. */
+  const cent = sizePosition({ capital: 200, riskPercent: 10, accountType: 'cent', stopUsd: 6 });
+  eq(cent.tailleContrat, 1, 'AA33 mode cent : contrat 1 once');
+  eq(cent.lots, 0.03, 'AA34 mode cent : lot 0,03 pour 6 $ de stop');
+  const calc = plan.lotCalculation({ stopUsd: 6, contractSize: 1, capital: 200, accountType: 'cent', riskPct: 10 });
+  ok(/0,20 \$ ÷ \(6,00 \$ × 1 once\) = 0,033 lot/.test(calc.text), 'AA35 le calcul est affiche');
+  ok(plan.manualLotRisk({ lots: 0.1, stopUsd: 6, contractSize: 1, capital: 200, accountType: 'cent' }).tooBig, 'AA36 lot 0,1 : LOT TROP GROS');
+  ok(!plan.manualLotRisk({ lots: 0.03, stopUsd: 6, contractSize: 1, capital: 200, accountType: 'cent' }).tooBig, 'AA37 lot conseille : aucune alerte');
+  eq(sizePosition({ capital: 200, riskPercent: 10, accountType: 'standard', stopUsd: 6 }).tailleContrat, 100, 'AA38 standard : contrat 100 onces');
+
+  /* Cas F : la ligne M1 ne dit jamais SIGNAL hors plan valide. */
+  const appSrc = read('js/app.js');
+  const m1LineLabel = new Function('M1_WAIT_LABEL', `${extractFunction(appSrc, 'm1LineLabel')}\n return m1LineLabel;`)(
+    'M1 : conditions vues - en attente de zone / clôture',
+  );
+  const m1Milieu = m1LineLabel('✅ SIGNAL SELL', { phase: 'MILIEU' });
+  eq(m1Milieu, 'M1 : conditions vues - en attente de zone / clôture', 'AA39 milieu : libelle M1 en attente');
+  ok(!/SIGNAL/i.test(m1Milieu), 'AA40 aucun mot SIGNAL en milieu de range');
+  ok(/SIGNAL/.test(m1LineLabel('✅ SIGNAL SELL', { phase: 'SIGNAL' })), 'AA41 SIGNAL conserve si plan valide');
+  ok(!/SIGNAL/i.test(m1LineLabel('✅ SIGNAL BUY', { phase: 'PULLBACK' })), 'AA42 pullback : pas de SIGNAL');
+  ok(!/SIGNAL/i.test(m1LineLabel('✅ SIGNAL SELL', null)), 'AA43 sans plan : pas de SIGNAL');
+  ok(appSrc.includes('m1LineLabel(r.state'), 'AA44 la carte PR utilise le filtre');
+
+  /* Cas G : TP1 a 1 R au-dela de la zone opposee = pas rentable. */
+  const M15G = M15.map((c) => ({ ...c }));
+  M15G[20] = { ...M15G[20], open: 3592, high: 3593, low: 3590, close: 3592 };
+  const m5G = flat(38);
+  m5G.push({ epochSeconds: m5Epoch(38, 39), open: 3600.5, high: 3612, low: 3600.4, close: 3601 });
+  const G = run(m5G, 3601, 'PR', M15G);
+  eq(G.phase, 'PAS_RENTABLE', 'AA45 TP1 1 R au-dela de la zone : refus');
+  eq(G.label, plan.PLAN_STATES.PAS_RENTABLE, 'AA46 libelle PAS RENTABLE - TP1 < 1R');
+  ok(G.levels.tp2R < 1, 'AA47 TP2 sous 1 R');
+  ok(G.levels.tp1 < G.levels.tp2 === false || G.levels.tp2R < 1, 'AA48 TP1 plus loin que la zone');
+  ok(G.direction === 'SELL' && /PAS RENTABLE/.test(G.label), 'AA49 aucun signal valide');
+
+  /* Cas H : expiration 3 bougies scalp, 6 bougies PR. */
+  const apres = (n) => Array.from({ length: n }, (_, i) => ({ epochSeconds: m5Epoch(38, 39) + 300 + i * 300, open: 3593, high: 3593.5, low: 3592, close: 3593 }));
+  eq(plan.advancePlan(C, apres(1)).remaining, 2, 'AA50 2 bougies restantes apres 1 bougie');
+  eq(plan.advancePlan(C, apres(1)).phase, 'SIGNAL', 'AA51 scalp encore valide apres 1 bougie');
+  eq(plan.advancePlan(C, apres(2)).remaining, 1, 'AA52 1 bougie restante');
+  eq(plan.advancePlan(C, apres(3)).phase, 'EXPIRE', 'AA53 scalp expire apres 3 bougies');
+  eq(plan.advancePlan(B, apres(3)).phase, 'SIGNAL', 'AA54 PR toujours valide apres 3 bougies');
+  eq(plan.advancePlan(B, apres(6)).phase, 'EXPIRE', 'AA55 PR expire apres 6 bougies');
+  const bougieStop = [{ epochSeconds: m5Epoch(38, 39) + 300, open: 3592, high: 3592.5, low: 3585, close: 3586 }];
+  eq(plan.advancePlan(C, bougieStop).phase, 'INVALIDE', 'AA56 cloture sous le stop : invalide');
+
+  /* Branchement dans l'application, journal intact. */
+  ok(appSrc.includes("from './plan.js'"), 'AA57 app.js importe le module de plan');
+  ok(appSrc.includes('updatePlan(nowSeconds, mid);'), 'AA58 plan calcule a chaque recompute');
+  ok(appSrc.includes("planBlock('PR')") && appSrc.includes("planBlock('SCALP')"), 'AA59 deux cartes, deux plans');
+  ok(appSrc.includes('setInterval(tickPlanClock, 1000);'), 'AA60 compte a rebours rafraichi chaque seconde');
+  ok(read('index.html').includes('id="lot-manuel"'), 'AA61 champ lot manuel present');
+  ok(/placeholder="0,01"/.test(read('index.html')) && /value="0,01"/.test(read('index.html')), 'AA62 lot par defaut 0,01 propose');
+  ok(read('sw.js').includes("'./js/plan.js'"), 'AA63 plan.js dans le cache hors ligne');
+  ok(!/localStorage|buildJournalEntry|state\.journal/.test(read('js/plan.js')), 'AA64 le module de plan ne touche pas au journal');
+
+  /* Carte complete : tous les champs exiges par l'analyse manuelle. */
+  const nf2 = (value, digits = 2) => (value == null || Number.isNaN(value) ? '—' : Number(value).toFixed(digits).replace('.', ','));
+  const stampStub = (epoch) => new Date(epoch * 1000).toISOString();
+  const planBlock = new Function('state', 'nf', 'stamp', `${extractFunction(appSrc, 'planBlock')}\n return planBlock;`)(
+    { plan: { PR: B, SCALP: C }, quote: { bid: 3601, ask: 3601.2 } }, nf2, stampStub,
+  );
+  const carte = planBlock('PR');
+  for (const champ of ['Direction', 'Module', 'Entrée de référence', 'Stop Loss', 'TP1', 'TP2', 'Risque', 'Invalidation', 'Validé à la clôture', 'Support', 'Résistance', 'Prix actuel', 'Distance au support', 'Distance à la résistance', 'Expiration']) {
+    ok(carte.includes(champ), `AA65 carte SELL porte « ${champ} »`);
+  }
+  ok(carte.includes('1,00 R'), 'AA66 TP1 affiche 1,00 R');
+  ok(carte.includes('6 bougies M5'), 'AA67 bougies restantes affichees');
+  ok(carte.includes('CONDITIONS RÉUNIES · NON VALIDÉ'), 'AA68 etiquette non valide conservee');
+  ok(!carte.includes('CONFIRMÉ'), 'AA69 jamais ecrit CONFIRME');
+  ok(carte.includes('plan-wait-PR') && carte.includes('EN ATTENTE DE CLÔTURE'), 'AA70 compte a rebours present');
+  ok(planBlock('SCALP').includes('3 bougies M5'), 'AA71 expiration scalp sur sa carte');
+}
+
+section = 'AB. moteur unique trend pullback (checklist)';
+{
+  const tp = await load('js/trend_pullback.js');
+  const src = read('js/app.js');
+
+  /* Mercredi 12 juin 2024, 13:30 UTC = 09:30 à New York, 14:30 à Londres. */
+  const SESSION = Date.UTC(2024, 5, 12, 13, 30, 0) / 1000;
+  const nowSec = SESSION + 120;
+
+  const serie = (n, tf, fin, prixFin, pas) => Array.from({ length: n }, (_, i) => {
+    const k = n - 1 - i;
+    const c = prixFin - k * pas;
+    return { epochSeconds: fin - k * tf, open: c - pas * 0.4, high: c + Math.abs(pas) * 0.8, low: c - Math.abs(pas) * 0.8, close: c };
+  });
+  const jambe = (pts, n, tf, fin) => {
+    const out = [];
+    let epoch = fin - (pts.length - 1) * n * tf;
+    for (let i = 0; i < pts.length - 1; i++) {
+      for (let j = 0; j < n; j++) {
+        const c = pts[i] + ((pts[i + 1] - pts[i]) * j) / n;
+        out.push({ epochSeconds: epoch, open: c, high: c + 0.6, low: c - 0.6, close: c });
+        epoch += tf;
+      }
+    }
+    return out;
+  };
+
+  /** Jeu de bougies complet, calé sur l'instant demandé. */
+  const construire = (ns, o = {}) => {
+    const slot = Math.floor(ns / 300) * 300;
+    const h4 = o.h4 || serie(220, 14400, slot - 300, 3600, -0.9);
+    const h1 = o.h1 || jambe([3700, 3660, 3680, 3620, 3650, 3600], 14, 3600, slot - 300);
+    const m15 = o.m15 || (() => {
+      const base = Array.from({ length: 40 }, (_, i) => ({ epochSeconds: slot - (40 - i) * 900, open: 3592, high: 3593, low: 3591, close: 3592 }));
+      base[20] = { ...base[20], open: 3590, high: 3591, low: 3584, close: 3585 };
+      base[25] = { ...base[25], open: 3592, high: 3602.95, low: 3592.5, close: 3596 };
+      return base;
+    })();
+    const dernieres = o.dernieres || [];
+    const n = o.plate ?? 38;
+    const m5 = Array.from({ length: n }, (_, i) => ({
+      epochSeconds: slot - 300 * (dernieres.length + n - i),
+      open: 3592, high: 3592.5, low: 3590.5, close: 3592,
+    }));
+    dernieres.forEach((c, i) => m5.push({ ...c, epochSeconds: slot - 300 * (dernieres.length - i) }));
+    return { h4, h1, m15, m5 };
+  };
+  const run = (ns, o = {}) => tp.evaluateTrendPullback({
+    ...construire(ns, o), nowSec: ns,
+    price: o.price ?? 3602, spread: o.spread ?? 0.3,
+    settings: { capital: 200, accountType: 'cent', ...(o.settings || {}) },
+    ...(o.extra || {}),
+  });
+
+  /* ---------------------------------------------------------- 1. ancien moteur */
+  ok(/const LEGACY_ENGINE = false;/.test(src), 'AB1 ancien moteur arrêté par un interrupteur à false');
+  const recompute = extractFunction(src, 'recompute');
+  const garde = /if \(LEGACY_ENGINE\) \{[\s\S]*?\n  \}/g;
+  const blocGarde = (recompute.match(garde) || []).join('\n');
+  ok(blocGarde.includes('handlePullbackRejet'), 'AB2 journal du module PR neutralisé');
+  ok(blocGarde.includes('publishPrNotification'), 'AB3 notifications PR neutralisées');
+  ok(blocGarde.includes('prForwardTrack'), 'AB4 forward test neutralisé');
+  ok(/if \(LEGACY_ENGINE\) alertOn\(snapshot\);/.test(recompute), 'AB5 alertes et journal du moteur principal neutralisés');
+  ok(!/\n  handlePullbackRejet\(/.test(recompute), 'AB6 aucun appel PR hors garde');
+  ok(!/\n    alertOn\(snapshot\);/.test(recompute), 'AB7 aucun appel d alerte hors garde');
+  ok(src.includes('function trendDailyLoss') && src.includes('perte: trendDailyLoss(nowSeconds)'), 'AB8 perte du jour comptée sur le moteur unique seulement');
+  ok(!/perte: dailyBlocked\(\)/.test(src), 'AB9 ancienne perte journalière plus utilisée');
+  const enregistre = extractFunction(src, 'recordTrendJournal');
+  ok(/if \(state\.journal\.some\(\(e\) => e && e\.id === id\)\) return;/.test(enregistre), 'AB10 journalisation idempotente');
+  ok(/if \(tp\.direction && tp\.plan\) recordTrendJournal\(tp, nowSeconds\);/.test(src), 'AB11 journal écrit seulement sur signal validé');
+  ok(!/notifySignal|notifyPr|sendNotification/.test(enregistre), 'AB12 aucune notification dans le journal du moteur unique');
+  ok(/function notifyOutcome\(trade\) \{\n  if \(!LEGACY_ENGINE\) return;/.test(src), 'AB12a suivi des anciens trades neutralisé');
+  for (const nom of ['tpCardHtml', 'updateTrendPullback', 'renderTrendPullback']) {
+    ok(!/showNotification|notifyOutcome|beep\(|announce\(/.test(extractFunction(src, nom)), `AB12b ${nom} sans notification`);
+  }
+  /* Ancien moteur en condition de signal + nouveau moteur sans signal. */
+  const ancienSignal = await load('js/engine.js');
+  const verdict = ancienSignal.evaluate({ ...fixtureArgs, settings: { ...ancienSignal.DEFAULT_SETTINGS, sessionMode: 'ALL' } });
+  eq(verdict.type, 'signal', 'AB13 ancien moteur en condition de signal (fixture de reference)');
+  eq(verdict.signal.direction, 'BUY', 'AB13b ancien moteur : BUY sur la fixture de reference');
+  const sansSignal = run(nowSec, { dernieres: [{ open: 3592.9, high: 3593, low: 3592, close: 3592.9 }], price: 3592.9 });
+  eq(sansSignal.direction, null, 'AB14 nouveau moteur sans signal');
+  eq(sansSignal.veto.code, tp.TP_VETO.MILIEU, 'AB15 milieu de range : veto');
+
+  /* ------------------------------------------------- 2. minimums par bloc */
+  const B = run(nowSec, { dernieres: [{ open: 3596, high: 3603.2, low: 3595.5, close: 3599 }], price: 3601 });
+  eq(tp.TP_MINIMUMS, { 'Biais H1': 20, 'Zone M15': 15, 'Rejet M5': 15, Contexte: 12 }, 'AB16a minimums 20/15/15/12');
+  eq(B.blocks.map((b) => b.points), [30, 20, 10, 20], 'AB16 B : 30+20+10+20 = 80');
+  eq(B.scoreTotal, 80, 'AB17 B : total 80');
+  eq(B.state, tp.TP_STATES.BLOC_INSUFFISANT, 'AB18 B : EN ATTENTE - BLOC INSUFFISANT');
+  eq(B.direction, null, 'AB19 B : aucun signal');
+  ok(B.insuffisants.some((b) => b.key === 'Rejet M5'), 'AB20 B : rejet insuffisant détecté');
+  ok(/Rejet M5 10\/25 \(min 15\)/.test(B.label), 'AB21 B : libellé nomme le bloc fautif');
+  const B2 = run(nowSec, { dernieres: [{ open: 3601.6, high: 3603.2, low: 3601.3, close: 3601.4 }], price: 3602 });
+  eq(B2.blocks[2].points >= 15, true, 'AB22 B2 : rejet >= 15/25');
+  eq(B2.direction, 'SELL', 'AB23 B2 : SELL validé');
+  ok(/CONDITIONS RÉUNIES · NON VALIDÉ/.test(B2.label), 'AB24 B2 : libellé CONDITIONS RÉUNIES · NON VALIDÉ');
+  eq(B2.insuffisants.length, 0, 'AB25 B2 : aucun bloc insuffisant');
+
+  /* ------------------------------------------------------------ 3. TP2 */
+  eq(B.plan.entry, 3599, 'AB26 B : entrée 3599');
+  ok(Math.abs(B.plan.stopLoss - 3604) < 0.01, 'AB27 B : SL 3604');
+  ok(Math.abs(B.plan.tp1 - 3594) < 0.01, 'AB28 B : TP1 3594 = 1 R');
+  ok(Math.abs(B.plan.tp2 - 3589) < 0.01, 'AB29 B : TP2 3589 = 2 R');
+  eq(B.plan.tp2R, 2, 'AB30 B : TP2 affiché 2 R');
+  ok(B.plan.extensionZone && Math.abs(B.plan.extensionZone.price - 3584) < 0.01, 'AB31 B : extension de zone 3584');
+  ok(Math.abs(B.plan.extensionZone.r - 3) < 0.01, 'AB32 B : extension affichée 3 R');
+  const m15Proche = (() => {
+    const base = Array.from({ length: 40 }, (_, i) => ({ epochSeconds: nowSec - (40 - i) * 900, open: 3600, high: 3601, low: 3599, close: 3600 }));
+    base[20] = { ...base[20], open: 3598, high: 3599, low: 3596, close: 3598 };
+    base[25] = { ...base[25], open: 3600, high: 3602.95, low: 3600.2, close: 3601 };
+    return base;
+  })();
+  const zoneProche = run(nowSec, { m15: m15Proche, dernieres: [{ open: 3602.9, high: 3606, low: 3602.8, close: 3602.85 }], price: 3603 });
+  ok(zoneProche.plan, 'AB33 zone proche : plan calculé');
+  ok(!zoneProche.plan.extensionZone, 'AB34 zone proche : aucune extension');
+  ok(Math.abs(zoneProche.plan.tp2 - zoneProche.plan.zoneOpposee) < 0.01, 'AB35 zone proche : TP2 = zone opposée');
+  ok(zoneProche.plan.tp2R > 1 && zoneProche.plan.tp2R < 2, 'AB36 zone proche : R réel entre 1 et 2');
+  const trop = run(nowSec, {
+    m15: m15Proche,
+    dernieres: [{ open: 3602.4, high: 3612, low: 3602.3, close: 3602.5 }], price: 3602.6,
+  });
+  eq(trop.veto.code, tp.TP_VETO.RENTABLE, 'AB37 zone sous 1 R : veto PAS RENTABLE');
+
+  /* ---------------------------------------------------------- 4. sessions */
+  const hiver15 = Date.UTC(2024, 0, 17, 12, 0, 0) / 1000;   /* 15:00 Mada */
+  const hiver18 = Date.UTC(2024, 0, 17, 15, 0, 0) / 1000;   /* 18:00 Mada */
+  const ete15 = Date.UTC(2024, 5, 12, 12, 0, 0) / 1000;     /* 15:00 Mada */
+  const ete18 = Date.UTC(2024, 5, 12, 15, 0, 0) / 1000;     /* 18:00 Mada */
+  eq(tp.sessionInfo(hiver15).active, false, 'AB38 15 h Mada hiver : hors fenêtre');
+  eq(tp.sessionInfo(hiver18).active, true, 'AB39 18 h Mada hiver : fenêtre ouverte');
+  eq(tp.sessionInfo(ete15).active, false, 'AB40 15 h Mada été : hors fenêtre');
+  eq(tp.sessionInfo(ete18).active, true, 'AB41 18 h Mada été : fenêtre ouverte');
+  ok(tp.sessionInfo(hiver18).text !== tp.sessionInfo(ete18).text, 'AB42 DST : heures Mada différentes hiver/été');
+  ok(/Mada/.test(tp.sessionInfo(ete18).text), 'AB43 fenêtres affichées en heure de Madagascar');
+  const vetoI = run(hiver15, { dernieres: [{ open: 3601.6, high: 3603.2, low: 3601.3, close: 3601.4 }] });
+  eq(vetoI.veto.code, tp.TP_VETO.SESSION, 'AB44 15 h Mada hiver : veto SESSION');
+  const okI = run(hiver18, { dernieres: [{ open: 3601.6, high: 3603.2, low: 3601.3, close: 3601.4 }] });
+  ok(!okI.vetoes.some((v) => v.code === tp.TP_VETO.SESSION), 'AB45 18 h Mada hiver : pas de veto session');
+  ok(okI.direction === 'SELL', 'AB46 18 h Mada hiver : signal autorisé');
+
+  /* ------------------------------------------------------------ E. bandes */
+  eq(tp.scoreState(70), 'EN ATTENTE', 'AB47 score 70 : EN ATTENTE');
+  eq(tp.scoreState(80), 'SIGNAL', 'AB48 score 80 : SIGNAL');
+  eq(tp.scoreState(88), 'SIGNAL FORT', 'AB49 score 88 : SIGNAL FORT');
+  eq(tp.scoreState(59), 'PAS DE SIGNAL', 'AB50 score 59 : PAS DE SIGNAL');
+  const seuilHaut = run(nowSec, {
+    dernieres: [{ open: 3601.6, high: 3603.2, low: 3601.3, close: 3601.4 }], price: 3602,
+    settings: { tp: { signalScore: 95 } },
+  });
+  eq(seuilHaut.scoreKey, 'SIGNAL FORT', 'AB51 score 85 : SIGNAL FORT');
+  eq(seuilHaut.state, tp.TP_STATES.EN_ATTENTE_SCORE, 'AB52 sous le seuil : EN ATTENTE');
+
+  /* ------------------------------------------------------------ F à J */
+  const m5C = [{ open: 3586, high: 3593, low: 3584, close: 3592.9 }];
+  const C = run(nowSec, { dernieres: m5C, price: 3592.9 });
+  eq(C.direction, null, 'AB53 rebond support avec biais baissier : aucun BUY');
+  const D = run(nowSec, { dernieres: [{ open: 3593, high: 3593.5, low: 3588.5, close: 3589 }], price: 3593.4 });
+  eq(D.direction, null, 'AB54 montée en cours puis clôture inverse : aucun signal');
+  ok(!/CONFIRMÉ/.test(extractFunction(src, 'tpCardHtml')), 'AB55 jamais CONFIRMÉ dans la carte');
+  eq(tp.TP_DEFAULTS.lotDefaut, 0.01, 'AB56 lot par défaut 0,01');
+  const lot1 = tp.lotRisk({ lots: 0.01, stopUsd: 5, capital: 200, accountType: 'cent' });
+  eq(lot1.riskReal * 100, 5, 'AB57 lot 0,01 + SL 5 $ : 5 cent');
+  eq(Math.round(lot1.riskPct * 10) / 10, 2.5, 'AB58 soit 2,5 %');
+  ok(tp.lotRisk({ lots: 0.1, stopUsd: 5, capital: 200, accountType: 'cent' }).warn, 'AB59 lot 0,1 : alerte rouge');
+  eq(run(nowSec, { dernieres: [{ open: 3601.6, high: 3603.2, low: 3601.3, close: 3601.4 }], extra: { signalsToday: 2 } }).veto.code,
+    tp.TP_VETO.QUOTA, 'AB60 2 signaux du jour : 3e bloqué');
+  eq(run(nowSec, { dernieres: [{ open: 3601.6, high: 3603.2, low: 3601.3, close: 3601.4 }], extra: { dailyLossReached: true } }).veto.code,
+    tp.TP_VETO.PERTE, 'AB61 perte journalière : veto');
+  const ancien = [
+    { id: 'BUY|1700000000', at: 1700000000, direction: 'BUY', score: 52, entry: 3590, stop: 3588, tp1: 3592, state: 'SIGNAL' },
+    { id: 'SELL|1699990000', at: 1699990000, direction: 'SELL', score: 61, entry: 3600, stop: 3603, tp1: 3597, lot: 0.05, custom: 'conserve' },
+  ];
+  const charge = tp.normalizeJournal(ancien);
+  eq(charge.length, 2, 'AB62 journal ancien : aucune entrée perdue');
+  eq(charge.map((e) => e.id), ancien.map((e) => e.id), 'AB63 identifiants conservés');
+  eq(charge[1].custom, 'conserve', 'AB64 champs inconnus conservés');
+  eq(charge.map((e) => e.engine), ['HISTORIQUE', 'HISTORIQUE'], 'AB65 champ engine ajouté par défaut');
+  eq(tp.normalizeJournal(null), [], 'AB66 journal absent : tableau vide');
+  const stats = tp.laboStats([{ module: 'A', r: 1 }, { module: 'A', r: -1 }, { module: 'A', r: 1 }, { module: 'B', r: 1 }]);
+  eq(stats.A.count, 3, 'AB67 labo A : 3 signaux');
+  eq(Math.round(stats.A.winRate), 67, 'AB68 labo A : win rate TP1');
+  ok(Math.abs(stats.A.expectancyR - 1 / 3) < 1e-9, 'AB69 labo A : expectancy R');
+  eq(stats.A.profitFactor, 2, 'AB70 labo A : profit factor');
+  eq(stats.A.drawdownR, 1, 'AB71 labo A : drawdown R');
+  eq(tp.laboResolve({ direction: 'BUY', entry: 100, stop: 99, at: 0 }, [{ epochSeconds: 300, open: 100, high: 101, low: 99.5, close: 100.5 }]).r,
+    1, 'AB72 labo : résultat +1 R');
+
+  /* ---------------------------------------------------------- interface */
+  const html = read('index.html');
+  ok(html.includes('id="tp-card"') && html.includes('id="tp-card-signaux"'), 'AB73 carte unique présente');
+  ok(/id="decision" hidden/.test(html) && /id="signals" hidden/.test(html), 'AB74 anciennes cartes cachées');
+  ok(/id="scalp" hidden/.test(html) && /data-go="scalp" hidden/.test(html), 'AB75 module et onglet scalp cachés');
+  ok(src.includes('Extension zone'), 'AB76 extension de zone affichée');
+  ok(src.includes('BLOC INSUFFISANT'), 'AB77 bloc fautif affiché sur la carte');
+  ok(read('sw.js').includes('gsp-v62'), 'AB78 cache gsp-v62');
+  ok(html.includes('v29.6.1'), 'AB79 build v29.6.1');
 }
 
 /* -------------------------------------------------------------- resultat */

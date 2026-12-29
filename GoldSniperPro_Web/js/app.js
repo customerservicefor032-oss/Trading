@@ -15,6 +15,8 @@ import {
 } from './engine.js';
 import { ARBITRATION, CONFLIT_TEXTE, REGIMES, arbitrate, regimeFor } from './regime_arbiter.js';
 import { PR_STATES, evaluatePullbackRejet, prAlertKey } from './pullback_rejet.js';
+import { PLAN_STATES, advancePlan, closeClock, evaluatePlan, lotCalculation, manualLotRisk } from './plan.js';
+import { TP_DEFAULTS, TP_LABEL, TP_STATES, evaluateTrendPullback, laboModuleSignal, laboResolve, laboStats, lotRisk, normalizeJournal } from './trend_pullback.js';
 import { PR_FORWARD_MAX, prForwardRecord, prForwardResolve, prForwardStamp, prForwardText } from './pr_forward.js';
 import { PR_NOTIF_MODES, PR_NOTIF_TAG, createPrNotifState, nextPrNotification, prNotificationText } from './pr_notify.js';
 import { RANGE_STATES, evaluateRangeRejet } from './range_rejet.js';
@@ -50,6 +52,10 @@ import {
 } from './analysis.js';
 
 const VERSION = '3.0.4 (web)';
+/* Moteur unique : l'ancien moteur est arrêté. Aucun de ses signaux n'est écrit,
+   journalisé, notifié ni compté. Seule la lecture de son journal reste. */
+const LEGACY_ENGINE = false;
+
 const STORAGE = {
   settings: 'gsp.settings.v2',
   journal: 'gsp.journal.v2',
@@ -58,6 +64,7 @@ const STORAGE = {
   prNotif: 'gsp.prnotif.v1',
   scalpNotif: 'gsp.scalpnotif.v1',
   prForward: 'gsp.prforward.v1',
+  labo: 'gsp.labo.v1',
 };
 
 const state = {
@@ -86,6 +93,11 @@ const state = {
   symbols: [],
   decision: null,
   analysis: {},
+  plan: {},
+  planMemo: {},
+  tp: null,
+  labo: [],
+  tpMemo: null,
   mode: 'M15_SCALPING',
   chartTf: 300,
   chartView: { offset: 0, count: 90 },
@@ -111,6 +123,8 @@ const state = {
     minScore: 0,
     newsWindow: 30,
     slippageUsd: 0.2,
+    lotManuel: 0.01,
+    spreadMax: 0.8,
     dailyStop: true,
     dailyMaxLosses: 2,
     maxOpenTrades: 1,
@@ -189,7 +203,9 @@ function load() {
     if (!state.settings.prNotifMode) state.settings.prNotifMode = PR_NOTIF_MODES.ALL;
     if (!state.settings.scalpNotifMode) state.settings.scalpNotifMode = SCALP_MODES.ALL;
   if (typeof state.settings.rangeNotif !== 'boolean') state.settings.rangeNotif = false;
-    state.journal = JSON.parse(localStorage.getItem(STORAGE.journal) || '[]');
+    /* Migration douce : aucune entrée perdue, champs neufs à leur valeur par défaut. */
+    state.journal = normalizeJournal(JSON.parse(localStorage.getItem(STORAGE.journal) || '[]'));
+    state.labo = JSON.parse(localStorage.getItem(STORAGE.labo) || '[]');
     state.tracking = JSON.parse(localStorage.getItem(STORAGE.tracking) || '[]');
       state.prForward = JSON.parse(localStorage.getItem(STORAGE.prForward) || '[]');
     state.prNotif = createPrNotifState(JSON.parse(localStorage.getItem(STORAGE.prNotif) || 'null'));
@@ -580,6 +596,7 @@ function dailyBlocked() {
 
 /** Prévient quand le signal se termine : objectif, stop ou expiration. */
 function notifyOutcome(trade) {
+  if (!LEGACY_ENGINE) return;
   if (!state.settings.alertFollowUp) return;
   if (trade.alertEligible === false) return;
   const win = trade.status === 'win';
@@ -902,7 +919,8 @@ function prCard() {
   return `
     <article class="card">
       <div class="card-head"><h3>PULLBACK + REJET</h3><span class="badge ${isSignal ? badge : 'warn'}">${r.direction || 'H1'}</span></div>
-      <div class="pr-state ${side || 'idle'}">${r.state}</div>
+      <div class="pr-state ${side || 'idle'}">${m1LineLabel(r.state, state.plan && state.plan.PR)}</div>
+      ${planBlock('PR')}
       <p class="muted tiny">M1 déclencheur · M15 zones · H1 sens</p>
       <ul class="checklist">${marks}</ul>
       ${zone}
@@ -1442,6 +1460,7 @@ function scalpStateCard() {
     <article class="card">
       <div class="card-head"><h3>SCALP M5/M15</h3><span class="badge ${tone === 'buy' ? 'ok' : tone === 'sell' ? 'bad' : 'warn'}">${v.direction || 'M5'}</span></div>
       <div class="pr-state ${tone}">${head}</div>
+      ${planBlock('SCALP')}
       ${l}
       ${contexte}
       ${v.kind === 'range_signal' ? `<div class="pr-state unvalidated">${RANGE_LAB_VERDICT}</div>` : ''}
@@ -1449,6 +1468,320 @@ function scalpStateCard() {
       ${v.kind === 'potentiel' ? '<p class="muted tiny">⚠️ NE PAS ENTRER, attendre confirmation 70+</p>' : ''}
       ${scalpNotifModeBar()}
     </article>`;
+}
+
+/* ------------------------------------------- plan à la clôture (analyse manuelle) */
+
+/* Les deux modules gardent leur carte. Le plan ne remplace rien : il ajoute la
+   lecture « clôture M5, zone, rejet, entrée/SL/TP » de l'analyse manuelle, sur
+   bougies closes uniquement. */
+function updatePlan(nowSeconds, price) {
+  for (const module of ['PR', 'SCALP']) {
+    const fresh = evaluatePlan({
+      h1: state.h1, m15: state.m15, m5: state.m5,
+      nowSec: nowSeconds, price, module,
+    });
+    let memo = state.planMemo[module];
+    if (fresh.phase === 'SIGNAL') {
+      if (!memo || memo.validatedAt !== fresh.validatedAt) memo = { ...fresh };
+    } else if (memo) {
+      /* Bougies closes seulement : la bougie en cours ne consomme pas une vie. */
+      const closes = state.m5.filter((c) => Number(c.epochSeconds) + 300 <= nowSeconds);
+      const next = advancePlan(memo, closes);
+      memo = next.phase === 'SIGNAL' ? next : null;
+    }
+    state.planMemo[module] = memo;
+    state.plan[module] = memo || fresh;
+  }
+}
+
+/** Compte à rebours : texte seul, aucun rendu complet chaque seconde. */
+function tickPlanClock() {
+  const label = closeClock(now(), 300).secondsLabel;
+  const unique = el('tp-wait');
+  if (unique) unique.textContent = `${TP_STATES.ATTENTE} - ${label}`;
+  for (const module of ['PR', 'SCALP']) {
+    const node = el(`plan-wait-${module}`);
+    if (node) node.textContent = `${PLAN_STATES.ATTENTE} - ${label}`;
+  }
+}
+
+/* Le module M1 reste intact : seule sa ligne d'affichage est filtree. Tant que
+   le plan n'est pas validé à la clôture M5, le mot SIGNAL n'apparaît pas. */
+const M1_WAIT_LABEL = 'M1 : conditions vues - en attente de zone / clôture';
+
+function m1LineLabel(prState, plan) {
+  const text = String(prState == null ? '' : prState);
+  if (plan && plan.phase === 'SIGNAL') return text;
+  return /SIGNAL/i.test(text) ? M1_WAIT_LABEL : text;
+}
+
+function planBlock(module) {
+  const plan = state.plan ? state.plan[module] : null;
+  if (!plan) return '';
+  const titre = module === 'PR' ? 'Pullback + Rejet' : 'Scalp';
+  const z = plan.zones;
+  const prix = state.quote ? (state.quote.bid + state.quote.ask) / 2 : null;
+  const zonesRows = z
+    ? `<div class="row"><span>Support</span><span>${nf(z.support)}</span></div>
+       <div class="row"><span>Résistance</span><span>${nf(z.resistance)}</span></div>
+       <div class="row"><span>Prix actuel</span><span>${nf(prix)}</span></div>
+       <div class="row"><span>Distance au support</span><span>${nf(z.distanceSupport)} $</span></div>
+       <div class="row"><span>Distance à la résistance</span><span>${nf(z.distanceResistance)} $</span></div>`
+    : '';
+  const l = plan.levels;
+  const restant = plan.remaining !== undefined && plan.remaining !== null ? plan.remaining : plan.maxCandles;
+  const expirationRow = restant === undefined || restant === null
+    ? ''
+    : `<div class="row"><span>Expiration</span><span>${restant} bougie${restant > 1 ? 's' : ''} M5</span></div>`;
+  const signalRows = l
+    ? `<div class="row"><span>Direction</span><span class="${plan.direction === 'BUY' ? 'ok' : 'bad'}">${plan.direction}</span></div>
+       <div class="row"><span>Module</span><span>${titre}</span></div>
+       <div class="row"><span>Entrée de référence</span><span>${nf(l.entry)}</span></div>
+       <div class="row"><span>Stop Loss</span><span>${nf(l.stopLoss)}</span></div>
+       <div class="row"><span>TP1</span><span>${nf(l.tp1)} <small>${nf(l.tp1R)} R</small></span></div>
+       <div class="row"><span>TP2</span><span>${nf(l.tp2)} <small>${nf(l.tp2R)} R</small></span></div>
+       <div class="row"><span>Risque</span><span>${nf(l.risk)} $</span></div>
+       <div class="row"><span>Invalidation</span><span>${l.invalidation}</span></div>
+       <div class="row"><span>Validé à la clôture</span><span>${stamp(plan.validatedAt)}</span></div>
+       ${expirationRow}`
+    : '';
+  const etat = plan.phase === 'SIGNAL'
+    ? `${plan.label} · CONDITIONS RÉUNIES · NON VALIDÉ`
+    : plan.label;
+  const niveau = plan.level !== null && plan.level !== undefined && plan.phase !== 'SIGNAL'
+    ? `<p class="muted tiny">Niveau de reprise surveillé : ${nf(plan.level)}</p>`
+    : '';
+  const tone = (plan.phase === 'SIGNAL' || plan.phase === 'PAS_RENTABLE')
+    ? (plan.direction === 'SELL' ? 'sell' : plan.direction === 'BUY' ? 'buy' : 'warn')
+    : plan.phase === 'MILIEU' ? 'warn' : 'idle';
+  return `
+    <div class="plan-block">
+      <div class="plan-wait" id="plan-wait-${module}">${plan.waitLine}</div>
+      <div class="pr-state ${tone}">${etat}</div>
+      ${plan.reason ? `<p class="muted tiny">${plan.reason}</p>` : ''}
+      ${plan.phase === 'SIGNAL' ? '<p class="muted tiny">Plan validé à la clôture précédente : il reste affiché jusqu\'à invalidation ou expiration.</p>' : ''}
+      <div class="levels">${zonesRows}${signalRows}</div>
+      ${niveau}
+    </div>`;
+}
+
+/** Lot conseillé, calcul détaillé et alerte LOT TROP GROS. */
+/** Lot 0,01 par défaut : on montre son risque réel, jamais un calcul 10 %. */
+function lotPanel() {
+    const panel = el('lot-panel');
+    if (!panel) return;
+    const stop = (state.tp && state.tp.plan && state.tp.plan.risk)
+      || (state.plan.PR && state.plan.PR.levels && state.plan.PR.levels.risk)
+      || null;
+    const isCent = state.settings.accountType === 'cent';
+    const contrat = isCent ? 1 : 100;
+    const saisi = Number(state.settings.lotManuel) > 0 ? Number(state.settings.lotManuel) : TP_DEFAULTS.lotDefaut;
+    const risque = stop
+      ? lotRisk({
+        lots: saisi,
+        stopUsd: stop,
+        contractSize: contrat,
+        capital: state.settings.capital,
+        accountType: state.settings.accountType,
+      })
+      : null;
+    panel.innerHTML = `
+      <div class="row"><span>Lot (défaut 0,01)</span><span>${nf(saisi)} lot</span></div>
+      <div class="row"><span>Taille du contrat</span><span>${contrat} once${contrat > 1 ? 's' : ''} / lot</span></div>
+      <div class="row"><span>Stop du plan</span><span>${stop ? `${nf(stop)} $` : '—'}</span></div>
+      <div class="row"><span>Risque réel du lot</span><span class="${risque && risque.warn ? 'bad' : ''}">${risque ? risque.text : '—'}</span></div>
+      ${risque && risque.warn ? `<p class="tiny bad">${risque.warnText}</p>` : ''}
+      ${risque ? '' : '<p class="muted tiny">Le risque réel attend un plan validé : entrée, SL et lot.</p>'}`;
+  }
+
+/* ------------------------------------ moteur unique : Trend Pullback + score */
+
+/** Contexte du moteur unique : prix, spread, news, quota du jour. */
+/** Perte journalière : seules les entrées du moteur unique comptent. */
+function trendDailyLoss(nowSeconds) {
+  const jour = nyDayKey(nowSeconds);
+  const pertes = state.journal.filter(
+    (e) => e && e.engine === 'TREND_PULLBACK' && e.at && nyDayKey(e.at) === jour && Number(e.r) <= -1,
+  ).length;
+  return pertes >= (state.settings.dailyMaxLosses ?? 2);
+}
+
+function tpContext(nowSeconds) {
+  const quote = state.quote;
+  const mid = quote ? (quote.bid + quote.ask) / 2 : null;
+  const spread = quote ? Math.abs(quote.ask - quote.bid) : null;
+  const blackout = blackoutAt(nowSeconds, 10);
+  const jour = nyDayKey(nowSeconds);
+  const signauxJour = state.journal.filter(
+    (e) => e && e.engine === 'TREND_PULLBACK' && e.at && nyDayKey(e.at) === jour,
+  ).length;
+  return { mid, spread, blackout, signauxJour, perte: trendDailyLoss(nowSeconds) };
+}
+
+/** Journalise le signal validé, format inchangé, champ engine ajouté. */
+function recordTrendJournal(tp, nowSeconds) {
+  const bougie = Math.floor(nowSeconds / 300) * 300 - 300;
+  const id = `TP|${tp.direction}|${bougie}`;
+  if (state.journal.some((e) => e && e.id === id)) return;
+  state.journal.push({
+    id,
+    at: nowSeconds,
+    trigger: bougie,
+    mode: 'CONDITIONS RÉUNIES',
+    engineMode: 'TREND PULLBACK',
+    engine: 'TREND_PULLBACK',
+    direction: tp.direction,
+    state: tp.state,
+    score: tp.scoreTotal,
+    factors: tp.blocks.map((b) => ({ label: b.key, points: b.points, maxPoints: b.maxPoints })),
+    entry: tp.plan.entry,
+    stop: tp.plan.stopLoss,
+    tp1: tp.plan.tp1,
+    tp2: tp.plan.tp2,
+    tp3: null,
+    atr: tp.atrM5,
+    spread: tp.spread,
+    lot: state.settings.lotManuel,
+    riskUsd: tp.lot ? tp.lot.riskReal : null,
+    riskPct: tp.lot ? tp.lot.riskPct : null,
+    capital: state.settings.capital,
+    accountType: state.settings.accountType,
+    alertEligible: false,
+    alertRejectReason: 'moteur Trend Pullback : non validé',
+  });
+  persist(STORAGE.journal, state.journal);
+}
+
+function updateTrendPullback(nowSeconds) {
+  const ctx = tpContext(nowSeconds);
+  const tp = evaluateTrendPullback({
+    h4: state.h4, h1: state.h1, m15: state.m15, m5: state.m5,
+    nowSec: nowSeconds,
+    price: ctx.mid,
+    spread: ctx.spread,
+    settings: {
+      capital: state.settings.capital,
+      accountType: state.settings.accountType,
+      lot: state.settings.lotManuel,
+      spreadMax: state.settings.spreadMax,
+    },
+    signalsToday: ctx.signauxJour,
+    dailyLossReached: ctx.perte,
+    newsBlackout: Boolean(ctx.blackout),
+    newsText: ctx.blackout ? `${ctx.blackout.label || 'News'} à ±10 min` : '',
+  });
+  state.tp = tp;
+  if (tp.direction && tp.plan) recordTrendJournal(tp, nowSeconds);
+  updateLabo(nowSeconds);
+  return tp;
+}
+
+/** Mode labo silencieux : trois modules, journalisés en R, jamais affichés. */
+function updateLabo(nowSeconds) {
+  const bougie = Math.floor(nowSeconds / 300) * 300 - 300;
+  const ctx = { h4: state.h4, h1: state.h1, m15: state.m15, m5: state.m5, nowSec: bougie };
+  let changed = false;
+  for (const module of ['A', 'B', 'C']) {
+    const open = state.labo.find((s) => s.module === module && s.status === 'open');
+    if (open) {
+      const res = laboResolve(open, state.m5);
+      if (res && res.issue !== 'en cours') {
+        open.r = res.r;
+        open.status = 'closed';
+        open.issue = res.issue;
+        changed = true;
+      } else if (nowSeconds - open.at > 3600) {
+        open.r = 0;
+        open.status = 'closed';
+        open.issue = 'expiré';
+        changed = true;
+      }
+    }
+    if (!state.labo.some((s) => s.module === module && s.status === 'open')) {
+      const deja = state.labo.some((s) => s.module === module && s.at === bougie);
+      if (!deja) {
+        const sig = laboModuleSignal(module, ctx);
+        if (sig) {
+          state.labo.push({ ...sig, at: bougie, status: 'open', r: null });
+          changed = true;
+        }
+      }
+    }
+  }
+  if (state.labo.length > 600) state.labo = state.labo.slice(-600);
+  if (changed) persist(STORAGE.labo, state.labo);
+}
+
+function tpCardHtml(tp) {
+  if (!tp) return '<p class="muted tiny">Moteur Trend Pullback : en attente des données.</p>';
+  const dir = tp.direction;
+  const tone = dir === 'BUY' ? 'buy' : dir === 'SELL' ? 'sell' : 'idle';
+  const titre = dir ? `${dir} · ${TP_LABEL}` : tp.directionLabel;
+  const blocks = tp.blocks.map((b) => `
+    <div class="tp-block">
+      <div class="tp-block-head"><span>${b.key}</span><span>${b.points}/${b.maxPoints}</span></div>
+      ${b.details.map((d) => `<div class="row tp-detail"><span>${d.label}</span><span>${d.points}/${d.maxPoints}</span></div>`).join('')}
+    </div>`).join('');
+  const plan = tp.plan;
+  const lot = tp.lot;
+  return `
+    <div class="card-head"><h3>TREND PULLBACK · H4 → H1 → M15 → M5</h3><span class="badge">${tp.scoreKey}</span></div>
+    <div class="pr-state ${tone}">${titre}</div>
+    <div class="tp-score"><strong>${tp.scoreTotal}</strong><span>/100</span><em>${tp.state}</em></div>
+    <div class="plan-wait" id="tp-wait">${tp.waitLine}</div>
+    ${tp.veto ? `<p class="tiny bad">VETO · ${tp.veto.code} — ${tp.veto.text}</p>` : ''}
+    ${!tp.veto && tp.insuffisants && tp.insuffisants.length
+      ? `<p class="tiny bad">BLOC INSUFFISANT · ${tp.insuffisants.map((b) => `${b.key} ${b.points}/${b.maxPoints} (min ${b.min}, ${b.raison})`).join(' · ')}</p>`
+      : ''}
+    ${tp.vetoes.length > 1 ? `<p class="muted tiny">Autres vetos : ${tp.vetoes.slice(1).map((v) => v.code).join(' · ')}</p>` : ''}
+    <div class="tp-blocks">${blocks}</div>
+    <div class="levels">
+      <div class="row"><span>Prix</span><span>${nf(tp.prix)}</span></div>
+      <div class="row"><span>Support M15</span><span>${tp.zones ? nf(tp.zones.support) : '—'}</span></div>
+      <div class="row"><span>Résistance M15</span><span>${tp.zones ? nf(tp.zones.resistance) : '—'}</span></div>
+      <div class="row"><span>Entrée</span><span>${plan ? nf(plan.entry) : '—'}</span></div>
+      <div class="row"><span>Stop Loss</span><span>${plan ? nf(plan.stopLoss) : '—'}</span></div>
+      <div class="row"><span>TP1</span><span>${plan ? `${nf(plan.tp1)} · 1,00 R` : '—'}</span></div>
+      <div class="row"><span>TP2</span><span>${plan ? `${nf(plan.tp2)} · ${nf(plan.tp2R)} R` : '—'}</span></div>
+      <div class="row"><span>Extension zone</span><span>${plan && plan.extensionZone ? `${nf(plan.extensionZone.price)} · ${nf(plan.extensionZone.r)} R` : '—'}</span></div>
+      <div class="row"><span>Invalidation</span><span>${plan ? plan.invalidation : '—'}</span></div>
+      <div class="row"><span>Breakeven</span><span>${plan ? plan.breakeven : '—'}</span></div>
+      <div class="row"><span>Validé à</span><span>${dir ? stamp(tp.at) : '—'}</span></div>
+      <div class="row"><span>Expiration</span><span>${tp.remaining === null ? '—' : `${tp.remaining} bougies M5`}</span></div>
+      <div class="row"><span>Session</span><span>${tp.session.label}</span></div>
+      <div class="row"><span>Spread</span><span>${tp.spread === null || tp.spread === undefined ? '—' : `${nf(tp.spread)} / ${nf(tp.spreadMax)}`}</span></div>
+      <div class="row"><span>News</span><span>${tp.news.blackout ? 'fenêtre sensible' : tp.news.known ? 'aucune fenêtre' : 'inconnu'}</span></div>
+      <div class="row"><span>Lot 0,01</span><span>${lot ? lot.text : '—'}</span></div>
+    </div>
+    ${lot && lot.warn ? `<p class="tiny bad">${lot.warnText}</p>` : ''}
+    <p class="muted tiny">${tp.session.text}</p>
+    <p class="muted tiny">${tp.bias.text}</p>`;
+}
+
+function renderTrendPullback() {
+  const html = tpCardHtml(state.tp);
+  for (const id of ['tp-card', 'tp-card-signaux']) {
+    const node = el(id);
+    if (node) node.innerHTML = html;
+  }
+  renderLabo();
+}
+
+function renderLabo() {
+  const node = el('labo-card');
+  if (!node) return;
+  const stats = laboStats(state.labo.filter((s) => s.status === 'closed'));
+  const rows = Object.values(stats).map((m) => `
+    <div class="row"><span>${m.module} · ${m.label}</span><span>${m.count} signaux</span></div>
+    <div class="row"><span>Win rate TP1</span><span>${nf(m.winRate, 1)} %</span></div>
+    <div class="row"><span>Expectancy</span><span>${nf(m.expectancyR, 2)} R</span></div>
+    <div class="row"><span>Profit factor</span><span>${m.profitFactor === null ? '—' : nf(m.profitFactor, 2)}</span></div>
+    <div class="row"><span>Drawdown</span><span>${nf(m.drawdownR, 2)} R</span></div>`).join('');
+  const ouvert = state.labo.filter((s) => s.status === 'open').length;
+  node.innerHTML = `<div class="card-head"><h3>MODE LABO · SILENCIEUX</h3><span class="badge">${ouvert} ouvert(s)</span></div>
+    <p class="muted tiny">Journalisé en R, jamais affiché comme signal à trader. Objectif : 50 signaux par module.</p>
+    <div class="levels">${rows}</div>`;
 }
 
 function recompute() {
@@ -1472,18 +1805,24 @@ function recompute() {
 
 
   const mid = state.quote ? (state.quote.bid + state.quote.ask) / 2 : null;
-  state.pr = evaluatePullbackRejet({ h1: state.h1, m15: state.m15, m1: state.m1, price: mid });
-  handlePullbackRejet(state.pr);
-      prForwardTrack();
+  updatePlan(nowSeconds, mid);
+  updateTrendPullback(nowSeconds);
+  if (LEGACY_ENGINE) {
+    state.pr = evaluatePullbackRejet({ h1: state.h1, m15: state.m15, m1: state.m1, price: mid });
+    handlePullbackRejet(state.pr);
+    prForwardTrack();
+  }
 
   const m15AtrSeries = atr(state.m15, 14);
   state.m15Atr = m15AtrSeries[m15AtrSeries.length - 1];
   const adxM15Series = adx(state.m15, 14).adx;
   const adxM15 = adxM15Series[adxM15Series.length - 1];
   state.adxM15 = adxM15;
-  state.range = evaluateRangeRejet({ m5: state.m5, m15: state.m15, adxM15, price: mid });
-  updateScalpState(adxM15);
-  publishPrNotification(state.pr);
+  if (LEGACY_ENGINE) {
+    state.range = evaluateRangeRejet({ m5: state.m5, m15: state.m15, adxM15, price: mid });
+    updateScalpState(adxM15);
+    publishPrNotification(state.pr);
+  }
 
   for (const modeKey of Object.keys(MODES)) {
     const prepared = prepareInputs(modeKey, state.m5, state.m15, nowSeconds, state.h4);
@@ -1503,7 +1842,7 @@ function recompute() {
       minScore: DEFAULT_SETTINGS.minScore,
     });
     state.analysis[modeKey] = snapshot;
-    alertOn(snapshot);
+    if (LEGACY_ENGINE) alertOn(snapshot);
   }
   countRefusal(state.decision, nowSeconds);
   trackUpdate();
@@ -3127,6 +3466,8 @@ function render() {
     refreshRobotState();
   }
   renderDecision();
+  lotPanel();
+  renderTrendPullback();
   if (state.tab === 'signaux') renderSignals();
   if (state.tab === 'scalp') renderScalp();
   if (state.tab === 'graphique') renderChart();
@@ -3414,6 +3755,15 @@ function wire() {
     },
   });
 
+  /* Lot saisi : jamais propose par defaut, l'alerte LOT TROP GROS se declenche
+     au-dela de 10 % du capital reel. */
+  el('lot-manuel').addEventListener('input', (event) => {
+    const raw = String(event.target.value || '').trim().replace(',', '.');
+    state.settings.lotManuel = raw === '' ? null : Number(raw);
+    persist(STORAGE.settings, state.settings);
+    lotPanel();
+  });
+
   el('alert-confirmed').addEventListener('change', (event) => {
     state.settings.alertConfirmed = event.target.checked;
     persist(STORAGE.settings, state.settings);
@@ -3579,6 +3929,8 @@ function boot() {
   load();
   el('capital').value = state.settings.capital;
   el('risk').value = state.settings.risk;
+  el('lot-manuel').value = state.settings.lotManuel ? String(state.settings.lotManuel) : '';
+  setInterval(tickPlanClock, 1000);
   for (const b of el('account-type').children) {
     b.classList.toggle('active', b.dataset.account === (state.settings.accountType || 'cent'));
   }
