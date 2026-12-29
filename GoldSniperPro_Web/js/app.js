@@ -1,7 +1,6 @@
 import { trailingStop } from './trailing.js';
 import { DerivClient, GOLD_SYMBOL } from './deriv.js';
 import { DEFAULT_SETTINGS, REFUSAL_LABELS, adx, atr, ema, evaluate, fmt, levelsFor, sizePosition } from './engine.js';
-import { detectPullback, pullbackKey } from './pullback.js';
 import { PR_STATES, evaluatePullbackRejet, prAlertKey } from './pullback_rejet.js';
 import { PR_NOTIF_MODES, PR_NOTIF_TAG, createPrNotifState, nextPrNotification, prNotificationText } from './pr_notify.js';
 import { RANGE_STATES, evaluateRangeRejet } from './range_rejet.js';
@@ -749,39 +748,6 @@ function countRefusal(decision, nowSeconds) {
   persist(STORAGE.counters, state.counters);
 }
 
-function pullbackCard() {
-  const setup = state.pullback;
-  if (!setup) return '';
-  const side = setup.direction === 'BUY' ? 'ok' : 'bad';
-  return `
-    <article class="card">
-      <div class="card-head"><h3>SETUP PULLBACK M5</h3><span class="badge ${side}">${setup.direction}</span></div>
-      <p class="muted tiny">${setup.reason} Déclenchement il y a ${setup.ageCandles} bougie(s).</p>
-      <div class="levels">
-        <div class="row"><span>Entrée</span><span>${nf(setup.entry)}</span></div>
-        <div class="row"><span>Stop</span><span>${nf(setup.stopLoss)}</span></div>
-        <div class="row"><span>TP1 (1,5 R)</span><span>${nf(setup.tp1)}</span></div>
-        <div class="row"><span>TP2 (3 R)</span><span>${nf(setup.tp2)}</span></div>
-        <div class="row"><span>ATR M5</span><span>${nf(setup.atr)} USD</span></div>
-      </div>
-      <p class="muted tiny" style="margin-top:8px">Setup mesuré à part du moteur : 44 % de réussite pour 1,5 R sur 37 signaux. Pas encore journalisé.</p>
-    </article>`;
-}
-
-function alertPullback(setup) {
-  if (!setup || !state.settings.notif) return;
-  if (state.decision && state.decision.type === 'signal') return;
-  const key = pullbackKey(setup);
-  if (!key || state.lastPullbackKey === key) return;
-  state.lastPullbackKey = key;
-  const title = `PULLBACK ${setup.direction} M5`;
-  const body = `Entrée ${nf(setup.entry)} · SL ${nf(setup.stopLoss)} · TP1 ${nf(setup.tp1)} · TP2 ${nf(setup.tp2)}`;
-  toast(`${title} — ${body}`, setup.direction === 'BUY' ? 'ok' : 'bad');
-  showNotification(title, body, `gsp-pb-${key}`).catch((error) => {
-    state.notifError = error.message;
-  });
-}
-
 /* --------------------------------------- module Pullback + Rejet (H1 / M15 / M1) */
 
 /** Risque en devise pour 0,01 lot, avec la taille de contrat deja utilisee par l'app. */
@@ -1211,8 +1177,6 @@ function recompute() {
     },
   });
 
-  state.pullback = detectPullback({ m5: state.m5 });
-  alertPullback(state.pullback);
 
   const mid = state.quote ? (state.quote.bid + state.quote.ask) / 2 : null;
   state.pr = evaluatePullbackRejet({ h1: state.h1, m15: state.m15, m1: state.m1, price: mid });
@@ -1501,7 +1465,7 @@ function renderDecision() {
         </div>
         <ul class="reasons">${s.reasons.map((r) => `<li>${r}</li>`).join('')}</ul>
       </article>
-      ${scalpStateCard()}${pullbackCard()}${prCard()}`;
+      ${scalpStateCard()}${prCard()}`;
     return;
   }
   const scalp = state.analysis[state.mode] || state.analysis.M5_SCALPING;
@@ -1537,7 +1501,7 @@ function renderSignals() {
   const decision = state.decision;
   const box = el('signals');
   if (!decision) {
-    box.innerHTML = `<article class="card"><p class="muted small">Analyse en attente du flux.</p></article>${scalpStateCard()}${pullbackCard()}${prCard()}`;
+    box.innerHTML = `<article class="card"><p class="muted small">Analyse en attente du flux.</p></article>${scalpStateCard()}${prCard()}`;
     return;
   }
   const budget = (state.settings.capital * state.settings.risk) / 100;
@@ -1552,7 +1516,7 @@ function renderSignals() {
         </div>
         <p class="muted tiny" style="margin-top:6px">Budget prêt pour le prochain signal confirmé.</p>
       </article>
-      ${scalpStateCard()}${pullbackCard()}${prCard()}`;
+      ${scalpStateCard()}${prCard()}`;
     return;
   }
   const s = decision.signal;

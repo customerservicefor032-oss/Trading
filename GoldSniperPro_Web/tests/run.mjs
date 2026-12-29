@@ -573,7 +573,7 @@ function stalledClient() {
 
 section = 'G. integration';
 
-ok(swSrc.includes("const CACHE = 'gsp-v55';"), 'cache gsp-v55');
+ok(swSrc.includes("const CACHE = 'gsp-v56';"), 'cache gsp-v56');
 ok(swSrc.includes("'./js/ui.js'"), 'ui.js dans les assets du SW');
 ok(swSrc.includes("'./tests/'") === false, 'les tests ne sont pas precaches');
 ok(indexHtml.includes('id="freshness"'), 'index: emplacement de l\'age');
@@ -582,7 +582,7 @@ ok(indexHtml.includes('inputmode="decimal"'), 'index: inputmode decimal');
 ok(indexHtml.includes('inputmode="numeric"'), 'index: inputmode numeric');
 ok(!/id="capital"[^>]*type="number"/.test(indexHtml), 'capital n\'est plus type=number');
 ok(!/id="slippage"[^>]*type="number"/.test(indexHtml), 'slippage n\'est plus type=number');
-ok(indexHtml.includes('js/app.js?v=29.5.20'), 'app.js versionne v29.5.20');
+ok(indexHtml.includes('js/app.js?v=29.5.21'), 'app.js versionne v29.5.21');
 ok(stylesCss.includes('font-size: 16px'), 'champs a 16 px');
 ok(/min-height: 44px/.test(stylesCss), 'cibles tactiles 44 px');
 ok(stylesCss.includes('.live[hidden]'), 'badge LIVE masquable');
@@ -897,42 +897,22 @@ section = 'M. historique pagine';
   eq(sent.length, before, 'M3 pas de boucle sur une page deja vue');
 }
 
-  /* ------------------------------------------------- setup pullback (N) */
-  section = 'N. setup pullback';
+  /* ------------------------------- setup pullback M5 retire (N) */
+
+  section = 'N. setup pullback retire';
   {
-    const { detectPullback } = await load('js/pullback.js');
-    const emaLocal = (vals, n) => {
-      const k = 2 / (n + 1);
-      let e = vals[0];
-      for (let i = 1; i < vals.length; i++) e = vals[i] * k + e * (1 - k);
-      return e;
-    };
-    const series = (dir) => {
-      const step = dir === 'BUY' ? 0.4 : -0.4;
-      return Array.from({ length: 140 }, (_, i) => {
-        const c = 100 + i * step;
-        return { epochSeconds: 1700000000 + i * 300, open: c - step / 2, high: c + 0.25, low: c - 0.25, close: c };
-      });
-    };
-    for (const dir of ['BUY', 'SELL']) {
-      const candles = series(dir);
-      const e21 = emaLocal(candles.map((c) => c.close), 21);
-      const last = candles.at(-1);
-      last.low = dir === 'BUY' ? e21 - 0.1 : last.close - 0.2;
-      last.high = dir === 'BUY' ? last.close + 0.2 : e21 + 0.1;
-      const setup = detectPullback({ m5: candles });
-      ok(setup !== null, `N1 setup detecte en ${dir}`);
-      if (setup) {
-        eq(setup.direction, dir, `N2 sens ${dir}`);
-        ok(dir === 'BUY' ? setup.stopLoss < setup.entry : setup.stopLoss > setup.entry, `N3 stop du bon cote en ${dir}`);
-        const risk = Math.abs(setup.entry - setup.stopLoss);
-        eq(Math.round((Math.abs(setup.tp1 - setup.entry) / risk) * 100) / 100, 1.5, `N4 TP1 a 1,5 R en ${dir}`);
-      }
-    }
-    eq(detectPullback({ m5: series('BUY').slice(0, 50) }), null, 'N5 historique trop court : aucun setup');
-    eq(detectPullback({ m5: [] }), null, 'N6 flux vide : aucun setup');
-    ok(appSrc.includes('detectPullback({ m5: state.m5 })'), 'N7 setup calcule dans l application');
-    ok(appSrc.includes('SETUP PULLBACK M5'), 'N8 carte du setup affichee');
+    ok(!appSrc.includes('SETUP PULLBACK M5'), 'N1 carte du setup M5 absente de l interface');
+    ok(!appSrc.includes('pullbackCard'), 'N2 aucun rendu de cette carte');
+    ok(!appSrc.includes('alertPullback'), 'N3 aucune alerte liee a ce setup');
+    ok(!appSrc.includes("from './pullback.js'"), 'N4 module plus importe par l application');
+    ok(!appSrc.includes("'gsp-pb-'"), 'N5 aucun tag de notification de ce setup');
+    eq(appSrc.split('${scalpStateCard()}${prCard()}').length - 1, 3, 'N6 seules les cartes SCALP et PULLBACK + REJET sont rendues');
+    let modulePresent = true;
+    try { read('js/pullback.js'); } catch { modulePresent = false; }
+    ok(!modulePresent, 'N7 fichier du module supprime');
+    ok(!read('sw.js').includes('js/pullback.js'), 'N8 module retire du cache PWA');
+    ok(!appSrc.includes('detectPullback'), 'N9 calcul du setup retire, rien ne l utilisait');
+    ok(appSrc.includes("from './pullback_rejet.js'"), 'N10 module PULLBACK + REJET intact');
   }
 
   /* ------------------------------------------- Pullback + Rejet (O) */
