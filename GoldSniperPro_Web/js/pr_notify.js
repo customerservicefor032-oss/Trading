@@ -18,6 +18,8 @@ export const PR_NOTIF_MODES = {
 const SIGNAL_STATES = [PR_STATES.SIGNAL_BUY, PR_STATES.SIGNAL_SELL];
 const OSCILLATING_STATES = [PR_STATES.MILIEU, PR_STATES.PULLBACK];
 const TRACKED_STATES = [
+  PR_STATES.CASSURE_RES,
+  PR_STATES.CASSURE_SUP,
   PR_STATES.MILIEU,
   PR_STATES.PULLBACK,
   PR_STATES.REJET,
@@ -96,9 +98,16 @@ export function prNotificationText(result) {
     const risk = Number.isFinite(result.riskAmount) ? result.riskAmount : distance;
     const unit = result.riskUnit || '$';
     return {
-      title: `✅ SIGNAL ${side} CONFIRMÉ 4/4`,
-      body: `Entrée ${usd(levels.entry)} SL ${usd(levels.stopLoss)} TP ${usd(levels.tp)} Risque ${usd(risk)} ${unit}`,
+      title: '✅ 4/4 Pullback+Rejet, vérifier capture avant entrée',
+      body: `${side} · ${usd(levels.entry)} SL ${usd(levels.stopLoss)} TP ${usd(levels.tp)} · Risque ${usd(risk)} ${unit}`,
       sound: true,
+    };
+  }
+  if (state === PR_STATES.CASSURE_RES || state === PR_STATES.CASSURE_SUP) {
+    return {
+      title: state,
+      body: `Prix ${usd(result.price ?? result.m1)} · pas de rejet · attente du repli dans la zone ${side}`,
+      sound: false,
     };
   }
   if (state === PR_STATES.RANGE_H1) {

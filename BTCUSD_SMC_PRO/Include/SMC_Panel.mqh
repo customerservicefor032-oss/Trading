@@ -72,12 +72,28 @@ void SMC_Background(const string name, const int x, const int y,
 //+------------------------------------------------------------------+
 //| Ligne "libelle + etat" avec couleur OK / NO                      |
 //+------------------------------------------------------------------+
+#define SMC_ST_OK    1
+#define SMC_ST_NO    0
+#define SMC_ST_NA   -1
+
+// Etat d'une ligne : OK, NO, ou inconnu faute de donnees H1 / RSI.
+int SMC_RowState(const bool dataOk, const bool ok)
+  {
+   if(!dataOk) return SMC_ST_NA;
+   return ok ? SMC_ST_OK : SMC_ST_NO;
+  }
+
 void SMC_Row(const string key, const int x, const int y,
-             const string label, const bool ok, const string detail)
+             const string label, const int state, const string detail)
   {
    SMC_Label(key + "_L", x, y, label, SMC_C_TXT, 8);
-   SMC_Label(key + "_V", x + 130, y, (ok ? "OK" : "NO"),
-             (ok ? SMC_C_OK : SMC_C_NO), 8);
+
+   string text = "NO";
+   color  clr  = SMC_C_NO;
+   if(state == SMC_ST_OK)      { text = "OK"; clr = SMC_C_OK; }
+   else if(state == SMC_ST_NA) { text = "--"; clr = SMC_C_TXT; }
+
+   SMC_Label(key + "_V", x + 130, y, text, clr, 8);
    if(detail != "")
       SMC_Label(key + "_D", x + 165, y, detail, SMC_C_TXT, 8);
   }
@@ -118,26 +134,35 @@ void SMC_PanelDraw(const bool show,
    SMC_Label("SEP1", LX, y, "----------------------------------------", SMC_C_BORDER, 7);
    y += 16;
 
-   SMC_Row("R1", LX, y, "Tendance H1", (f.bias != 0), SMC_BiasText(f.bias)); y += 18;
-   SMC_Row("R2", LX, y, "EMA 50 / 200", cond.c2_ema,
+   string trendD = "DONNEES H1 NON CHARGEES";
+   if(f.dataOk) trendD = (f.bias != 0) ? SMC_BiasText(f.bias) : "BIAIS NEUTRE";
+   SMC_Row("R1", LX, y, "Tendance H1",
+           f.dataOk ? (f.bias != 0 ? SMC_ST_OK : SMC_ST_NO) : SMC_ST_NA,
+           trendD); y += 18;
+   SMC_Row("R2", LX, y, "EMA 50 / 200", SMC_RowState(f.dataOk, cond.c2_ema),
            StringFormat("%.2f / %.2f", f.ema50, f.ema200)); y += 18;
-   SMC_Row("R3", LX, y, "RSI M15", cond.c7_rsiM15, StringFormat("%.1f", f.rsiM15)); y += 18;
-   SMC_Row("R4", LX, y, "RSI M5", cond.c8_rsiM5, StringFormat("%.1f", f.rsiM5)); y += 18;
-   SMC_Row("R5", LX, y, "BOS / CHOCH", cond.c3_bos, SMC_BreakText(brk)); y += 18;
+   SMC_Row("R3", LX, y, "RSI M15", SMC_RowState(f.dataOk, cond.c7_rsiM15),
+           StringFormat("%.1f", f.rsiM15)); y += 18;
+   SMC_Row("R4", LX, y, "RSI M5", SMC_RowState(f.dataOk, cond.c8_rsiM5),
+           StringFormat("%.1f", f.rsiM5)); y += 18;
+   SMC_Row("R5", LX, y, "BOS / CHOCH", SMC_RowState(f.dataOk, cond.c3_bos),
+           SMC_BreakText(brk)); y += 18;
 
    string obTxt = ob.valid ? StringFormat("%.2f - %.2f", ob.bot, ob.top) : "aucun";
-   SMC_Row("R6", LX, y, "Order Block", cond.c4_ob, obTxt); y += 18;
+   SMC_Row("R6", LX, y, "Order Block", SMC_RowState(f.dataOk, cond.c4_ob), obTxt); y += 18;
 
    string fvgTxt = fvg.valid ? StringFormat("%.2f - %.2f  %.0f%%", fvg.bot, fvg.top, fvg.fill * 100.0)
                              : "aucun";
-   SMC_Row("R7", LX, y, "FVG", cond.c5_fvg, fvgTxt); y += 18;
+   SMC_Row("R7", LX, y, "FVG", SMC_RowState(f.dataOk, cond.c5_fvg), fvgTxt); y += 18;
 
-   SMC_Row("R8", LX, y, "Liquidity Sweep", cond.c6_sweep, sweepOk ? "balaye" : "aucun"); y += 18;
-   SMC_Row("R9", LX, y, "Bougie M5", candleOk, candleOk ? "confirmee" : "non confirmee"); y += 18;
+   SMC_Row("R8", LX, y, "Liquidity Sweep", SMC_RowState(f.dataOk, cond.c6_sweep),
+           sweepOk ? "balaye" : "aucun"); y += 18;
+   SMC_Row("R9", LX, y, "Bougie M5", SMC_RowState(f.dataOk, candleOk),
+           candleOk ? "confirmee" : "non confirmee"); y += 18;
 
    long spreadPts = SymbolInfoInteger(_Symbol, SYMBOL_SPREAD);
    bool spreadOk = (maxSpreadPts <= 0 || spreadPts <= maxSpreadPts);
-   SMC_Row("R11", LX, y, "Spread", spreadOk,
+   SMC_Row("R11", LX, y, "Spread", SMC_RowState(true, spreadOk),
            StringFormat("%d pts", (int)spreadPts)); y += 20;
 
    SMC_Label("SEP2", LX, y, "----------------------------------------", SMC_C_BORDER, 7);
@@ -163,8 +188,10 @@ void SMC_PanelDraw(const bool show,
      }
 
    y += 6;
-   string st = SMC_ConditionsAll(cond) ? "SIGNAL PRET" : "EN ATTENTE";
-   color  sc = SMC_ConditionsAll(cond) ? SMC_C_OK : SMC_C_WARN;
+   string st = "EN ATTENTE";
+   color  sc = SMC_C_WARN;
+   if(!f.dataOk)                    { st = "DONNEES H1 NON CHARGEES"; }
+   else if(SMC_ConditionsAll(cond)) { st = "SIGNAL PRET"; sc = SMC_C_OK; }
    SMC_Label("STATE", LX, y, st, sc, 9);
    y += 18;
 

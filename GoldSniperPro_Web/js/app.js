@@ -15,6 +15,7 @@ import {
 } from './engine.js';
 import { ARBITRATION, CONFLIT_TEXTE, REGIMES, arbitrate, regimeFor } from './regime_arbiter.js';
 import { PR_STATES, evaluatePullbackRejet, prAlertKey } from './pullback_rejet.js';
+import { PR_FORWARD_MAX, prForwardRecord, prForwardResolve, prForwardStamp, prForwardText } from './pr_forward.js';
 import { PR_NOTIF_MODES, PR_NOTIF_TAG, createPrNotifState, nextPrNotification, prNotificationText } from './pr_notify.js';
 import { RANGE_STATES, evaluateRangeRejet } from './range_rejet.js';
 import { scoreV2 } from './score_v2.js';
@@ -56,6 +57,7 @@ const STORAGE = {
   counters: 'gsp.counters.v2',
   prNotif: 'gsp.prnotif.v1',
   scalpNotif: 'gsp.scalpnotif.v1',
+  prForward: 'gsp.prforward.v1',
 };
 
 const state = {
@@ -189,6 +191,7 @@ function load() {
   if (typeof state.settings.rangeNotif !== 'boolean') state.settings.rangeNotif = false;
     state.journal = JSON.parse(localStorage.getItem(STORAGE.journal) || '[]');
     state.tracking = JSON.parse(localStorage.getItem(STORAGE.tracking) || '[]');
+      state.prForward = JSON.parse(localStorage.getItem(STORAGE.prForward) || '[]');
     state.prNotif = createPrNotifState(JSON.parse(localStorage.getItem(STORAGE.prNotif) || 'null'));
     state.scalpNotif = createScalpNotifState(JSON.parse(localStorage.getItem(STORAGE.scalpNotif) || 'null'));
     const counters = JSON.parse(localStorage.getItem(STORAGE.counters) || 'null');
@@ -363,7 +366,7 @@ function announce(text) {
 async function testAlert() {
   const demo = {
     direction: 'BUY',
-    state: 'CONFIRMÉ',
+    state: 'CONDITIONS RÉUNIES',
     score: 78,
     mode: { key: 'demo', label: 'M5 SCALP (test)' },
     triggerCandleEpoch: now(),
@@ -405,7 +408,7 @@ function buildJournalEntry(snapshot, eligible, rejectReason) {
     id: `${snapshot.direction}|${snapshot.triggerCandleEpoch}`,
     at: now(),
     trigger: snapshot.triggerCandleEpoch,
-    mode: 'CONFIRMÉ',
+    mode: 'CONDITIONS RÉUNIES',
     engineMode: snapshot.mode.label,
     regime: Number.isFinite(state.adxM15) ? (state.adxM15 < 20 ? 'RANGE' : 'TENDANCE') : 'RÉGIME ?',
     direction: snapshot.direction,
@@ -831,6 +834,31 @@ function riskFor001(result) {
   return { amount: 0.01 * distance * plan.tailleContrat, unit: plan.unit, plan };
 }
 
+/* Journal forward test : on consigne 3/4 et 4/4 tels quels, puis on suit le
+   résultat en R jusqu'au TP ou au SL. Aucune règle du module n'est modifiée. */
+function prForwardTrack() {
+  const r = state.pr;
+  if (r && r.levels && r.zone) {
+    const record = prForwardRecord(r, now(), sessionOf(now()));
+    if (record && !state.prForward.some((e) => e.id === record.id)) {
+      state.prForward.unshift(record);
+      state.prForward = state.prForward.slice(0, PR_FORWARD_MAX);
+      persist(STORAGE.prForward, state.prForward);
+    }
+  }
+  if (!state.prForward.length || !state.m5.length) return;
+  const closed = state.m5.filter((c) => c.epochSeconds <= now() - 300);
+  if (!closed.length) return;
+  let changed = false;
+  state.prForward = state.prForward.map((entry) => {
+    if (entry.status !== 'open') return entry;
+    const resolved = prForwardResolve(entry, closed);
+    if (resolved !== entry) changed = true;
+    return resolved;
+  });
+  if (changed) persist(STORAGE.prForward, state.prForward);
+}
+
 function prCard() {
   const r = state.pr;
   if (!r) return '';
@@ -858,6 +886,19 @@ function prCard() {
     : '';
   const prices = `<p class="muted tiny">H1 ${nf(r.h1)} · M15 ${nf(r.m15)} · M1 ${nf(r.m1)}</p>`;
   const validity = isSignal && r.validUntilEpoch ? `<p class="muted tiny">Valable jusqu'à ${stamp(r.validUntilEpoch)} (3 bougies M1).</p>` : '';
+      const forward = state.prForward || [];
+      const forwardRows = forward.slice(0, 5).map((e) => {
+        const outcome = e.status === 'open'
+          ? 'en cours'
+          : `${e.resultR >= 0 ? '+' : ''}${e.resultR.toFixed(2)} R (${e.status === 'tp' ? 'TP' : 'SL'})`;
+        return `<li>${prForwardStamp(e.at)} · ${e.count}/4 ${e.direction} · ${outcome}</li>`;
+      }).join('');
+      const forwardHtml = `<div style="margin-top:10px">
+          <h4 style="margin:0 0 4px">FORWARD TEST · ${forward.length} enregistrement(s)</h4>
+          <p class="muted tiny">3/4 et 4/4 consignés tels quels, résultat suivi jusqu'au TP ou au SL. On accumule, on ne règle rien.</p>
+          <ul class="checklist">${forwardRows || '<li class="muted">aucun enregistrement</li>'}</ul>
+          <div class="row-buttons"><button class="ghost" id="pr-forward-export">EXPORTER LE FORWARD TEST</button></div>
+        </div>`;
   return `
     <article class="card">
       <div class="card-head"><h3>PULLBACK + REJET</h3><span class="badge ${isSignal ? badge : 'warn'}">${r.direction || 'H1'}</span></div>
@@ -868,7 +909,8 @@ function prCard() {
       ${prices}
       ${levels}
       ${validity}
-      <p class="muted tiny">${r.reason}</p>
+                    ${forwardHtml}
+                    <p class="muted tiny">${r.reason}</p>
       <p class="tiny" style="margin-top:6px">Source Deriv, vérifier prix sur MT5 avant entrée. Écart Deriv/MT5 possible.</p>
       ${prNotifModeBar()}
       ${notifButton()}
@@ -959,7 +1001,7 @@ function handlePullbackRejet(result) {
     trigger: result.triggerCandleEpoch,
     mode: 'PULLBACK_REJET',
     direction: result.direction,
-    state: 'CONFIRMÉ',
+    state: 'CONDITIONS RÉUNIES',
     score: null,
     factors: [
       { label: 'Sens H1', points: 1, maxPoints: 1 },
@@ -1162,7 +1204,7 @@ function journalRangeSignal(view) {
     id,
     at: now(),
     trigger: view.triggerEpoch,
-    mode: 'CONFIRMÉ',
+    mode: 'CONDITIONS RÉUNIES',
     regime: 'RANGE',
     direction: view.direction,
     state: 'SIGNAL',
@@ -1232,6 +1274,79 @@ function journalConflict(view) {
   });
 }
 
+function contraryAlerts(view) {
+  const snap = (state.decision && state.decision.snapshot) || {};
+  const side = view.direction;
+  if (side !== 'BUY' && side !== 'SELL') return [];
+  const opposite = side === 'BUY' ? 'SELL' : 'BUY';
+  const structure = snap.structure || {};
+  const ref = Number.isFinite(view.price) ? view.price : null;
+  const alerts = [];
+  const level = side === 'BUY' ? structure.resistance : structure.support;
+  if (Number.isFinite(level) && ref !== null) {
+    const gap = Math.abs(level - ref);
+    if (gap <= 2) alerts.push(`${side === 'BUY' ? 'résistance' : 'support'} opposé à ${gap.toFixed(2)} USD (${level.toFixed(2)})`);
+  }
+  for (const event of snap.priceAction || []) {
+    if (event.direction === opposite) alerts.push(`price action contraire : ${event.name}`);
+  }
+  const h1 = snap.confirmation;
+  if (h1 && h1.direction === 'NEUTRE') alerts.push('H1 neutre');
+  else if (h1 && h1.direction === opposite) alerts.push(`H1 contraire (${h1.direction})`);
+  const momentum = (snap.factors || []).find((f) => /momentum/i.test(f.label || ''));
+  if (momentum && Number.isFinite(momentum.points) && momentum.points < 10) {
+    alerts.push(`momentum ${momentum.points}/${momentum.maxPoints || 20}`);
+  }
+  if (snap.session === SESSIONS.ASIE) alerts.push('session Asie, liquidité mince');
+  return alerts;
+}
+function blockReason(view) {
+  if (view.kind === 'conflit') return 'conflit de régime, aucun sens retenu';
+  if (view.kind === 'bloque') return 'flux inactif';
+  if (view.regime === REGIMES.RANGE && view.kind === 'confirme') return 'signal de tendance en régime range';
+  if (view.regime === REGIMES.TENDANCE && view.kind === 'range_signal') return 'signal de range en régime tendance';
+  if (view.kind === 'range_signal' && !state.settings.rangeNotif) return 'rejet de range non validé par le labo 12 mois';
+  if (openTrades() > 0) return 'position suivie en cours';
+  return null;
+}
+function journalBlock(view, reason) {
+  const id = `BLOCAGE|${view.kind}|${view.direction || 'NA'}|${view.triggerEpoch || 0}|${reason}`;
+  if (state.journal.some((e) => e.id === id)) return;
+  const snap = (state.decision && state.decision.snapshot) || {};
+  const levels = view.levels || {};
+  addJournal({
+    id,
+    at: now(),
+    trigger: view.triggerEpoch || now(),
+    mode: 'BLOCAGE',
+    regime: view.regime || 'RÉGIME ?',
+    direction: view.direction || '—',
+    state: 'BLOQUÉ',
+    score: view.score ?? null,
+    scoreV2: view.scoreV2 ?? null,
+    factors: [],
+    entry: levels.entry ?? null,
+    stop: levels.stopLoss ?? null,
+    tp1: levels.tp1 ?? null,
+    tp2: levels.tp2 ?? null,
+    tp3: null,
+    adx: view.adx ?? null,
+    rsi: snap.rsi ?? null,
+    atr: snap.atr ?? null,
+    spread: state.quote ? state.quote.spread ?? null : null,
+    lot: null,
+    riskUsd: null,
+    riskPct: null,
+    capital: null,
+    capitalReal: null,
+    unit: null,
+    accountType: null,
+    contractSize: null,
+    alertEligible: false,
+    alertRejectReason: reason,
+  });
+}
+
 function updateScalpState(adxM15) {
   const view = scalpView(adxM15);
   state.scalp = view;
@@ -1239,12 +1354,11 @@ function updateScalpState(adxM15) {
   journalRangeSignal(view);
   journalConflict(view);
 
-  /* Ni conflit, ni flux inactif, ni rejet de range non validé par le labo
-     ne produisent une notification d'entrée. */
-  const muted =
-    view.kind === 'conflit' ||
-    view.kind === 'bloque' ||
-    (view.kind === 'range_signal' && !state.settings.rangeNotif);
+  /* Aucun blocage ne produit de notification : conflit, flux inactif, signal
+     d'un régime absent, rejet de range non validé, position déjà suivie. */
+  const blocked = blockReason(view);
+  if (blocked) journalBlock(view, blocked);
+  const muted = Boolean(blocked);
   const decision = nextScalpNotification(
     state.scalpNotif,
     {
@@ -1263,7 +1377,7 @@ function updateScalpState(adxM15) {
   if (!state.settings.notif) return;
   if (!view.feedActive) return;
 
-  const payload = { ...view, event: decision.event, why: decision.why };
+  const payload = { ...view, event: decision.event, why: decision.why, alerts: contraryAlerts(view) };
   if (decision.event === 'invalide') payload.direction = state.scalpNotif.lastDirection || view.direction;
   if (decision.event === 'expire') payload.direction = view.direction;
   const text = scalpNotificationText(payload);
@@ -1281,8 +1395,8 @@ function scalpNotifModeBar() {
   const range = Boolean(state.settings.rangeNotif);
   return `
     <div class="row-buttons" id="scalp-mode-bar">
-      <button class="${mode === 'all' ? 'primary' : 'ghost'}" data-scalp-mode="all">Notif : Potentiel + Confirmé</button>
-      <button class="${mode === 'confirm' ? 'primary' : 'ghost'}" data-scalp-mode="confirm">Notif : Confirmé seulement</button>
+      <button class="${mode === 'all' ? 'primary' : 'ghost'}" data-scalp-mode="all">Notif : Potentiel + Conditions réunies</button>
+      <button class="${mode === 'confirm' ? 'primary' : 'ghost'}" data-scalp-mode="confirm">Notif : Conditions réunies seulement</button>
     <button class="${range ? 'primary' : 'ghost'}" data-range-notif="1">Notif range : ${range ? 'activées' : 'désactivées (labo non validé)'}</button>
     </div>`;
 }
@@ -1302,7 +1416,7 @@ function scalpStateCard() {
     : v.kind === 'bloque'
       ? '⛔ FLUX INACTIF'
       : v.kind === 'confirme'
-        ? `✅ CONFIRMÉ ${v.direction} ${v.score ?? '—'}/100`
+        ? `✅ CONDITIONS RÉUNIES · NON VALIDÉ ${v.direction} ${v.score ?? '—'}/100`
         : v.kind === 'potentiel'
           ? `👀 POTENTIEL ${v.direction} ${v.score ?? '—'}/100`
           : v.kind === 'range_signal'
@@ -1360,6 +1474,7 @@ function recompute() {
   const mid = state.quote ? (state.quote.bid + state.quote.ask) / 2 : null;
   state.pr = evaluatePullbackRejet({ h1: state.h1, m15: state.m15, m1: state.m1, price: mid });
   handlePullbackRejet(state.pr);
+      prForwardTrack();
 
   const m15AtrSeries = atr(state.m15, 14);
   state.m15Atr = m15AtrSeries[m15AtrSeries.length - 1];
@@ -1692,7 +1807,7 @@ function renderDecision() {
   const dirLine = showDir
     ? `<div class="direction ${scalp.direction === 'BUY' ? 'buy' : 'sell'}" style="margin:10px 0 0">
          <strong>${scalp.direction}${potential ? ' potentiel' : ''}</strong>
-         <span>${potential ? potentialLabel : 'Confirmé'} · score ${scoreLabel(scalp.score)}/100${noteOrigine}</span>
+         <span>${potential ? potentialLabel : 'Conditions réunies · non validé'} · score ${scoreLabel(scalp.score)}/100${noteOrigine}</span>
        </div>`
     : '';
   box.innerHTML = `
@@ -1816,7 +1931,7 @@ function renderScalp() {
   const badge = (() => {
     if (trendSuppressed) return ['DIAGNOSTIC · RANGE', 'warn'];
     if (snapshot.state === 'CONFIRMÉ' && snapshot.executionBlocked) return ['RISQUE REFUSÉ', 'bad'];
-    if (snapshot.state === 'CONFIRMÉ') return ['CONFIRMÉ', 'ok'];
+    if (snapshot.state === 'CONFIRMÉ') return ['CONDITIONS RÉUNIES', 'warn'];
     if (snapshot.state === 'POTENTIEL') {
       return snapshot.potentialTier === 'risky' ? ['ENTRÉE RISQUÉE', 'warn'] : ['NE PAS ENTRER', 'bad'];
     }
@@ -1832,9 +1947,9 @@ function renderScalp() {
       );
     }
     if (snapshot.state === 'CONFIRMÉ' && snapshot.executionBlocked) {
-      return 'Signal techniquement confirmé, mais NON EXÉCUTABLE dans ce budget.';
+      return 'Conditions techniquement réunies, mais NON EXÉCUTABLE dans ce budget.';
     }
-    if (snapshot.state === 'CONFIRMÉ') return "Toutes les conditions d'entrée sont réunies.";
+    if (snapshot.state === 'CONFIRMÉ') return 'Toutes les conditions sont réunies, mais non validé par le labo 12 mois.';
     if (snapshot.state === 'POTENTIEL' && snapshot.potentialTier === 'risky') {
       return (
         `Potentiel ${snapshot.direction} : toutes les conditions techniques sont réunies, ` +
@@ -2012,12 +2127,13 @@ function renderScalp() {
 
     <article class="card">
       <h3>SCORE DE CONFIANCE ${scoreLabel(snapshot.score)}/100</h3>
+                  <p class="muted tiny" style="margin-top:2px">non validé par le labo 12 mois</p>
       <div class="progress"><i style="width:${snapshot.score == null ? 0 : Math.min(100, Math.max(0, snapshot.score))}%"></i></div>
       <p class="muted tiny">Indice de qualité de la configuration, calculé par le moteur M5. La lecture ${snapshot.mode.entryLabel} affiche la même note : ce n'est pas une seconde mesure. Ce n'est pas une probabilité de gain.</p>
     </article>
 
     <article class="card">
-      <h3>SIGNAL D'ENTRÉE${snapshot.mode.entryLabel === 'M5' ? '' : ' · MOTEUR M5'}</h3>
+      <h3>NIVEAUX THÉORIQUES${snapshot.mode.entryLabel === 'M5' ? '' : ' · MOTEUR M5'}</h3>
       <div class="levels">${levelsHtml}</div>
       ${levels?.message ? `<p class="muted tiny" style="margin-top:8px">${levels.message}</p>` : ''}
     </article>
@@ -3186,7 +3302,19 @@ function wire() {
       render();
       return;
     }
-    const modeButton = event.target.closest && event.target.closest('[data-pr-mode]');
+    const exportForward = event.target.closest && event.target.closest('#pr-forward-export');
+        if (exportForward) {
+          const blob = new Blob([prForwardText(state.prForward, now())], { type: 'text/plain;charset=utf-8' });
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = `forward-pr-${nyDayKey(now())}.txt`;
+          link.click();
+          URL.revokeObjectURL(url);
+          toast(`${state.prForward.length} enregistrement(s) exporté(s).`, 'ok');
+          return;
+        }
+        const modeButton = event.target.closest && event.target.closest('[data-pr-mode]');
     if (modeButton) {
       state.settings.prNotifMode = modeButton.dataset.prMode === 'signal' ? PR_NOTIF_MODES.SIGNAL : PR_NOTIF_MODES.ALL;
       persist(STORAGE.settings, state.settings);

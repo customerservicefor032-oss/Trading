@@ -67,6 +67,7 @@ struct SMC_Filters
    double rsiM15;
    double rsiM5;
    int    bias;           // +1 haussier, -1 baissier, 0 neutre
+   bool   dataOk;         // toutes les lectures H1 / RSI ont abouti
   };
 
 //--- position du panneau a l'ecran

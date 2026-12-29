@@ -1,0 +1,106 @@
+{
+  "importedAt": "2026-12-20T13:31:33.078Z",
+  "source": {
+    "file": "FIXTURE-XAUUSD-M15.csv",
+    "rawCopy": "/workspace/project/research/mt5-import/out/raw/XAUUSD-M15-fa6d63291b8b.csv",
+    "rawSha256": "fa6d63291b8b54a6b0101948756f19b4a3ff90d83f2e903d39238de220f1852e",
+    "delimiter": "tabulation",
+    "header": "<date> | <time> | <open> | <high> | <low> | <close> | <tickvol> | <vol> | <spread>",
+    "rejectedLines": [],
+    "rejectedCount": 0
+  },
+  "series": {
+    "symbol": "XAUUSD",
+    "timeframe": "M15",
+    "tfSeconds": 900,
+    "timezoneOffsetHours": 2,
+    "timezoneName": "GMT+2 hiver / GMT+3 été (typique MT5)",
+    "candles": 1996,
+    "from": "2026-01-08T06:15:00.000Z",
+    "to": "2026-02-09T16:15:00.000Z",
+    "days": 32,
+    "expectedBars": 3113,
+    "coveragePercent": 64.12,
+    "canonicalSha256": "7aefcf3bcc52a0fecac3f8ac4354482768f01bcc14a698406c1f183a2d3474d2",
+    "canonicalFile": "XAUUSD-M15-fa6d63291b8b.json.gz"
+  },
+  "quality": {
+    "duplicates": 1,
+    "duplicateSamples": [
+      "2026-01-27T19:30:00.000Z"
+    ],
+    "misaligned": 0,
+    "incoherentOhlc": 0,
+    "flatCandles": 1,
+    "unclosed": 0,
+    "gaps": 23,
+    "missingBarsTotal": 1118,
+    "largestGaps": [
+      {
+        "after": "2026-01-09T20:45:00.000Z",
+        "until": "2026-01-12T00:00:00.000Z",
+        "missingBars": 204
+      },
+      {
+        "after": "2026-01-16T20:45:00.000Z",
+        "until": "2026-01-19T00:00:00.000Z",
+        "missingBars": 204
+      },
+      {
+        "after": "2026-01-23T20:45:00.000Z",
+        "until": "2026-01-26T00:00:00.000Z",
+        "missingBars": 204
+      },
+      {
+        "after": "2026-01-30T20:45:00.000Z",
+        "until": "2026-02-02T00:00:00.000Z",
+        "missingBars": 204
+      },
+      {
+        "after": "2026-02-06T20:45:00.000Z",
+        "until": "2026-02-09T00:00:00.000Z",
+        "missingBars": 204
+      },
+      {
+        "after": "2026-01-19T16:30:00.000Z",
+        "until": "2026-01-20T00:00:00.000Z",
+        "missingBars": 29
+      },
+      {
+        "after": "2026-01-21T09:15:00.000Z",
+        "until": "2026-01-21T10:45:00.000Z",
+        "missingBars": 5
+      },
+      {
+        "after": "2026-01-08T21:45:00.000Z",
+        "until": "2026-01-08T23:00:00.000Z",
+        "missingBars": 4
+      },
+      {
+        "after": "2026-01-12T21:45:00.000Z",
+        "until": "2026-01-12T23:00:00.000Z",
+        "missingBars": 4
+      },
+      {
+        "after": "2026-01-13T21:45:00.000Z",
+        "until": "2026-01-13T23:00:00.000Z",
+        "missingBars": 4
+      }
+    ],
+    "weeklyOpenPattern": {
+      "01 00:00 j1": 3,
+      "02 00:00 j1": 2
+    },
+    "spread": {
+      "n": 1996,
+      "min": 25,
+      "median": 25,
+      "p95": 25,
+      "max": 25
+    },
+    "issues": [
+      "1 horodatage(s) en double — le fichier contient des lignes répétées",
+      "couverture 64.1 % — trous importants"
+    ]
+  }
+}

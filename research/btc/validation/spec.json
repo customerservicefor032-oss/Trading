@@ -1,0 +1,57 @@
+{
+  "name": "BTC Trend Breakout v2",
+  "version": "2.0.0",
+  "frozenAt": "2026-12-20",
+  "status": "figée — aucun paramètre modifiable après cette date",
+
+  "timeframes": { "direction": 14400, "entry": 900, "trigger": 300 },
+
+  "direction": {
+    "timeframe": "H4",
+    "fast": 50,
+    "slow": 200,
+    "rule": "EMA50 > EMA200 => BUY uniquement ; EMA50 < EMA200 => SELL uniquement ; égalité => aucun signal"
+  },
+
+  "entry": {
+    "timeframe": "M15",
+    "breakoutLookback": 20,
+    "rule": "clôture > maximum des 20 hauts M15 précédents (BUY) ; clôture < minimum des 20 bas (SELL)",
+    "fill": "clôture de la bougie M15 qui déclenche"
+  },
+
+  "risk": {
+    "atrPeriod": 14,
+    "atrTimeframe": "M15",
+    "stopAtrMultiple": 1.5,
+    "maxRiskPercent": 1,
+    "refuseIfMinLotExceedsBudget": true
+  },
+
+  "exit": {
+    "tp1R": 2,
+    "tp2R": 4,
+    "testedExit": "tp2",
+    "maxHoldHours": 24,
+    "maxHoldBarsM5": 288,
+    "sameBarStopAndTarget": "stop retenu (hypothèse défavorable)"
+  },
+
+  "constraints": {
+    "onePositionAtATime": true,
+    "oneEntryPerHour": true
+  },
+
+  "validation": {
+    "sealedWindowDays": 438,
+    "decisionCriteria": {
+      "netR_S2_strictlyPositive": true,
+      "profitFactor_min": 1.15,
+      "tStat_min": 1.96,
+      "positiveSubPeriods_min": 2,
+      "positiveSubPeriods_total": 3,
+      "maxDrawdownR_max": 25,
+      "minTrades": 100
+    }
+  }
+}

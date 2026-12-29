@@ -1,0 +1,1439 @@
+{
+  "generatedAt": "2026-12-20T12:53:42.558Z",
+  "mode": "M15_SCALPING",
+  "direction": "SELL",
+  "targetR": 2,
+  "series": {
+    "XAUUSD": {
+      "hash": "a75b6fc8d395f38ec6d778ee24ffb5783bb73c52162f571cc6d309855c5686aa",
+      "evaluations": 22792,
+      "lookAhead": 0,
+      "signals": 275,
+      "trades": 88,
+      "scenarios": {
+        "S0": {
+          "n": 88,
+          "winRate": 0.48863636363636365,
+          "profitFactor": 1.9111111111111112,
+          "netR": 41,
+          "expectancyR": 0.4659090909090909,
+          "tStat": 2.897888981870929,
+          "maxDrawdownR": 10,
+          "worstLosingStreak": 10,
+          "meanRiskUsd": 20.157498060307955
+        },
+        "S1": {
+          "n": 88,
+          "winRate": 0.48863636363636365,
+          "profitFactor": 1.858726067394702,
+          "netR": 39.373230744789495,
+          "expectancyR": 0.44742307664533515,
+          "tStat": 2.782085817627303,
+          "maxDrawdownR": 10.221919171644274,
+          "worstLosingStreak": 10,
+          "meanRiskUsd": 20.157498060307955
+        },
+        "S2": {
+          "n": 88,
+          "winRate": 0.48863636363636365,
+          "profitFactor": 1.743740485152588,
+          "netR": 35.577435815964904,
+          "expectancyR": 0.40428904336323757,
+          "tStat": 2.5119574174181385,
+          "maxDrawdownR": 10.739730572147595,
+          "worstLosingStreak": 10,
+          "meanRiskUsd": 20.157498060307955
+        },
+        "S3": {
+          "n": 88,
+          "winRate": 0.48863636363636365,
+          "profitFactor": 1.5951035310005435,
+          "netR": 30.154871631929822,
+          "expectancyR": 0.34266899581738436,
+          "tStat": 2.12639137421192,
+          "maxDrawdownR": 11.479461144295191,
+          "worstLosingStreak": 10,
+          "meanRiskUsd": 20.157498060307955
+        }
+      },
+      "tradeList": [
+        {
+          "epoch": 1767015900,
+          "risk": 17.712698709759024,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1767017700,
+          "risk": 21.201816744638563,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1767021300,
+          "risk": 26.33564265003224,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1767107700,
+          "risk": 15.99678864888483,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1767371400,
+          "risk": 16.78066211107125,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1769793300,
+          "risk": 75.70503902942892,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1769797800,
+          "risk": 93.06825334375844,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1769799600,
+          "risk": 101.71507558722078,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1770325200,
+          "risk": 37.89538590862503,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1771253100,
+          "risk": 11.463705204491816,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1773337500,
+          "risk": 18.11501314682664,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1773348300,
+          "risk": 17.621805492227395,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1773413100,
+          "risk": 17.429576179429205,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1773414900,
+          "risk": 22.79504272614031,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1773418500,
+          "risk": 25.316395259821547,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1773836100,
+          "risk": 21.006291345508544,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1773839700,
+          "risk": 24.995111206764705,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1773922500,
+          "risk": 36.73736144864233,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1773925200,
+          "risk": 43.31277809863968,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1774032300,
+          "risk": 34.80258058507479,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1774555200,
+          "risk": 26.23153515028207,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1776782700,
+          "risk": 18.00033282441109,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1776790800,
+          "risk": 19.953434691065013,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1776801600,
+          "risk": 22.187989497259878,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1776967200,
+          "risk": 23.023236028032443,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1777378500,
+          "risk": 18.84230438542272,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1777467600,
+          "risk": 13.37589075505457,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1777471200,
+          "risk": 16.838686897519437,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1778784300,
+          "risk": 11.567775814923152,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1778791500,
+          "risk": 10.69264787215252,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1778852700,
+          "risk": 20.538502516252265,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1779884100,
+          "risk": 15.267109838710894,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1779887700,
+          "risk": 19.99889561910186,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1780674300,
+          "risk": 22.41380499996012,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1781093700,
+          "risk": 19.322080052825186,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1781118900,
+          "risk": 19.860962212921095,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1781797500,
+          "risk": 17.76356830588429,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1782304200,
+          "risk": 17.649664019687407,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1782306900,
+          "risk": 21.282679246083717,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1782308700,
+          "risk": 24.07988669687802,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1782824400,
+          "risk": 12.492929609426028,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1783962000,
+          "risk": 15.891580611678819,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1784134800,
+          "risk": 13.123545342734815,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1784223900,
+          "risk": 15.682170476019564,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1784919600,
+          "risk": 9.546579221365846,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1785333600,
+          "risk": 10.501410040891187,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1785506400,
+          "risk": 11.8474553873898,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1785764700,
+          "risk": 11.919362039258885,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1787082300,
+          "risk": 10.89741675618825,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1787932800,
+          "risk": 29.043323666653123,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1787934600,
+          "risk": 32.339192345226365,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1788185700,
+          "risk": 14.420137789955334,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1788291900,
+          "risk": 13.600458579955557,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1788884100,
+          "risk": 15.010324605724236,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1788894000,
+          "risk": 14.106149071625623,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1788901200,
+          "risk": 12.980514806097744,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1789042500,
+          "risk": 12.180081070669075,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1789044300,
+          "risk": 17.058513780321846,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1790172900,
+          "risk": 13.72415126265605,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1790606700,
+          "risk": 16.61781265587706,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1790790300,
+          "risk": 12.248843463245976,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1791376200,
+          "risk": 11.996756772402478,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1791914400,
+          "risk": 8.972198257283708,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1792677600,
+          "risk": 15.722918446455424,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1792698300,
+          "risk": 11.38700759663152,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1793366100,
+          "risk": 12.878740267683042,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1793368800,
+          "risk": 14.654470615196715,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1793371500,
+          "risk": 16.950281319820533,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1793382300,
+          "risk": 14.04741458396802,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1794328200,
+          "risk": 15.824202199165029,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1794406500,
+          "risk": 8.601422230206481,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1794408300,
+          "risk": 9.903547739310852,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1794420900,
+          "risk": 9.594567161738723,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1794489300,
+          "risk": 12.179613659588995,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1794492000,
+          "risk": 15.655169901646332,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1794495600,
+          "risk": 18.793100467537442,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1795030200,
+          "risk": 12.941060563649899,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1795118400,
+          "risk": 13.608154131897209,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1795124700,
+          "risk": 15.509904834241752,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1795536000,
+          "risk": 18.611377691767757,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1795614300,
+          "risk": 20.049369936271887,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1795620600,
+          "risk": 24.08103264227384,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1795786200,
+          "risk": 12.421376535237414,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1796923800,
+          "risk": 24.91702112501889,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1797001200,
+          "risk": 16.821228881431125,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1797003900,
+          "risk": 17.547891710096337,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1797264000,
+          "risk": 14.507894748016497,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1797606900,
+          "risk": 11.552141854187084,
+          "grossR": -1,
+          "exit": "STOP"
+        }
+      ]
+    },
+    "XAUT_OOS": {
+      "hash": "dded148cb254f3e139c8eb9b416cd80a9575d54a07d561396c8e5c0bf32aaf3b",
+      "from": "2020-01-24T14:30:00.000Z",
+      "to": "2025-12-22T00:00:00.000Z",
+      "evaluations": 113192,
+      "lookAhead": 0,
+      "signals": 301,
+      "trades": 111,
+      "scenarios": {
+        "S0": {
+          "n": 111,
+          "winRate": 0.27927927927927926,
+          "profitFactor": 0.6305461489343389,
+          "netR": -28.81092643741734,
+          "expectancyR": -0.25955789583258865,
+          "tStat": -2.265385421337716,
+          "maxDrawdownR": 28.81092643741734,
+          "worstLosingStreak": 11,
+          "meanRiskUsd": 8.48257319346212
+        },
+        "S1": {
+          "n": 111,
+          "winRate": 0.2702702702702703,
+          "profitFactor": 0.58965249629975,
+          "netR": -33.33032824922445,
+          "expectancyR": -0.30027322747049057,
+          "tStat": -2.623207709729526,
+          "maxDrawdownR": 33.33032824922445,
+          "worstLosingStreak": 11,
+          "meanRiskUsd": 8.48257319346212
+        },
+        "S2": {
+          "n": 111,
+          "winRate": 0.26126126126126126,
+          "profitFactor": 0.5066830826669666,
+          "netR": -43.87559914344107,
+          "expectancyR": -0.3952756679589286,
+          "tStat": -3.45930443931395,
+          "maxDrawdownR": 43.87559914344107,
+          "worstLosingStreak": 11,
+          "meanRiskUsd": 8.48257319346212
+        },
+        "S3": {
+          "n": 111,
+          "winRate": 0.26126126126126126,
+          "profitFactor": 0.4104691109594063,
+          "netR": -58.940271849464835,
+          "expectancyR": -0.5309934400852688,
+          "tStat": -4.6541536112312505,
+          "maxDrawdownR": 58.940271849464835,
+          "worstLosingStreak": 11,
+          "meanRiskUsd": 8.48257319346212
+        }
+      },
+      "byYear": {
+        "2020": {
+          "n": 19,
+          "winRate": 0.21052631578947367,
+          "profitFactor": 0.3643382058814653,
+          "netR": -10.802037793455312,
+          "expectancyR": -0.5685283049187007,
+          "tStat": -2.140218426287371,
+          "maxDrawdownR": 12.049680385743324,
+          "worstLosingStreak": 6,
+          "meanRiskUsd": 8.169219143259314
+        },
+        "2021": {
+          "n": 31,
+          "winRate": 0.3225806451612903,
+          "profitFactor": 0.6634956519198415,
+          "netR": -7.874987214249638,
+          "expectancyR": -0.2540318456209561,
+          "tStat": -1.0895555163546293,
+          "maxDrawdownR": 10.776938202761562,
+          "worstLosingStreak": 6,
+          "meanRiskUsd": 6.462430348038512
+        },
+        "2022": {
+          "n": 24,
+          "winRate": 0.375,
+          "profitFactor": 0.7601456928547912,
+          "netR": -3.8434320257088084,
+          "expectancyR": -0.16014300107120036,
+          "tStat": -0.6217721860906967,
+          "maxDrawdownR": 7.904203768679751,
+          "worstLosingStreak": 3,
+          "meanRiskUsd": 9.396475291645373
+        },
+        "2023": {
+          "n": 5,
+          "winRate": 0,
+          "profitFactor": 0,
+          "netR": -4.434766857844223,
+          "expectancyR": -0.8869533715688446,
+          "tStat": -4.1842457793931125,
+          "maxDrawdownR": 4.434766857844223,
+          "worstLosingStreak": 5,
+          "meanRiskUsd": 6.941989616544243
+        },
+        "2024": {
+          "n": 7,
+          "winRate": 0.2857142857142857,
+          "profitFactor": 0.6592943465425101,
+          "netR": -1.9280030335151421,
+          "expectancyR": -0.27542900478787746,
+          "tStat": -0.49814595807636475,
+          "maxDrawdownR": 3.4754359004786215,
+          "worstLosingStreak": 3,
+          "meanRiskUsd": 8.169437968195812
+        },
+        "2025": {
+          "n": 25,
+          "winRate": 0.16,
+          "profitFactor": 0.33149244702467756,
+          "netR": -14.992372218667942,
+          "expectancyR": -0.5996948887467177,
+          "tStat": -2.704330350194052,
+          "maxDrawdownR": 14.992372218667942,
+          "worstLosingStreak": 10,
+          "meanRiskUsd": 10.74414796414374
+        }
+      },
+      "tradeList": [
+        {
+          "epoch": 1584715500,
+          "risk": 8.007444025273344,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1584724500,
+          "risk": 8.273036451141934,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1589819400,
+          "risk": 6.07801642323102,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1597860900,
+          "risk": 12.853402350740907,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1598445900,
+          "risk": 6.5744062619148735,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1599570000,
+          "risk": 10.435458822285227,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1600698600,
+          "risk": 11.455073698119122,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1600890300,
+          "risk": 6.359435206544731,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1602006300,
+          "risk": 10.291756859824545,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1602010800,
+          "risk": 10.33417415317058,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1603893600,
+          "risk": 5.614940382642317,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1603995300,
+          "risk": 6.7083864569719935,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1605105900,
+          "risk": 7.0424985688785,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1605640500,
+          "risk": 6.645864451371381,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1605646800,
+          "risk": 7.018093509694609,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1605710700,
+          "risk": 8.844112226571724,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1606147200,
+          "risk": 7.253279043457951,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1606224600,
+          "risk": 7.598377212136029,
+          "grossR": 0.6448745387599177,
+          "exit": "EXPIRATION"
+        },
+        {
+          "epoch": 1609247700,
+          "risk": 7.827407617956169,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1610118900,
+          "risk": 13.041829596665139,
+          "grossR": 0.9891250230181245,
+          "exit": "EXPIRATION"
+        },
+        {
+          "epoch": 1610743500,
+          "risk": 9.79358950765345,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1611327600,
+          "risk": 8.457319312905383,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1611753300,
+          "risk": 6.81884486928675,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1611755100,
+          "risk": 7.831810116884981,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1611781200,
+          "risk": 5.665223159917559,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1612456200,
+          "risk": 5.633352266234851,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1614260700,
+          "risk": 5.071838461178913,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1614346200,
+          "risk": 5.726632808452223,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1614348900,
+          "risk": 5.895376195397148,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1614366000,
+          "risk": 5.587076320037795,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1614371400,
+          "risk": 6.566389239024147,
+          "grossR": 1.1574093041626283,
+          "exit": "EXPIRATION"
+        },
+        {
+          "epoch": 1614696300,
+          "risk": 9.702674129981233,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1614778200,
+          "risk": 5.060660354910624,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1614879000,
+          "risk": 6.2508865300562775,
+          "grossR": 1.2798184643943578,
+          "exit": "EXPIRATION"
+        },
+        {
+          "epoch": 1615215600,
+          "risk": 5.235939671618098,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1615219200,
+          "risk": 6.717793965042802,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1623423600,
+          "risk": 5.152619745191032,
+          "grossR": 1.7272766942109947,
+          "exit": "EXPIRATION"
+        },
+        {
+          "epoch": 1623876300,
+          "risk": 5.894647460542956,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1623939300,
+          "risk": 5.073381508061857,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1623942900,
+          "risk": 5.705453437415599,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1624969800,
+          "risk": 5.264469266668584,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1624976100,
+          "risk": 5.577781850658539,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1628258400,
+          "risk": 5.71783229931566,
+          "grossR": 0.03497829064062532,
+          "exit": "EXPIRATION"
+        },
+        {
+          "epoch": 1635512400,
+          "risk": 5.737245614335507,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1635944400,
+          "risk": 5.591182512139085,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1635948900,
+          "risk": 5.735678360355223,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1637603100,
+          "risk": 9.162069006816182,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1638381600,
+          "risk": 5.075209931167819,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1638383400,
+          "risk": 5.0372983590173135,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1638974700,
+          "risk": 6.553234932261148,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1643230800,
+          "risk": 8.291411309950263,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1644260400,
+          "risk": 9.193831996062272,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1645794900,
+          "risk": 8.28308622794657,
+          "grossR": 1.0141147597448716,
+          "exit": "EXPIRATION"
+        },
+        {
+          "epoch": 1647007200,
+          "risk": 7.524882869226303,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1647353700,
+          "risk": 5.157971968676293,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1648558800,
+          "risk": 5.43381584959684,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1650888900,
+          "risk": 7.591488158797574,
+          "grossR": 1.198710952272798,
+          "exit": "EXPIRATION"
+        },
+        {
+          "epoch": 1652195700,
+          "risk": 7.406397872315438,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1652374800,
+          "risk": 18.64768091617384,
+          "grossR": 0.7936643739524512,
+          "exit": "EXPIRATION"
+        },
+        {
+          "epoch": 1654027200,
+          "risk": 26.422876897844844,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1655312400,
+          "risk": 6.200743281076257,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1657220400,
+          "risk": 15.745815364398595,
+          "grossR": 0.2857902176456694,
+          "exit": "EXPIRATION"
+        },
+        {
+          "epoch": 1657647000,
+          "risk": 5.864127026331062,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1660565700,
+          "risk": 8.884236861356385,
+          "grossR": -0.42772385060204215,
+          "exit": "EXPIRATION"
+        },
+        {
+          "epoch": 1661170500,
+          "risk": 6.1584000399604975,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1661871600,
+          "risk": 6.390126854679238,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1663269300,
+          "risk": 7.221250827385347,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1663677000,
+          "risk": 9.782617432468896,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1665147600,
+          "risk": 6.237339591757063,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1665764100,
+          "risk": 6.675455714909731,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1666962000,
+          "risk": 6.01712337258823,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1669147200,
+          "risk": 14.568349580086988,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1670262300,
+          "risk": 10.412355860921934,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1670264100,
+          "risk": 11.404021124978499,
+          "grossR": -0.6927381064470788,
+          "exit": "EXPIRATION"
+        },
+        {
+          "epoch": 1675701900,
+          "risk": 8.735927098330194,
+          "grossR": 0.04578792788650307,
+          "exit": "EXPIRATION"
+        },
+        {
+          "epoch": 1676045700,
+          "risk": 7.527435625438329,
+          "grossR": -0.7439452528926866,
+          "exit": "EXPIRATION"
+        },
+        {
+          "epoch": 1686832200,
+          "risk": 6.095685267390536,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1701788400,
+          "risk": 5.77336004916765,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1701791100,
+          "risk": 6.577540042394503,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1704293100,
+          "risk": 6.003372903032414,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1704302100,
+          "risk": 6.35317872853625,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1710270000,
+          "risk": 6.602344376550718,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1716475500,
+          "risk": 7.252796680097163,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1717784100,
+          "risk": 8.671471403897613,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1731535200,
+          "risk": 7.617730063586805,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1734553800,
+          "risk": 14.685171621669724,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1739992500,
+          "risk": 7.748519621799915,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1744134300,
+          "risk": 9.227053886283102,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1745418600,
+          "risk": 19.44144821157306,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1745586900,
+          "risk": 11.733416315615614,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1746101700,
+          "risk": 8.46890081210131,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1746201600,
+          "risk": 10.68348261024039,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1747241100,
+          "risk": 9.003439934180733,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1747249200,
+          "risk": 7.586258419023579,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1747397700,
+          "risk": 10.95408278181776,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1749240000,
+          "risk": 6.775654528531504,
+          "grossR": -0.11806977416446982,
+          "exit": "EXPIRATION"
+        },
+        {
+          "epoch": 1750767300,
+          "risk": 7.938505867738968,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1750773600,
+          "risk": 10.577347452527647,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1750860000,
+          "risk": 5.098025241748019,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1751026500,
+          "risk": 5.0066363786572765,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1751031000,
+          "risk": 5.23328661595724,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1753889400,
+          "risk": 5.657545971469062,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1753902000,
+          "risk": 5.841054503483065,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1753904700,
+          "risk": 6.554791087519334,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1754915400,
+          "risk": 6.702011054773266,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1761067800,
+          "risk": 23.64639144271314,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1761145200,
+          "risk": 24.674623430151314,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1761572700,
+          "risk": 14.527269875171896,
+          "grossR": 2,
+          "exit": "TARGET"
+        },
+        {
+          "epoch": 1761577200,
+          "risk": 14.876098619180539,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1761767100,
+          "risk": 14.786663859901637,
+          "grossR": -1,
+          "exit": "STOP"
+        },
+        {
+          "epoch": 1762290000,
+          "risk": 15.86119058143413,
+          "grossR": -1,
+          "exit": "STOP"
+        }
+      ]
+    }
+  },
+  "placebo": {
+    "XAUUSD": {
+      "real": {
+        "n": 88,
+        "winRate": 0.48863636363636365,
+        "profitFactor": 1.9111111111111112,
+        "meanR": 0.4659090909090909,
+        "tStat": 2.897888981870929
+      },
+      "random": {
+        "n": 352,
+        "winRate": 0.3693181818181818,
+        "profitFactor": 1.1711711711711712,
+        "meanR": 0.10795454545454546,
+        "tStat": 1.3969077819782332
+      },
+      "shifted": {
+        "n": 274,
+        "winRate": 0.5766423357664233,
+        "profitFactor": 2.7241379310344827,
+        "meanR": 0.7299270072992701,
+        "tStat": 8.136404407159922
+      },
+      "welchRandom": 2.0066445510806514,
+      "welchShift": -1.4340157740390316
+    },
+    "XAUT": {
+      "real": {
+        "n": 111,
+        "winRate": 0.27927927927927926,
+        "profitFactor": 0.6305461489343389,
+        "meanR": -0.25955789583258865,
+        "tStat": -2.265385421337716
+      },
+      "random": {
+        "n": 444,
+        "winRate": 0.3310810810810811,
+        "profitFactor": 0.927425653681621,
+        "meanR": -0.047075299868392956,
+        "tStat": -0.7342377126474217
+      },
+      "shifted": {
+        "n": 301,
+        "winRate": 0.5182724252491694,
+        "profitFactor": 2.055732131459101,
+        "meanR": 0.483900504133172,
+        "tStat": 5.853950254292425
+      },
+      "welchRandom": -1.6183665720742257,
+      "welchShift": -5.262229246587304
+    }
+  },
+  "multipleTesting": {
+    "implicitTests": 12,
+    "bonferroniZ": 2.394,
+    "note": "2 modes × 3 objectifs, puis 2 sens = 12 tests implicites"
+  }
+}

@@ -1,0 +1,93 @@
+{
+  "project": "BTC Trend Breakout v2 — validation finale",
+  "frozenAt": "2026-12-20T12:17:06.568Z",
+  "spec": {
+    "file": "research/btc/validation/spec.json",
+    "sha256": "c4aea9e4afcd279d267616a3385ea6b551a6e5cd23aa4205bf03f0bd2dcd5324"
+  },
+  "engine": {
+    "file": "research/btc/validation/engine.mjs",
+    "sha256": "fc93f79136769046a202da0bb8380ea9508af9d82f0511c40b087681b93171d9"
+  },
+  "conformance": {
+    "file": "research/btc/validation/conformance.mjs",
+    "sha256": "cdb63acd443227da59e9ef3260954f71c7dec13c6061be54387500bbda0047ed",
+    "result": "14/14"
+  },
+  "data": {
+    "file": "research/btc/data/bitstamp-m5.json.gz",
+    "sha256File": "c489f88d40dd658c7c04a6efbe4e881ed1f5aebaaf4b544969f208763f279e8b",
+    "sha256Epochs": "5b5b23be3cad3064dab5db4eef0287b0641217f855b978feb9d7ff8bfe5c4077",
+    "source": "Bitstamp BTC/USD M5 — référence de recherche, PAS Weltrade",
+    "candles": 315360,
+    "from": "2023-12-21T12:10:00.000Z",
+    "to": "2026-12-20T12:05:00.000Z"
+  },
+  "windows": {
+    "exploration": {
+      "from": "2023-12-21T12:10:00.000Z",
+      "to": "2025-10-08T12:07:00.000Z",
+      "days": 657,
+      "opened": true
+    },
+    "sealed": {
+      "from": "2025-10-08T12:07:00.000Z",
+      "to": "2026-12-20T12:05:00.000Z",
+      "days": 438,
+      "opened": false,
+      "note": "ouverture unique, aucune donnée consultée avant cette exécution"
+    }
+  },
+  "costs": [
+    {
+      "id": "S0",
+      "priceCost": 0,
+      "label": "brut"
+    },
+    {
+      "id": "S1",
+      "priceCost": 3,
+      "label": "spread 3 (référence Deriv observée)"
+    },
+    {
+      "id": "S2",
+      "priceCost": 19,
+      "label": "spread 10 + slippage 2x2 + commission 5"
+    },
+    {
+      "id": "S3",
+      "priceCost": 50,
+      "label": "spread 30 + slippage 2x5 + commission 10"
+    }
+  ],
+  "reporting": {
+    "subPeriods": 3,
+    "subPeriodSplit": "tiers de temps égaux sur la fenêtre scellée",
+    "volatilityRegime": "terciles de l ATR(M15) sur les 100 bougies précédant l entrée",
+    "placebo": {
+      "count": 2000,
+      "structure": "entrées indépendantes, stop 1,5 ATR(M15), objectif 4 R, expiration 24 h",
+      "seed": 20261220
+    }
+  },
+  "decisionCriteria": {
+    "netR_S2_strictlyPositive": true,
+    "profitFactor_min": 1.15,
+    "tStat_min": 1.96,
+    "positiveSubPeriods_min": 2,
+    "maxDrawdownR_max": 25,
+    "minTrades": 100,
+    "rule": "TOUS les critères doivent être satisfaits, sinon NON VALIDÉ, sans réglage"
+  },
+  "equivalence": {
+    "note": "le moteur gelé reproduit l exploration à 3 % près (entrée strictement à la clôture M15)",
+    "harness": {
+      "trades": 1206,
+      "netR_S2": 154.8
+    },
+    "frozenEngine": {
+      "trades": 1167,
+      "netR_S2": 151.3
+    }
+  }
+}

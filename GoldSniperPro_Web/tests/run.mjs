@@ -573,7 +573,7 @@ function stalledClient() {
 
 section = 'G. integration';
 
-ok(swSrc.includes("const CACHE = 'gsp-v58';"), 'cache gsp-v58');
+ok(swSrc.includes("const CACHE = 'gsp-v59';"), 'cache gsp-v59');
 ok(swSrc.includes("'./js/ui.js'"), 'ui.js dans les assets du SW');
 ok(swSrc.includes("'./tests/'") === false, 'les tests ne sont pas precaches');
 ok(indexHtml.includes('id="freshness"'), 'index: emplacement de l\'age');
@@ -582,8 +582,8 @@ ok(indexHtml.includes('inputmode="decimal"'), 'index: inputmode decimal');
 ok(indexHtml.includes('inputmode="numeric"'), 'index: inputmode numeric');
 ok(!/id="capital"[^>]*type="number"/.test(indexHtml), 'capital n\'est plus type=number');
 ok(!/id="slippage"[^>]*type="number"/.test(indexHtml), 'slippage n\'est plus type=number');
-ok(indexHtml.includes('js/app.js?v=29.5.23'), 'app.js versionne v29.5.23');
-    ok(indexHtml.includes('<span id="build">v29.5.23</span>'), 'bandeau de build v29.5.23');
+ok(indexHtml.includes('js/app.js?v=29.5.24'), 'app.js versionne v29.5.24');
+    ok(indexHtml.includes('<span id="build">v29.5.24</span>'), 'bandeau de build v29.5.24');
 ok(stylesCss.includes('font-size: 16px'), 'champs a 16 px');
 ok(/min-height: 44px/.test(stylesCss), 'cibles tactiles 44 px');
 ok(stylesCss.includes('.live[hidden]'), 'badge LIVE masquable');
@@ -1115,8 +1115,8 @@ section = 'M. historique pagine';
     eq(tRejet.body, '3/4 · attendre BOS', 'P6 texte REJET');
 
     const tSignal = prNotificationText(mk(PR_STATES.SIGNAL_SELL, { checklist: { sensH1: true, zone: true, rejet: true, bos: true }, riskAmount: 2.5, riskUnit: '$' }));
-    eq(tSignal.title, '✅ SIGNAL SELL CONFIRMÉ 4/4', 'P6 titre SIGNAL');
-    ok(tSignal.body.includes('Entrée 3591.00') && tSignal.body.includes('SL 3593.50') && tSignal.body.includes('TP 3583.46') && tSignal.body.includes('Risque 2.50 $'), 'P6 texte SIGNAL');
+    eq(tSignal.title, '✅ 4/4 Pullback+Rejet, vérifier capture avant entrée', 'P6 titre SIGNAL');
+    ok(tSignal.body.includes('3591.00') && tSignal.body.includes('SL 3593.50') && tSignal.body.includes('TP 3583.46') && tSignal.body.includes('Risque 2.50 $'), 'P6 texte SIGNAL');
     ok(tSignal.sound, 'P6 SIGNAL avec son');
 
     const tRange = prNotificationText(mk(PR_STATES.RANGE_H1));
@@ -1295,30 +1295,32 @@ section = 'M. historique pagine';
 
     /* textes imposés */
     const tPot = scalpNotificationText({ event: 'potentiel', direction: 'SELL', score: 67, price: 3589.5, levels: { entry: 3589.0, stopLoss: 3591.7, tp1: 3584.9 } });
-    eq(tPot.title, '👀 POTENTIEL SELL · score 67/100 · prix 3589.50', 'S17 titre potentiel');
-    ok(tPot.body.includes('Entrée prévue 3589.00 · SL 3591.70 · TP 3584.90'), 'S18 niveaux prévus');
-    ok(tPot.body.includes('NE PAS ENTRER, attendre confirmation 70+'), 'S19 avertissement');
+    eq(tPot.title, '👀 Potentiel SELL · note 67/100', 'S17 titre potentiel');
+    ok(tPot.body.includes('prix 3589.50') && tPot.body.includes('note 67/100'), 'S18 prix et note');
+    ok(tPot.body.includes('Aucune alerte contraire'), 'S19 aucune alerte contraire signalee');
     ok(!tPot.sound, 'S20 potentiel silencieux');
 
     const tConf = scalpNotificationText({ event: 'confirme', direction: 'SELL', score: 74, regime: 'TENDANCE', risk: 2.7, adx: 23, levels: { entry: 3589.0, stopLoss: 3591.7, tp1: 3584.9, tp2: 3580.8 } });
-    eq(tConf.title, '✅ SELL CONFIRMÉ · score 74/100 · régime TENDANCE', 'S21 titre confirmé');
-    ok(tConf.body.includes('Entrée 3589.00 · SL 3591.70 · TP1 3584.90 · TP2 3580.80'), 'S22 les deux objectifs');
-    ok(tConf.body.includes('Risque 0.01 lot : 2.70$') && tConf.body.includes('ADX 23'), 'S23 risque et ADX');
+    eq(tConf.title, '⚠️ Conditions SELL réunies', 'S21 titre conditions reunies');
+    ok(tConf.body.includes('niveaux théoriques 3589.00') && tConf.body.includes('TP1 3584.90') && tConf.body.includes('TP2 3580.80'), 'S22 niveaux theoriques');
+    ok(tConf.body.includes('ADX M5 23.0') && tConf.body.includes('régime TENDANCE'), 'S23 regime et ADX etiquete');
+    ok(/confirmé|entrer|signal d.entrée/i.test(`${tConf.title} ${tConf.body}`) === false, 'S23b aucun mot d entree');
     ok(tConf.sound, 'S24 confirmé avec son');
 
     const tInv = scalpNotificationText({ event: 'invalide', direction: 'SELL', score: 61 });
-    eq(tInv.title, '❌ POTENTIEL SELL ANNULÉ', 'S25 titre annulation');
+    eq(tInv.title, '❌ Potentiel SELL annulé', 'S25 titre annulation');
     ok(tInv.body.includes('61') && !tInv.sound, 'S26 score retombé, silencieux');
 
     const tExp = scalpNotificationText({ event: 'expire' });
-    eq(tExp.title, '⏰ SIGNAL EXPIRÉ', 'S27 titre expiration');
-    ok(tExp.body.includes('Ne pas chasser'), 'S28 consigne');
+    eq(tExp.title, '⏰ Niveaux périmés', 'S27 titre expiration');
+    ok(tExp.body.includes('rien à faire'), 'S28 consigne');
     ok(!tExp.sound, 'S29 expiration silencieuse');
 
     /* carte et réglage */
     ok(appSrc.includes('data-scalp-mode="all"') && appSrc.includes('data-scalp-mode="confirm"'), 'S30 deux choix dans la carte scalp');
     ok(appSrc.includes('if (!state.settings.scalpNotifMode) state.settings.scalpNotifMode = SCALP_MODES.ALL;'), 'S31 defaut : potentiel + confirmé');
-    ok(appSrc.includes('`✅ CONFIRMÉ ${v.direction} ${v.score ?? \'—\'}/100`'), 'S32 etat confirme affiche en gros');
+    ok(appSrc.includes('`✅ CONDITIONS RÉUNIES · NON VALIDÉ ${v.direction} ${v.score ?? \'—\'}/100`'), 'S32 conditions reunies affichees en gros');
+    ok(appSrc.includes('non validé par le labo 12 mois'), 'S32b mention du labo sous les scores');
     ok(appSrc.includes('`👀 POTENTIEL ${v.direction} ${v.score ?? \'—\'}/100`'), 'S33 etat potentiel affiche en gros');
     ok(appSrc.includes('Entrée prévue'), 'S34 niveaux visibles dans la carte');
   }
@@ -1347,8 +1349,8 @@ section = 'M. historique pagine';
     /* TP milieu par defaut, bord en TP2 seulement */
     const levels = { entry: 3600, stopLoss: 3602.5, tp1: 3590 };
     const rangeText = scalpNotificationText({ event: 'range_signal', direction: 'SELL', levels: { entry: 3596, stopLoss: 3598.5, tp1: 3592, tp2: 3584 } });
-    ok(rangeText.body.includes('TP1 milieu 3592.00'), 'U1 le milieu est le TP1');
-    ok(rangeText.body.includes('TP2 bord 3584.00'), 'U2 le bord oppose passe en TP2');
+    ok(rangeText.body.includes('TP1 3592.00'), 'U1 le milieu est le TP1');
+    ok(rangeText.body.includes('TP2 3584.00'), 'U2 le bord oppose passe en TP2');
     ok(!rangeText.body.includes('TP milieu'), 'U3 plus de « TP milieu » comme objectif principal');
 
     /* expiration sur prix : 50 % du chemin entree -> TP1 */
@@ -1374,12 +1376,12 @@ section = 'M. historique pagine';
     ok(!apres.notify, 'U7 expiration sur prix notifiee une seule fois');
 
     const textePrix = scalpNotificationText({ event: 'expire', why: 'prix' });
-    eq(textePrix.title, '⏰ SIGNAL EXPIRÉ, prix déjà parti', 'U8 texte prix deja parti');
+    eq(textePrix.title, '⏰ Niveaux périmés, prix déjà parti', 'U8 texte prix deja parti');
     const texteTemps = scalpNotificationText({ event: 'expire', why: 'temps' });
-    eq(texteTemps.title, '⏰ SIGNAL EXPIRÉ', 'U9 texte expiration par le temps');
+    eq(texteTemps.title, '⏰ Niveaux périmés', 'U9 texte expiration par le temps');
 
     /* journal : regime et mode separes */
-    ok(appSrc.includes("mode: 'CONFIRMÉ'"), 'U10 signaux journalises en mode CONFIRME');
+    ok(appSrc.includes("mode: 'CONDITIONS RÉUNIES'"), 'U10 signaux journalises en mode CONDITIONS REUNIES');
     ok(appSrc.includes("regime: Number.isFinite(state.adxM15) ? (state.adxM15 < 20 ? 'RANGE' : 'TENDANCE')"), 'U11 regime ecrit dans le journal');
     ok(appSrc.includes("mode: 'OMBRE 65-69',\n    regime: view.regime"), 'U12 ombre avec regime');
     ok(appSrc.includes('Par stratégie'), 'U13 resume par strategie dans le journal');
@@ -1505,12 +1507,13 @@ section = 'M. historique pagine';
   ok(appSrc.includes('entr'), 'V25 motif de blocage present');
 
   /* V26 : le scalp ne notifie pas en conflit ni en flux inactif. */
-  ok(
-    appSrc.includes("view.kind === 'conflit' ||") &&
-      appSrc.includes("view.kind === 'bloque' ||") &&
-      appSrc.includes("(view.kind === 'range_signal' && !state.settings.rangeNotif)"),
-    'V26 conflit, flux inactif et range non valide muets',
-  );
+  ok(appSrc.includes('function blockReason'), 'V26 les blocages ont une seule source');
+  ok(appSrc.includes("if (view.kind === 'conflit') return 'conflit de régime"), 'V26b conflit muet et journalise');
+  ok(appSrc.includes("if (view.kind === 'bloque') return 'flux inactif'"), 'V26c flux inactif muet');
+  ok(appSrc.includes("return 'signal de tendance en régime range'"), 'V26d tendance en range muette');
+  ok(appSrc.includes("return 'signal de range en régime tendance'"), 'V26e range en tendance muet');
+  ok(appSrc.includes("return 'position suivie en cours'"), 'V26f position suivie en cours muette');
+  ok(appSrc.includes('if (blocked) journalBlock(view, blocked)'), 'V26g chaque blocage est journalise');
   ok(appSrc.includes('if (!view.feedActive) return;'), 'V27 aucune notification si flux inactif');
   ok(appSrc.includes('if (!feedActiveNow()) return;'), 'V28 notifications PR coupees si flux inactif');
   ok(appSrc.includes("kind = 'conflit';"), 'V29 vue scalp : etat conflit');
@@ -1576,6 +1579,131 @@ section = 'M. historique pagine';
   /* V46 : Pullback+Rejet intact. */
   ok(appSrc.includes("from './pullback_rejet.js';"), 'V46 Pullback+Rejet toujours branche');
   ok(appSrc.includes('function prCard'), 'V47 carte Pullback+Rejet intacte');
+}
+
+/* --------------------------- vocabulaire, cassure, forward test (X, Y, Z) */
+
+section = 'X. vocabulaire sans mot d entree';
+{
+  const { scalpNotificationText } = await load('js/scalp_notify.js');
+  const forbidden = /confirmé|entrer|signal d.entrée/i;
+  const events = [
+    { event: 'potentiel', direction: 'BUY', score: 66, price: 3600, regime: 'TENDANCE', adxM15: 24, adx: 21, levels: { entry: 3600, stopLoss: 3598, tp1: 3604 } },
+    { event: 'confirme', direction: 'SELL', score: 78, price: 3600, regime: 'TENDANCE', adxM15: 24, adx: 21, levels: { entry: 3600, stopLoss: 3602, tp1: 3596, tp2: 3592 } },
+    { event: 'invalide', direction: 'SELL', score: 61 },
+    { event: 'expire' },
+    { event: 'expire', why: 'prix' },
+    { event: 'range_signal', direction: 'BUY', score: 72, price: 3600, regime: 'RANGE', adxM15: 14.4, levels: { entry: 3600, stopLoss: 3598, tp1: 3603, tp2: 3606 } },
+  ];
+  for (const view of events) {
+    const text = scalpNotificationText(view);
+    ok(!forbidden.test(`${text.title} ${text.body}`), `X1 ${view.event}${view.why ? ` ${view.why}` : ''} : aucun mot d entree`);
+  }
+  const t = scalpNotificationText(events[1]);
+  eq(t.title, '⚠️ Conditions SELL réunies', 'X2 titre impose');
+  ok(t.body.includes('prix 3600.00') && t.body.includes('note 78/100'), 'X3 prix et score dans le corps');
+  ok(t.body.includes('ADX M15 24.0') && t.body.includes('ADX M5 21.0'), 'X4 ADX etiquete M15 et M5');
+  ok(t.body.includes('régime TENDANCE'), 'X5 regime nomme');
+  ok(t.body.includes('Non validé par le labo 12 mois'), 'X6 verdict du labo rappele');
+
+  const alerte = scalpNotificationText({
+    ...events[1],
+    alerts: ['résistance opposé à 1.20 USD (3601.20)', 'H1 neutre', 'momentum 7/20', 'session Asie, liquidité mince'],
+  });
+  ok(alerte.body.includes('Alertes contraires :'), 'X7 les alertes contraires sont listees');
+  ok(alerte.body.includes('résistance opposé à 1.20 USD') && alerte.body.includes('H1 neutre') &&
+    alerte.body.includes('momentum 7/20') && alerte.body.includes('session Asie'), 'X8 chaque alerte est reprise');
+  ok(appSrc.includes('function contraryAlerts'), 'X9 calcul des alertes contraires present');
+}
+
+section = 'Y. cassure sans rejet';
+{
+  const { PR_STATES, evaluatePullbackRejet } = await load('js/pullback_rejet.js');
+  const fromPivots = (pivots, legCandles, trailing, stepSeconds = 3600, start = 1700000000) => {
+    const out = [];
+    let epoch = start;
+    const walk = (a, b) => {
+      for (let j = 0; j < legCandles; j++) {
+        const close = a + ((b - a) * j) / legCandles;
+        out.push({ epochSeconds: epoch, open: close, high: close + 0.05, low: close - 0.05, close });
+        epoch += stepSeconds;
+      }
+    };
+    for (let i = 0; i < pivots.length - 1; i++) walk(pivots[i], pivots[i + 1]);
+    walk(pivots.at(-1), trailing);
+    return out;
+  };
+  const h1Buy = fromPivots([100, 110, 103, 112, 105, 115], 4, 113);
+  const h1Sell = fromPivots([115, 105, 112, 103, 110, 100], 4, 102);
+  const m15 = fromPivots([105, 100, 108, 103, 110, 104.5], 4, 105.2, 900);
+  const flat = (price) => Array.from({ length: 30 }, (_, i) => ({ epochSeconds: 5000 + i * 60, open: price, high: price + 0.05, low: price - 0.05, close: price }));
+
+  const haut = evaluatePullbackRejet({ h1: h1Buy, m15, m1: flat(120), price: 120 });
+  eq(haut.state, PR_STATES.CASSURE_RES, 'Y1 cloture au-dessus de la resistance : cassure, attente pullback');
+  ok(/au-dessus de la résistance/.test(haut.reason) && /attente du pullback/.test(haut.reason), 'Y2 raison explicite');
+  ok(haut.levels === null, 'Y3 aucune entree proposee sur cassure');
+
+  const bas = evaluatePullbackRejet({ h1: h1Sell, m15, m1: flat(90), price: 90 });
+  eq(bas.state, PR_STATES.CASSURE_SUP, 'Y4 cloture sous le support : cassure, attente pullback');
+  ok(/sous le support/.test(bas.reason), 'Y5 raison explicite pour le support');
+  ok(haut.state.includes('CASSURE') && bas.state.includes('CASSURE'), 'Y6 libelle CASSURE / ATTENTE PULLBACK');
+
+  const { prNotificationText } = await load('js/pr_notify.js');
+  const tCass = prNotificationText(haut);
+  ok(tCass.title === PR_STATES.CASSURE_RES || tCass.title === PR_STATES.CASSURE_SUP, 'Y7 la notification porte l etat de cassure');
+  ok(/pas de rejet/.test(tCass.body) && !tCass.sound, 'Y8 corps sans rejet, silencieux');
+}
+
+section = 'Z. forward test pullback';
+{
+  const { prForwardRecord, prForwardResolve, prForwardText, PR_FORWARD_MAX } = await load('js/pr_forward.js');
+  const base = {
+    state: 'signal',
+    direction: 'BUY',
+    price: 110.2,
+    m1: 110.2,
+    zone: { support: 104.5, resistance: 108, buy: [104.5, 106], sell: [106.5, 108] },
+    checklist: { sensH1: true, zone: true, rejet: true, bos: true },
+    levels: { entry: 110, stopLoss: 108, tp: 114, risk: 2, ratio: 2 },
+  };
+  const trois = { ...base, checklist: { sensH1: true, zone: true, rejet: true, bos: false }, levels: { entry: 109.5, stopLoss: 108, tp: 114, risk: 1.5, ratio: 3 } };
+
+  ok(prForwardRecord({ ...base, checklist: { sensH1: true, zone: false, rejet: false, bos: false } }, 100) === null, 'Z1 moins de 3/4 : rien enregistre');
+  const e3 = prForwardRecord(trois, 100, 'Asie');
+  const e4 = prForwardRecord(base, 200, 'New York');
+  ok(e3 && e3.count === 3 && e3.status === 'open' && e3.session === 'Asie', 'Z2 3/4 enregistre avec session');
+  ok(e4 && e4.count === 4, 'Z3 4/4 enregistre');
+  ok(e3.id !== e4.id, 'Z4 3/4 et 4/4 sont deux lignes distinctes');
+  ok(prForwardRecord(base, 200).id === e4.id, 'Z5 meme zone et meme etat : pas de doublon');
+  eq(PR_FORWARD_MAX, 400, 'Z6 plafond du journal');
+
+  const bougies = (list) => list.map((c) => ({ epochSeconds: c[0], open: c[1], high: c[2], low: c[3], close: c[4] }));
+  const tp = prForwardResolve({ ...e4, at: 1000 }, bougies([[900, 110, 114, 109, 113], [1200, 110, 115, 109.5, 114.5]]));
+  eq(tp.status, 'tp', 'Z7 TP touche : termine');
+  eq(tp.resultR, 2, 'Z8 resultat en R egal au ratio');
+  eq(tp.exitAt, 1200, 'Z9 sortie datee');
+
+  const sl = prForwardResolve({ ...e4, at: 1000 }, bougies([[1200, 110, 113, 107.5, 108]]));
+  eq(sl.status, 'sl', 'Z10 SL touche : termine');
+  eq(sl.resultR, -1, 'Z11 perte plafonnee a -1 R');
+
+  const deux = prForwardResolve({ ...e4, at: 1000 }, bougies([[1200, 110, 115, 107, 114]]));
+  eq(deux.status, 'sl', 'Z12 bougie qui touche tout : SL retenu');
+
+  const avant = prForwardResolve({ ...e4, at: 1000 }, bougies([[900, 110, 115, 107, 114]]));
+  eq(avant.status, 'open', 'Z13 une bougie anterieure ne resout rien');
+
+  const texte = prForwardText([e4, tp, sl], 1700000000);
+  ok(texte.includes('FORWARD TEST'), 'Z14 export titre');
+  ok(/\d{2}\/\d{2} \d{2}:\d{2}/.test(texte), 'Z15 export date');
+  ok(texte.includes('+2.00 R') && texte.includes('-1.00 R'), 'Z16 export porte les resultats');
+  ok(/Bilan : 3 enregistrements · 2 terminés \(1 TP \/ 1 SL\)/.test(texte), 'Z17 bilan TP/SL');
+  ok(prForwardText([]).includes('Aucun enregistrement'), 'Z18 export vide explicite');
+
+  ok(appSrc.includes('function prForwardTrack') && appSrc.includes('prForwardTrack();'), 'Z19 suivi branche dans le calcul');
+  ok(appSrc.includes("prForward: 'gsp.prforward.v1'"), 'Z20 stockage dedie');
+  ok(appSrc.includes('FORWARD TEST · ') && appSrc.includes('pr-forward-export'), 'Z21 carte PR : compteur et export');
+  ok(!read('js/pr_forward.js').includes('evaluatePullbackRejet'), 'Z22 le journal ne touche pas aux regles du module');
 }
 
 /* -------------------------------------------------------------- resultat */

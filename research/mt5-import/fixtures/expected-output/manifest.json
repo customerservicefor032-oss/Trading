@@ -1,0 +1,17 @@
+{
+  "entries": [
+    {
+      "importedAt": "2026-12-20T13:31:33.078Z",
+      "symbol": "XAUUSD",
+      "timeframe": "M15",
+      "rawFile": "FIXTURE-XAUUSD-M15.csv",
+      "rawSha256": "fa6d63291b8b54a6b0101948756f19b4a3ff90d83f2e903d39238de220f1852e",
+      "canonicalSha256": "7aefcf3bcc52a0fecac3f8ac4354482768f01bcc14a698406c1f183a2d3474d2",
+      "candles": 1996,
+      "from": "2026-01-08T06:15:00.000Z",
+      "to": "2026-02-09T16:15:00.000Z",
+      "coveragePercent": 64.12,
+      "issues": 2
+    }
+  ]
+}

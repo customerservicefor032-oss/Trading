@@ -69,6 +69,7 @@ void SMC_ComputeFilters(SMC_Filters &f,
    f.rsiM15 = 0.0;
    f.rsiM5 = 0.0;
    f.bias = 0;
+   f.dataOk = false;
 
    //--- EMA H1 sur barres cloturees
    double e50 = 0.0, e200 = 0.0, e50old = 0.0;
@@ -88,8 +89,14 @@ void SMC_ComputeFilters(SMC_Filters &f,
 
    //--- RSI sur barres cloturees
    double r15 = 0.0, r5 = 0.0;
-   if(SMC_ReadValue(rsiM15H, 1, r15)) f.rsiM15 = r15;
-   if(SMC_ReadValue(rsiM5H, 1, r5))   f.rsiM5 = r5;
+   bool r15ok = SMC_ReadValue(rsiM15H, 1, r15);
+   bool r5ok  = SMC_ReadValue(rsiM5H, 1, r5);
+   if(r15ok) f.rsiM15 = r15;
+   if(r5ok)  f.rsiM5 = r5;
+
+   // Un echec de lecture ne doit jamais etre presente comme une condition
+   // non remplie : dataOk distingue l'absence de donnees du refus.
+   f.dataOk = (f.ema50 > 0.0 && f.ema200 > 0.0 && r15ok && r5ok);
 
    if(f.bias > 0)
      {

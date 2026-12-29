@@ -2,8 +2,8 @@
  * Notifications du moteur scalp M5/M15.
  *
  * Quatre événements, tag unique « scalp » :
- *   POTENTIEL  65-69, silencieux, jamais une entrée ;
- *   CONFIRMÉ   ≥ 70, avec son, une fois par sens + bougie ;
+ *   POTENTIEL  65-69, silencieux, aucune action demandée ;
+ *   CONDITIONS RÉUNIES  ≥ 70, avec son, une fois par sens + bougie ;
  *   INVALIDÉ   le potentiel retombe sous 65 ou change de sens ;
  *   EXPIRÉ     un confirmé non pris au bout de 3 bougies M5 (15 min).
  *
@@ -40,41 +40,76 @@ export const createScalpNotifState = (saved = null) => ({
 const usd = (v) => (Number.isFinite(v) ? v.toFixed(2) : '—');
 const sideOf = (direction) => (direction === 'SELL' ? 'SELL' : 'BUY');
 
-/** Textes imposés pour chaque événement. */
+/** Une alerte contraire dit ce qui peut invalider la lecture, sans détour. */
+const alertsLine = (view) => {
+  const alerts = Array.isArray(view.alerts) ? view.alerts.filter(Boolean) : [];
+  return alerts.length ? `Alertes contraires : ${alerts.join(' · ')}` : 'Aucune alerte contraire repérée.';
+};
+
+const contextLine = (view) => {
+  const adx5 = Number.isFinite(view.adx) ? `ADX M5 ${view.adx.toFixed(1)}` : null;
+  return [
+    `régime ${view.regime || '—'}`,
+    Number.isFinite(view.adxM15) ? `ADX M15 ${view.adxM15.toFixed(1)}` : 'ADX M15 —',
+    adx5,
+  ].filter(Boolean).join(' · ');
+};
+
+/**
+ * Textes de notification. Aucun mot d'entrée : ni « confirmé », ni « entrer »,
+ * ni « signal d'entrée ». Le libellé dit ce qui est réuni, pas ce qu'il faut faire.
+ */
 export function scalpNotificationText(view) {
   const side = sideOf(view.direction);
   const l = view.levels || {};
+  const prices = Number.isFinite(view.price) ? `prix ${usd(view.price)}` : null;
+  const note = `note ${view.score ?? '—'}/100`;
+  const levelsLine = [
+    `niveaux théoriques ${usd(l.entry)}`,
+    `SL ${usd(l.stopLoss)}`,
+    `TP1 ${usd(l.tp1)}`,
+    Number.isFinite(l.tp2) ? `TP2 ${usd(l.tp2)}` : null,
+  ].filter(Boolean).join(' · ');
+  const verdict = 'Non validé par le labo 12 mois : lecture seule.';
 
   if (view.event === 'potentiel') {
     return {
-      title: `👀 POTENTIEL ${side} · score ${view.score ?? '—'}/100 · prix ${usd(view.price)}`,
-      body: `Entrée prévue ${usd(l.entry)} · SL ${usd(l.stopLoss)} · TP ${usd(l.tp1)}\n⚠️ NE PAS ENTRER, attendre confirmation 70+`,
+      title: `👀 Potentiel ${side} · ${note}`,
+      body: [[prices, note].filter(Boolean).join(' · '), contextLine(view), alertsLine(view)].join('\n'),
       sound: false,
     };
   }
   if (view.event === 'confirme') {
     return {
-      title: `✅ ${side} CONFIRMÉ · score ${view.score ?? '—'}/100 · régime ${view.regime || 'TENDANCE'}`,
-      body: `Entrée ${usd(l.entry)} · SL ${usd(l.stopLoss)} · TP1 ${usd(l.tp1)} · TP2 ${usd(l.tp2)}\nRisque 0.01 lot : ${usd(view.risk)}$ · ADX ${Number.isFinite(view.adx) ? Math.round(view.adx) : '—'}`,
+      title: `⚠️ Conditions ${side} réunies`,
+      body: [
+        [prices, note].filter(Boolean).join(' · '),
+        contextLine(view),
+        levelsLine,
+        alertsLine(view),
+        verdict,
+      ].join('\n'),
       sound: true,
     };
   }
   if (view.event === 'invalide') {
-    return {
-      title: `❌ POTENTIEL ${side} ANNULÉ`,
-      body: `score retombé à ${view.score ?? '—'}`,
-      sound: false,
-    };
+    return { title: `❌ Potentiel ${side} annulé`, body: `note retombée à ${view.score ?? '—'}/100`, sound: false };
   }
   if (view.event === 'expire') {
     return view.why === 'prix'
-      ? { title: '⏰ SIGNAL EXPIRÉ, prix déjà parti', body: 'Ne pas chasser le prix.', sound: false }
-      : { title: '⏰ SIGNAL EXPIRÉ', body: 'Ne pas chasser le prix.', sound: false };
+      ? { title: '⏰ Niveaux périmés, prix déjà parti', body: 'Ne pas courir après le prix.', sound: false }
+      : { title: '⏰ Niveaux périmés', body: 'Le contexte a changé, rien à faire.', sound: false };
   }
   if (view.event === 'range_signal') {
     return {
-      title: `✅ REJET ${side} EN RANGE`,
-      body: `Entrée ${usd(l.entry)} · SL ${usd(l.stopLoss)} · TP1 milieu ${usd(l.tp1)} · TP2 bord ${usd(l.tp2)}`,
+      title: `⚠️ Conditions ${side} réunies · rejet de range`,
+      body: [
+        [prices, note].filter(Boolean).join(' · '),
+        contextLine(view),
+        levelsLine,
+        alertsLine(view),
+        'Non validé par le labo 12 mois : -0,168 R/trade sur 12 mois.',
+      ].join('\n'),
       sound: false,
     };
   }

@@ -1,0 +1,136 @@
+{
+  "version": "3.0",
+  "scelle_le": "2026-12-20",
+  "principe": "Spécification figée avant toute exécution. Aucun paramètre ne sera modifié après consultation du test final.",
+
+  "donnees": {
+    "primaire": {
+      "serie": "XAUUSD spot M5 (Deriv frxXAUUSD)",
+      "fichier": "research/gold/data/xauusd-m5.json.gz",
+      "bougies": 69171,
+      "periode": "2025-12-22 → 2026-12-18",
+      "usage": "développement, validation, test final",
+      "fiabilite": "élevée — instrument réel, feed identique à celui de l'application"
+    },
+    "corroboration": {
+      "serie": "Or COMEX GC=F H1 (Yahoo Finance)",
+      "fichier": "research/gold-v3/data/gcf-h1.json.gz",
+      "bougies": 13746,
+      "periode": "2024-07-30 → 2026-12-18",
+      "usage": "corroboration indépendante, autre instrument et autre période",
+      "fiabilite": "élevée mais instrument différent (contrat à terme, base de cotation)"
+    },
+    "proxy_long": {
+      "serie": "XAUT/USD M15 (Bitfinex)",
+      "fichier": "research/gold/data/xaut-m15.json.gz",
+      "bougies": 143987,
+      "periode": "2020-01-24 → 2026-12-20",
+      "usage": "contrôle tertiaire uniquement",
+      "fiabilite": "FAIBLE — jeton, densité 60 % en M15 et 32 % en H4, écart -0,28 % vs spot",
+      "regle": "ne peut jamais fonder un verdict à lui seul"
+    }
+  },
+
+  "decoupage": {
+    "methode": "chronologique, proportions fixes du jeu primaire",
+    "developpement": "40 %",
+    "validation": "30 %",
+    "test_final": "30 %",
+    "regle": "le test final n'est ouvert qu'une seule fois, après sélection sur validation"
+  },
+
+  "concepts": [
+    "MTF_TREND",
+    "BOS",
+    "CHOCH",
+    "EQH_EQL",
+    "LIQUIDITY_SWEEP",
+    "FALSE_BREAKOUT",
+    "BREAKOUT_RETEST",
+    "DOUBLE_CLOSE_BREAK",
+    "SR_ZONE_REJECTION"
+  ],
+
+  "definitions": {
+    "swing": "pivot haut si high[j] > high[j-1], high[j-2], high[j+1], high[j+2]. Confirmé seulement à j+2.",
+    "atr": "ATR(14) sur la série d'entrée (M15 ou H1)",
+    "niveau_casse": "dernier swing haut confirmé pour BUY, dernier swing bas confirmé pour SELL",
+    "MTF_TREND": "BUY si EMA50(H4) > EMA200(H4) et EMA21(H1) > EMA50(H1) et close > EMA20(entrée). Miroir pour SELL.",
+    "BOS": "clôture au-delà du niveau de cassure",
+    "CHOCH": "première cassure de sens opposé après une séquence de cassures dans l'autre sens",
+    "EQH_EQL": "deux swings hauts (ou bas) séparés de moins de 0,05 × ATR ; entrée sur rejet du niveau",
+    "LIQUIDITY_SWEEP": "mèche dépassant le niveau de plus de 0,10 × ATR puis clôture revenue du bon côté",
+    "FALSE_BREAKOUT": "clôture au-delà du niveau, puis clôture revenue en dessous (au-dessus) dans les 2 bougies",
+    "BREAKOUT_RETEST": "cassure, puis retour à moins de 0,10 × ATR du niveau, puis clôture repartant dans le sens de la cassure",
+    "DOUBLE_CLOSE_BREAK": "deux clôtures consécutives au-delà du niveau",
+    "SR_ZONE_REJECTION": "retour dans une zone de swing (largeur 0,20 × ATR) puis clôture rejetant la zone de 0,10 × ATR"
+  },
+
+  "sortie_commune": {
+    "stop": "1,5 × ATR(14) de la série d'entrée",
+    "objectif": "2,0 R",
+    "expiration": "24 heures",
+    "entree": "clôture de la bougie de signal",
+    "positions": "une seule à la fois, par concept et par sens",
+    "note": "sortie identique pour tous les concepts afin d'isoler la qualité de l'entrée"
+  },
+
+  "frais": {
+    "S0": 0.0,
+    "S1": 0.3,
+    "S2": 1.0,
+    "S3": 2.0,
+    "unite": "USD par once, aller-retour",
+    "statut": "HYPOTHÈSES — aucun barème Weltrade fourni",
+    "regle": "un concept doit rester positif en S2 pour être retenu"
+  },
+
+  "tests": {
+    "nombre": "9 concepts × 2 sens = 18, plus 2 tests de session = 20",
+    "correction": "Bonferroni à 5 % pour 20 tests → t critique 2,87",
+    "seuils_developpement": {
+      "trades_minimum": 30,
+      "profit_factor_minimum": 1.10,
+      "t_minimum": 2.87,
+      "net_S2": "strictement positif"
+    },
+    "seuils_validation": {
+      "trades_minimum": 20,
+      "profit_factor_minimum": 1.05,
+      "t_minimum": 1.50,
+      "net_S2": "strictement positif"
+    },
+    "test_final": {
+      "trades_minimum": 15,
+      "profit_factor_minimum": 1.05,
+      "t_minimum": 1.96,
+      "net_S2": "strictement positif",
+      "regle": "ouvert une seule fois, aucun retour en arrière"
+    }
+  },
+
+  "placebo": {
+    "methode": "entrées aléatoires, même stop ATR, même objectif 2 R, même durée",
+    "volume": "4 × le nombre de trades réels",
+    "critere": "Welch t entre réel et placebo doit être > 1,96"
+  },
+
+  "criteres_rejet": [
+    "résultat porté par une seule sous-période",
+    "BUY ou SELL durablement perdant",
+    "avantage annulé par les frais S2",
+    "entrées aléatoires équivalentes ou supérieures",
+    "résultats hors échantillon insuffisants (moins de 15 trades)",
+    "repose sur le proxy XAUT"
+  ],
+
+  "capital": {
+    "usd": 1000,
+    "risque_pct": 1.0,
+    "risque_usd": 10.0,
+    "dimensionnement": "NON CALCULABLE — spécifications Weltrade manquantes (contrat, volume min, pas, levier, marge)",
+    "interdit": "aucune taille de lot ne sera présentée comme un fait"
+  },
+
+  "verdicts_possibles": ["VALIDÉ", "NON VALIDÉ", "DONNÉES INSUFFISANTES"]
+}

@@ -23,6 +23,8 @@ export const PR_STATES = {
   REJET: '🔥 REJET DÉTECTÉ, ATTENDRE BOS',
   RATIO: '❌ RATIO TROP FAIBLE',
   SIGNAL_BUY: '✅ SIGNAL BUY',
+  CASSURE_RES: '📉 CASSURE RÉSISTANCE : ATTENTE PULLBACK',
+  CASSURE_SUP: '📈 CASSURE SUPPORT : ATTENTE PULLBACK',
   SIGNAL_SELL: '✅ SIGNAL SELL',
   ATTENTE: '⏳ ATTENTE',
   DONNEES: '⏳ DONNÉES INSUFFISANTES',
@@ -261,6 +263,16 @@ export function evaluatePullbackRejet({ h1 = [], m15 = [], m1 = [], price = null
   if (between) {
     return { ...base, ...context, direction, state: PR_STATES.MILIEU, checklist, reason:
       `Prix entre les zones ${zone.buy[1].toFixed(2)} et ${zone.sell[0].toFixed(2)} : milieu du range.` };
+  }
+  /* Clôture au-delà de la zone sans rejet : cassure. On ne court pas après le
+     prix, on attend son retour dans la zone. */
+  if (m1Last > zone.resistance) {
+    return { ...base, ...context, direction, state: PR_STATES.CASSURE_RES, checklist, reason:
+      `Clôture ${m1Last.toFixed(2)} au-dessus de la résistance ${zone.resistance.toFixed(2)} sans rejet : cassure, attente du pullback dans la zone.` };
+  }
+  if (m1Last < zone.support) {
+    return { ...base, ...context, direction, state: PR_STATES.CASSURE_SUP, checklist, reason:
+      `Clôture ${m1Last.toFixed(2)} sous le support ${zone.support.toFixed(2)} sans rejet : cassure, attente du pullback dans la zone.` };
   }
   if (progress > opt.chaseRatio) {
     return { ...base, ...context, direction, state: PR_STATES.CHASSE, checklist, reason:

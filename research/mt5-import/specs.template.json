@@ -1,0 +1,51 @@
+{
+  "_lisez_moi": "Recopiez ici les valeurs affichées par MT5. Laissez null si vous ne l'avez pas. Aucune valeur n'est devinée : le script check-specs.mjs refuse de calculer un lot tant qu'un champ obligatoire est null.",
+  "symbol": "XAUUSD",
+  "broker": "Weltrade",
+  "compte": "numéro de compte (facultatif)",
+  "releve_le": null,
+  "releve_par": "MT5 → clic droit sur XAUUSD dans l'Observateur du marché → Spécification",
+
+  "contract_size_oz": null,
+  "volume_min_lots": null,
+  "volume_max_lots": null,
+  "volume_step_lots": null,
+  "digits": null,
+  "point": null,
+  "tick_size": null,
+  "tick_value_usd": null,
+
+  "spread_typique_points": null,
+  "spread_typique_usd": null,
+  "commission_aller_retour_usd_par_lot": null,
+  "swap_long": null,
+  "swap_short": null,
+
+  "levier": null,
+  "marge_initiale_pct": null,
+  "devise_du_compte": "USD",
+  "stop_level_points": null,
+  "freeze_level_points": null,
+
+  "notes": "",
+
+  "_ou_trouver": {
+    "contract_size_oz": "MT5 : Observateur du marché → clic droit XAUUSD → Spécification → onglet « Spécification » → « Taille du contrat » (Contract size). Pour l'or au comptant, c'est typiquement 100 onces, mais NE PAS le supposer.",
+    "volume_min_lots": "Même écran → « Volume minimum » (Volume min).",
+    "volume_max_lots": "Même écran → « Volume maximum » (Volume max).",
+    "volume_step_lots": "Même écran → « Pas de volume » (Volume step).",
+    "digits": "Même écran → « Décimales » (Digits).",
+    "point": "Se déduit des décimales : 10^(-digits). Ne le remplir qu'après avoir lu digits.",
+    "tick_size": "Même écran → « Taille du tick » (Tick size). Peut différer de point.",
+    "tick_value_usd": "Même écran → « Valeur du tick » (Tick value). Exprimée dans la devise du compte.",
+    "spread_typique_points": "MT5 : Observateur du marché → colonne « Spread », en points. Relever à une heure de session active.",
+    "spread_typique_usd": "spread_points × point. À calculer, pas à deviner.",
+    "commission_aller_retour_usd_par_lot": "Non affichée dans MT5 pour tous les comptes. Se trouve dans l'espace client Weltrade ou sur la fiche des conditions de trading du type de compte. Si inconnue : null.",
+    "swap_long": "MT5 : Spécification → « Swap achat » (Swap long).",
+    "swap_short": "MT5 : Spécification → « Swap vente » (Swap short).",
+    "levier": "MT5 : Navigateur → clic droit sur le compte → ou Fichier → Connexion. Aussi visible dans l'espace client Weltrade (ex. 1:500).",
+    "marge_initiale_pct": "MT5 : Spécification → « Marge initiale » (Margin initial). En pourcentage, ex. 0.2 pour 1:500.",
+    "stop_level_points": "MT5 : Spécification → « Niveau de stop » (Stops level). Distance minimale du stop en points.",
+    "freeze_level_points": "MT5 : Spécification → « Niveau de gel » (Freeze level)."
+  }
+}

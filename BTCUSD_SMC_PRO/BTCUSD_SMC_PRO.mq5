@@ -199,6 +199,9 @@ void SMC_Recalculate()
    gSweepDir = 0;
    gCandleOk = false;
    SMC_EvalReset(gEval);
+   // Les conditions repartent de zero : sur sortie anticipee, le panneau ne
+   // doit pas afficher l'evaluation precedente.
+   SMC_ConditionsReset(gCond);
    SMC_ZoneReset(gOb);
    SMC_ZoneReset(gFvg);
    SMC_BreakReset(gBreak);
@@ -238,6 +241,12 @@ void SMC_Recalculate()
                       c5, n5, InpSlopeBars,
                       InpRsiBuyMin, InpRsiBuyMax,
                       InpRsiSellMin, InpRsiSellMax);
+
+   if(!gFilters.dataOk)
+     {
+      gReason = "DONNEES H1 NON CHARGEES";
+      return;
+     }
 
    if(gFilters.bias == 0)
      {
