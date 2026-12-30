@@ -12,6 +12,9 @@ on:
     # minutes environ.
     - cron: '*/10 4-16 * * 1-5'
     - cron: '3,13,23,33,43,53 4-16 * * 1-5'
+  # La derniere bougie de la seance se ferme a 17h00, apres le dernier passage
+  # regulier : sans ces trois executions, son signal ne serait jamais envoye.
+    - cron: '0,5,10 17 * * 1-5'
   workflow_dispatch:
     inputs:
       test:
