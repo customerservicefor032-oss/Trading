@@ -41,7 +41,10 @@ body { padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
   position: fixed;
   inset: 0 0 auto 0;
   z-index: 40;
-  padding: 16px;
+  /* La bannière occupe le haut de l'écran : elle doit passer sous l'encoche et
+     la barre d'état des PWA installées, sinon le titre est rogné. */
+  padding: calc(14px + env(safe-area-inset-top, 0px)) 16px 14px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
   display: grid;
   gap: 4px;
   background: linear-gradient(180deg, #14532D, #052E16);
@@ -106,6 +109,9 @@ body { padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
 .nav-btn small { display: block; font-size: 10px; font-weight: 500; letter-spacing: 0.3px; opacity: 0.75; }
 
 main { padding: 0 16px 32px; display: grid; gap: 14px; }
+.signal-fraicheur { margin: 0; font-size: 12px; color: var(--muted); }
+.signal-fraicheur.tard { color: #FCA5A5; }
+.signal-fraicheur.fini { color: var(--muted); font-style: italic; }
 .signal-unite { margin: 0; font-size: 11px; color: var(--muted); letter-spacing: 0.5px; text-transform: uppercase; }
 
 .price {

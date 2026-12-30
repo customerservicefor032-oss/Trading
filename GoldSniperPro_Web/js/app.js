@@ -17,6 +17,7 @@ const CLE_SON = 'om-son';
 const CLE_ALERTE = 'om-derniere-alerte';
 const CLE_ABONNEMENT = 'om-abonnement';
 const CLE_UNITE = 'om-unite';
+const CLE_PLAN = 'om-plan';
 /* Clé publique VAPID : elle identifie l'expéditeur, elle n'est pas secrète et
    doit être identique à celle du workflow (.github/workflows/signal.yml). */
 const VAPID_PUBLIQUE = 'BDNJClzjYZqEPUhayoizTPIM0D9HHN8oRaat7HB0o1gCDZdFQIh1Bm1ShLj5dqDBEQK-mqU5z9PVthKx_45il3o';
@@ -68,10 +69,50 @@ function afficherCompteARebours() {
 
   const plan = state.confirmes[state.unite] && state.confirmes[state.unite].plan;
   if (!plan) { $('signal-expire').textContent = '—'; return; }
+  afficherFraicheur();
   const reste = plan.expireAt - maintenant;
   $('signal-expire').textContent = reste > 0
     ? `Signal valable encore ${Math.floor(reste / 3600)} h ${String(Math.floor((reste % 3600) / 60)).padStart(2, '0')} min`
     : 'Signal expiré — attends le prochain';
+}
+
+/* Le plan est calculé à la clôture de la bougie. Si le prix a déjà filé vers
+   l'objectif, ou si le stop ou l'objectif ont été touchés depuis, le signal n'a
+   plus la même valeur : on le dit au lieu de laisser courir après. */
+function afficherFraicheur() {
+  const ligne = $('signal-fraicheur');
+  const cible = state.confirmes[state.unite];
+  const prix = state.quote && state.quote.price;
+  if (!ligne) return;
+  if (!cible || !cible.plan || !Number.isFinite(prix)) {
+    ligne.textContent = '';
+    ligne.className = 'signal-fraicheur';
+    return;
+  }
+  const p = cible.plan;
+  const achete = p.direction === 'BUY';
+  const gain = Math.abs(p.tp - p.entry);
+  const ecart = achete ? prix - p.entry : p.entry - prix;
+  if (achete ? prix >= p.tp : prix <= p.tp) {
+    ligne.textContent = 'Objectif atteint — ce signal est terminé';
+    ligne.className = 'signal-fraicheur fini';
+    return;
+  }
+  if (achete ? prix <= p.stopLoss : prix >= p.stopLoss) {
+    ligne.textContent = 'Stop touché — ce signal est terminé';
+    ligne.className = 'signal-fraicheur fini';
+    return;
+  }
+  const versObjectif = achete ? p.tp - prix : prix - p.tp;
+  const versStop = achete ? prix - p.stopLoss : p.stopLoss - prix;
+  const rr = versStop > 0 ? versObjectif / versStop : 0;
+  if (ecart > gain * 0.5) {
+    ligne.textContent = `Prix déjà à ${fixe(ecart)} $ de l'entrée — trop tard, ne cours pas après`;
+    ligne.className = 'signal-fraicheur tard';
+    return;
+  }
+  ligne.textContent = `Prix à ${fixe(Math.abs(ecart))} $ de l'entrée · R:R restant ${rr.toFixed(1)} : 1`;
+  ligne.className = 'signal-fraicheur';
 }
 
 function afficherSignal() {
@@ -171,6 +212,11 @@ function texteSignal(signal) {
   };
 }
 
+function fermerBanniere() {
+  clearTimeout(state.horloge);
+  $('flash').hidden = true;
+}
+
 function banniere(signal) {
   const { titre, corps } = texteSignal(signal);
   $('flash-title').textContent = titre;
@@ -198,6 +244,35 @@ async function notification(signal) {
     });
   } catch {
     /* notification refusée par le système : bannière et son suffisent */
+  }
+}
+
+function memoriserPlan(signal) {
+  try {
+    localStorage.setItem(`${CLE_PLAN}-${signal.unite}`, JSON.stringify(signal));
+  } catch {
+    /* stockage plein : le signal reste affiché tant que la page vit */
+  }
+}
+
+function oublierPlan(unite) {
+  localStorage.removeItem(`${CLE_PLAN}-${unite}`);
+}
+
+/* Un signal émis reste valable plusieurs heures : le garder permet de le
+   retrouver tel quel après un rechargement ou une fermeture de l'app. */
+function restaurerPlans() {
+  const maintenant = Math.floor(Date.now() / 1000);
+  for (const unite of UNITES) {
+    try {
+      const brut = localStorage.getItem(`${CLE_PLAN}-${unite}`);
+      if (!brut) continue;
+      const plan = JSON.parse(brut);
+      if (plan && plan.plan && plan.plan.expireAt > maintenant) state.confirmes[unite] = plan;
+      else oublierPlan(unite);
+    } catch {
+      oublierPlan(unite);
+    }
   }
 }
 
@@ -233,10 +308,12 @@ function recalculer(client) {
 
     if (evaluation.conditionsOk && evaluation.plan) {
       state.confirmes[unite] = evaluation;
+      memoriserPlan(evaluation);
       /* Seul le M15 alerte : le M5 est une fenêtre d'observation. */
       if (unite === 'M15') alerter(evaluation);
     } else if (state.confirmes[unite] && state.confirmes[unite].plan.expireAt <= maintenant) {
       state.confirmes[unite] = null;
+      oublierPlan(unite);
     }
   }
 
@@ -312,6 +389,8 @@ $('bell').addEventListener('click', async () => {
   await Notification.requestPermission().catch(() => {});
   afficherAlerte();
 });
+
+$('flash').addEventListener('click', fermerBanniere);
 
 $('sound').addEventListener('click', () => {
   state.son = !state.son;
@@ -425,6 +504,7 @@ $('closed-copy').addEventListener('click', async () => {
   }
 });
 
+restaurerPlans();
 afficherAlerte();
 afficherTout();
 if (localStorage.getItem(CLE_ABONNEMENT)) afficherAbonnement(localStorage.getItem(CLE_ABONNEMENT));

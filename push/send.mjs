@@ -146,6 +146,15 @@ function etat() {
 const abonnements = chargerAbonnements();
 const pret = configurerPush();
 
+function ecrireEtat(dernier) {
+  writeFileSync(STATE, JSON.stringify({ dernier: dernier || null, at: now }, null, 2));
+}
+
+/* L'état restauré du cache GitHub porte la dernière clé livrée. Le fichier doit
+   aussi exister quand rien n'est envoyé, sinon le cache n'a rien à sauvegarder. */
+const deja = etat().dernier;
+ecrireEtat(deja);
+
 if (process.env.SEND_TEST === 'true') {
   if (!abonnements.length || !pret) {
     log('test impossible : abonnement ou clés VAPID manquants');
@@ -161,24 +170,12 @@ if (process.env.SEND_TEST === 'true') {
   process.exit(0);
 }
 
-function ecrireEtat(dernier) {
-  writeFileSync(STATE, JSON.stringify({ dernier: dernier || null, at: now }, null, 2));
-}
-
-/* À chaque exécution le fichier existe, même sans signal : le cache GitHub
-   n'essaie jamais de sauvegarder un chemin absent. */
-writeFileSync(STATE, JSON.stringify({ dernier: null, at: now }, null, 2));
-
 const marché = await fetchMarche();
 const signal = evaluateOrMomentum({ unite: 'M15', bougies: marché.M15, h1: marché.H1, nowSec: now });
 log(`M15 ${marché.M15.length} · H1 ${marché.H1.length} · ${signal.state} · ${signal.score}/5`);
 
-/* L'état conserve la dernière clé livrée ; une clé n'est écrite qu'après un
-   envoi réellement servi, sinon la bougie reste disponible pour l'exécution
-   suivante. */
-const deja = etat().dernier;
-ecrireEtat(deja);
-
+/* Une clé n'est écrite qu'après un envoi réellement servi : si l'envoi échoue,
+   la bougie reste disponible pour l'exécution suivante. */
 if (!signal.conditionsOk) process.exit(0);
 
 const cle = orMomentumKey(signal.unite, signal.direction, signal.trigger);
@@ -187,7 +184,7 @@ if (deja === cle) {
   process.exit(0);
 }
 if (!abonnements.length || !pret) {
-  log('signal validé mais aucun abonnement ou clés VAPID absents');
+  log(`signal ${cle} validé mais aucun abonnement ou clés VAPID absents`);
   process.exit(0);
 }
 
