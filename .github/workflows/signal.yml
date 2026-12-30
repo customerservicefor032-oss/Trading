@@ -6,10 +6,12 @@ name: Alerte Or Momentum
 
 on:
   schedule:
-    # Séance 08:00–17:00 UTC, du lundi au vendredi. Deux entrées décalées pour
-    # compenser les retards de GitHub sur les crons fréquents.
-    - cron: '*/10 8-16 * * 1-5'
-    - cron: '3,13,23,33,43,53 8-16 * * 1-5'
+    # Séance 04:00–17:00 UTC, soit 07:00–20:00 à Madagascar, du lundi au
+    # vendredi. Deux entrées décalées de trois minutes : GitHub retarde souvent
+    # les crons fréquents, ce décalage garantit un passage toutes les cinq
+    # minutes environ.
+    - cron: '*/10 4-16 * * 1-5'
+    - cron: '3,13,23,33,43,53 4-16 * * 1-5'
   workflow_dispatch:
     inputs:
       test:
