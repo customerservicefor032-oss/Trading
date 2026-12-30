@@ -2,7 +2,7 @@
    Les alertes déclenchées par l'app passent par registration.showNotification ;
    le gestionnaire `push` est prêt pour un envoi serveur (Web Push / VAPID). */
 
-const CACHE = 'gsp-v65';
+const CACHE = 'gsp-v67';
 /* Push reçus app fermée, repris par l'app à la réouverture. */
 const PUSH_STASH = 'gsp-push-v1';
 const ASSETS = [
@@ -29,6 +29,8 @@ const ASSETS = [
   './js/pr_forward.js',
   './js/confirmed.js',
   './js/lot_pro.js',
+  './js/ema_avalement.js',
+  './js/gold_sniper_breakout.js',
   './js/regime_arbiter.js',
   './manifest.webmanifest',
   './favicon.ico',

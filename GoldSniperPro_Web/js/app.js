@@ -15,6 +15,11 @@ import { ARBITRATION, CONFLIT_TEXTE, arbitrate, regimeFor } from './regime_arbit
 import { PR_STATES, evaluatePullbackRejet, prAlertKey } from './pullback_rejet.js';
 import { PLAN_STATES, advancePlan, closeClock, evaluatePlan } from './plan.js';
 import { TP_DEFAULTS, TP_LABEL, TP_STATES, evaluateTrendPullback, laboModuleSignal, laboResolve, laboStats, lotRisk, normalizeJournal } from './trend_pullback.js';
+import { EA_LABEL, eaJournalEntry, eaParamsRows, evaluateEmaAvalement, resolveEmaAvalement } from './ema_avalement.js';
+import {
+  GSB_ENGINE, evaluateGoldSniper, gsbJournalEntry, gsbParamsRows, gsbStats,
+  gsbTicket, gsbTrailingView, resolveGsbSignal,
+} from './gold_sniper_breakout.js';
 import { PR_FORWARD_MAX, prForwardRecord, prForwardResolve, prForwardStamp, prForwardText } from './pr_forward.js';
 import { PR_NOTIF_MODES, PR_NOTIF_TAG, createPrNotifState, nextPrNotification, prNotificationText } from './pr_notify.js';
 import { blackoutAt, formatCountdown, stampMada, upcomingEvents } from './news.js';
@@ -110,7 +115,9 @@ const state = {
   analysis: {},
   plan: {},
   planMemo: {},
-  tp: null,
+    tp: null,
+    ema: null,
+    gsb: null,
   labo: [],
   tpMemo: null,
   mode: 'M15',
@@ -1328,7 +1335,226 @@ function updateTrendPullback(nowSeconds) {
   return tp;
 }
 
-/** Mode labo silencieux : trois modules, journalisés en R, jamais affichés. */
+/* ------------------------------------------- module EMA AVALEMENT (v29.6.5) */
+
+/** Résolution en R des lignes du module : TP 2 R, SL -1 R, breakeven 0 R, expiration 0 R. */
+function resolveEmaJournal(nowSeconds) {
+  const closed = state.m15.filter((c) => c.epochSeconds + 900 <= nowSeconds);
+  let changed = false;
+  for (const e of state.journal) {
+    if (!e || e.engine !== 'EMA_AVALEMENT' || e.r !== undefined) continue;
+    const issue = resolveEmaAvalement(e, closed);
+    if (!issue) continue;
+    e.r = issue.r;
+    e.exitAt = issue.exitAt;
+    e.status = issue.r > 0 ? 'win' : issue.r < 0 ? 'loss' : 'expired';
+    changed = true;
+  }
+  if (changed) persist(STORAGE.journal, state.journal);
+}
+
+/** Une ligne de journal par bougie M15 : c'est la clé anti-doublon du module. */
+function recordEmaJournal(sig, nowSeconds) {
+  const entree = eaJournalEntry(sig, nowSeconds);
+  if (!entree) return;
+  entree.capital = state.settings.capital;
+  entree.accountType = state.settings.accountType;
+  if (state.journal.some((e) => e && e.id === entree.id)) return;
+  state.journal.push(entree);
+  persist(STORAGE.journal, state.journal);
+}
+
+function updateEmaAvalement(nowSeconds) {
+  resolveEmaJournal(nowSeconds);
+  const sig = evaluateEmaAvalement({
+    h1: state.h1,
+    m15: state.m15,
+    nowSec: nowSeconds,
+    journal: state.journal,
+    settings: {
+      capital: state.settings.capital,
+      accountType: state.settings.accountType,
+      riskPct: state.settings.riskPro,
+    },
+  });
+  state.ema = sig;
+  if (sig.signalOk) recordEmaJournal(sig, nowSeconds);
+  return sig;
+}
+
+function emaCardHtml(sig) {
+  if (!sig) return '<p class="muted tiny">Module EMA Avalement : en attente des données.</p>';
+  /* Niveaux affichés seulement si le motif existe : sinon des chiffres sans signal. */
+  const plan = sig.conditionsOk ? sig.plan : null;
+  const lot = sig.lot;
+  const conditions = sig.conditions.map((c) => `
+    <div class="row tp-detail"><span>${c.ok ? '✓' : '✕'} ${c.key}</span><span>${c.ok ? 'OK' : 'NON'}</span></div>
+    <p class="muted tiny">${c.text}</p>`).join('');
+  const refus = sig.refus.map((r) => `<p class="tiny bad">${r.text}</p>`).join('');
+  const params = eaParamsRows(sig.params)
+    .map(([cle, valeur]) => `<div class="row"><span>${cle}</span><span>${valeur}</span></div>`)
+    .join('');
+  const tone = sig.signalOk ? (sig.direction === 'BUY' ? 'buy' : 'sell') : 'idle';
+  const titre = sig.signalOk ? `${sig.direction} · ${EA_LABEL}` : sig.state;
+  const lotTexte = lot && lot.valid
+    ? `${nf(lot.lot, 2)} lot · risque ${nf(lot.riskRealUsd)} $ (${nf(lot.realRiskPct, 1)} %)`
+    : '—';
+  return `
+    <div class="card-head"><h3>EMA AVALEMENT · H1 → M15</h3><span class="badge">${sig.state}</span></div>
+    <div class="pr-state ${tone}">${titre}</div>
+    ${sig.signalOk ? '' : '<p class="muted tiny">Module indépendant : les quatre conditions se lisent sur bougies H1 et M15 clôturées. Tant qu’une seule manque, aucun signal n’est retenu.</p>'}
+    <div class="levels">${conditions}</div>
+    ${refus}
+    <div class="levels">
+      <div class="row"><span>Entrée</span><span>${plan ? nf(plan.entry) : '—'}</span></div>
+      <div class="row"><span>Stop loss</span><span>${plan ? nf(plan.stopLoss) : '—'}</span></div>
+      <div class="row"><span>TP ${plan ? nf(plan.tpR, 0) : '2'} R</span><span>${plan ? nf(plan.tp) : '—'}</span></div>
+      <div class="row"><span>Breakeven ${plan ? nf(plan.beR, 0) : '1'} R</span><span>${plan ? nf(plan.beTrigger) : '—'}</span></div>
+      <div class="row"><span>Risque stop</span><span>${plan && sig.riskUsd !== null ? `${nf(sig.riskUsd)} $` : '—'}</span></div>
+      <div class="row"><span>Lot Cent/Standard</span><span>${plan ? lotTexte : '—'}</span></div>
+      <div class="row"><span>Séance</span><span>${sig.session.label}</span></div>
+      <div class="row"><span>ATR M15</span><span>${sig.atrM15 === null ? '—' : `${nf(sig.atrM15)} $`}</span></div>
+      <div class="row"><span>Signaux du jour</span><span>${sig.quota.used}/${sig.quota.max}</span></div>
+      <div class="row"><span>Pause après SL</span><span>${sig.cooldown.active ? `${sig.cooldown.resteMin} min` : 'aucune'}</span></div>
+      <div class="row"><span>Bougie M15</span><span>${sig.trigger ? stamp(sig.candleAt) : '—'}</span></div>
+    </div>
+    ${lot && lot.warnText ? `<p class="tiny bad">${lot.warnText}</p>` : ''}
+    <details class="tp-params"><summary>Paramètres du module</summary><div class="levels">${params}</div></details>
+    <p class="muted tiny">${sig.h1Count} bougies H1 et ${sig.m15Count} M15 clôturées lues. Lot calculé par le module Cent/Standard existant, inchangé.</p>`;
+}
+
+function renderEmaAvalement() {
+  const node = el('ema-card');
+  if (node) node.innerHTML = emaCardHtml(state.ema);
+}
+
+/* ---------------------------------------------------- Gold Sniper Breakout */
+
+function closedM15Now(nowSeconds) {
+  return state.m15.filter((c) => Number.isFinite(c.epochSeconds) && c.epochSeconds + 900 <= nowSeconds);
+}
+
+/** Résolution en R des lignes du module, sur bougies M15 clôturées. */
+function resolveGsbJournal(nowSeconds) {
+  const closed = closedM15Now(nowSeconds);
+  let changed = false;
+  for (const e of state.journal) {
+    if (!e || e.engine !== GSB_ENGINE || e.r !== undefined) continue;
+    const issue = resolveGsbSignal(e, closed);
+    if (!issue) continue;
+    e.r = issue.r;
+    e.exitAt = issue.exitAt;
+    e.exitPrice = issue.price;
+    e.status = issue.r > 0 ? 'win' : issue.r < 0 ? 'loss' : 'flat';
+    changed = true;
+  }
+  if (changed) persist(STORAGE.journal, state.journal);
+}
+
+/** Une ligne de journal par signal 5/5 : jamais pour un refus. */
+function recordGsbJournal(sig, nowSeconds) {
+  const entree = gsbJournalEntry(sig, nowSeconds);
+  if (!entree) return;
+  entree.capital = state.settings.capital;
+  entree.accountType = state.settings.accountType;
+  if (state.journal.some((e) => e && e.id === entree.id)) return;
+  state.journal.unshift(entree);
+  state.journal = state.journal.slice(0, 300);
+  persist(STORAGE.journal, state.journal);
+}
+
+function updateGoldSniper(nowSeconds) {
+  resolveGsbJournal(nowSeconds);
+  const sig = evaluateGoldSniper({
+    m15: state.m15,
+    nowSec: nowSeconds,
+    journal: state.journal,
+    settings: {
+      capital: state.settings.capital,
+      accountType: state.settings.accountType,
+      riskPct: state.settings.riskPro,
+    },
+  });
+  state.gsb = sig;
+  if (sig.signalOk) recordGsbJournal(sig, nowSeconds);
+  return sig;
+}
+
+function gsbStatsHtml() {
+  const stats = gsbStats(state.journal);
+  if (!stats.signals) return '<p class="muted tiny">Aucun signal 5/5 journalisé pour ce module.</p>';
+  return [
+    row('Signaux 5/5', `${stats.signals}`),
+    row('Résolus', `${stats.resolved50}/${stats.window}`),
+    row('Total en R', `${nf(stats.totalR, 2)} R`, stats.totalR > 0 ? 'ok' : stats.totalR < 0 ? 'bad' : ''),
+    row('Winrate', stats.winrate === null ? '—' : `${nf(stats.winrate, 0)} %`),
+    row('Gains / pertes', `${stats.wins} / ${stats.losses}`),
+    stats.resolved < 50 ? '<p class="muted tiny">Moins de 50 trades résolus : chiffres instables, aucun verdict.</p>' : '',
+  ].join('');
+}
+
+function conditionsOkNote(sig) {
+  if (sig.signalOk) return '';
+  if (sig.conditionsOk) return '<p class="tiny warn">CONDITIONS RÉUNIES · NON VALIDÉ : un garde-fou bloque le signal.</p>';
+  return '<p class="muted tiny">Cinq conditions obligatoires : tant qu’une seule manque, aucun niveau n’est affiché.</p>';
+}
+
+function gsbCardHtml(sig) {
+  if (!sig) return '<p class="muted tiny">Module Gold Sniper Breakout : en attente des données.</p>';
+  /* Niveaux affichés seulement si les 5 conditions sont réunies. */
+  const plan = sig.conditionsOk ? sig.plan : null;
+  const conditions = sig.conditions.map((c) => `
+    <div class="row tp-detail"><span>${c.ok ? '✓' : '✕'} ${c.key}</span><span>${c.ok ? 'OK' : 'NON'}</span></div>
+    <p class="muted tiny">${c.text}</p>`).join('');
+  const refus = sig.refus.map((r) => `<p class="tiny bad">${r.text}</p>`).join('');
+  const params = gsbParamsRows()
+    .map(([cle, valeur]) => `<div class="row"><span>${cle}</span><span>${valeur}</span></div>`)
+    .join('');
+  const tone = sig.signalOk ? (sig.direction === 'BUY' ? 'buy' : 'sell') : 'idle';
+  const titre = sig.signalOk ? `${sig.direction} · GOLD SNIPER BREAKOUT` : sig.state;
+  const suivi = sig.signalOk && sig.plan
+    ? gsbTrailingView({ ...sig.plan, direction: sig.direction, atr: sig.atrM15, trigger: sig.trigger }, closedM15Now(now()))
+    : null;
+  const lotTexte = sig.lot && sig.lot.valid
+    ? `${nf(sig.lot.lot, 2)} lot · risque ${sig.lot.riskDisplay} (${nf(sig.lot.realRiskPct, 1)} %)`
+    : '—';
+  return `
+    <div class="card-head"><h3>GOLD SNIPER BREAKOUT · M15</h3><span class="badge">${sig.state}</span></div>
+    <div class="pr-state ${tone}">${titre}</div>
+    <p class="muted tiny">${sig.m15Count} bougies M15 clôturées sur ${sig.minCandles} requises · Spread : non disponible dans le flux, filtre désactivé.</p>
+    <div class="levels">${conditions}</div>
+    ${conditionsOkNote(sig)}
+    ${refus}
+    <div class="levels">
+      <div class="row"><span>Entrée</span><span>${plan ? nf(plan.entry) : '—'}</span></div>
+      <div class="row"><span>Stop loss (1,8 ATR)</span><span>${plan ? nf(plan.stopLoss) : '—'}</span></div>
+      <div class="row"><span>TP (3,0 ATR)</span><span>${plan ? nf(plan.tp) : '—'}</span></div>
+      <div class="row"><span>Distance du stop</span><span>${plan ? `${nf(plan.risk)} $` : '—'}</span></div>
+      <div class="row"><span>Lot Cent/Standard</span><span>${plan ? lotTexte : '—'}</span></div>
+      <div class="row"><span>Séance</span><span>${sig.session ? sig.session.label : '—'}</span></div>
+      <div class="row"><span>ATR M15</span><span>${sig.atrM15 === null || sig.atrM15 === undefined ? '—' : `${nf(sig.atrM15)} $`}</span></div>
+      <div class="row"><span>Signaux du jour</span><span>${sig.quota.used}/${sig.quota.max}</span></div>
+      <div class="row"><span>Pause après SL</span><span>${sig.cooldown.active ? `${sig.cooldown.resteMin} min` : 'aucune'}</span></div>
+      <div class="row"><span>Bougie M15</span><span>${sig.trigger ? stamp(sig.candleAt) : '—'}</span></div>
+    </div>
+    ${suivi ? `<div class="levels">
+      <div class="row"><span>SL suiveur</span><span>${nf(suivi.sl)}${suivi.slActive ? '' : ' (pas encore armé)'}</span></div>
+      <div class="row"><span>TP suiveur</span><span>${nf(suivi.tp)}${suivi.tpHeldByInitial ? ' = TP initial' : ''}</span></div>
+      <div class="row"><span>Meilleur prix</span><span>${nf(suivi.best)} · ${nf(suivi.profitAtr, 2)} ATR</span></div>
+      <div class="row"><span>R verrouillé</span><span>${nf(suivi.lockedR, 2)} R</span></div>
+    </div>` : ''}
+    ${plan ? '<button type="button" class="link" data-gsb-copy>Copier le ticket</button>' : ''}
+    <details class="tp-params"><summary>Paramètres du module</summary><div class="levels">${params}</div></details>
+    <h4>Journal du module</h4>
+    ${gsbStatsHtml()}`;
+}
+
+function renderGoldSniper() {
+  const node = el('gsb-card');
+  if (node) node.innerHTML = gsbCardHtml(state.gsb);
+}
+
+  /** Mode labo silencieux : trois modules, journalisés en R, jamais affichés. */
 function updateLabo(nowSeconds) {
   const bougie = Math.floor(nowSeconds / 300) * 300 - 300;
   const ctx = { h4: state.h4, h1: state.h1, m15: state.m15, m5: state.m5, nowSec: bougie };
@@ -1665,6 +1891,8 @@ function recompute() {
   const mid = state.quote ? (state.quote.bid + state.quote.ask) / 2 : null;
   updatePlan(nowSeconds, mid);
   updateTrendPullback(nowSeconds);
+  updateEmaAvalement(nowSeconds);
+  updateGoldSniper(nowSeconds);
   if (LEGACY_ENGINE) {
     state.pr = evaluatePullbackRejet({ h1: state.h1, m15: state.m15, m1: state.m1, price: mid });
     handlePullbackRejet(state.pr);
@@ -2557,6 +2785,25 @@ function renderJournal() {
     .join('');
 }
 
+/**
+ * Stats d'un moteur à partir de ses seules lignes de journal, résolues en R.
+ *
+ * Trend Pullback passe par `summarizeTracking` (suivi M5), mais EMA Avalement et
+ * Gold Sniper écrivent `r` directement dans le journal : lire `tracking` pour eux
+ * affichait toujours 0/50.
+ */
+function journalGroupStats(entries) {
+  const resolues = (entries || []).filter((e) => e && e.r !== null && e.r !== undefined && Number.isFinite(Number(e.r)));
+  const total = resolues.reduce((somme, e) => somme + Number(e.r), 0);
+  return {
+    resolved: resolues.length,
+    wins: resolues.filter((e) => Number(e.r) > 0).length,
+    losses: resolues.filter((e) => Number(e.r) < 0).length,
+    totalManaged: Math.round(total * 100) / 100,
+    expectancyManaged: resolues.length ? Math.round((total / resolues.length) * 100) / 100 : 0,
+  };
+}
+
 function statsRows(stats) {
   const warn =
     stats.resolved < 50
@@ -2580,15 +2827,23 @@ function renderJournalStats() {
   /* Chaque moteur se lit seul : le Trend Pullback et l'historique ne se melangent pas. */
   const groups = new Map();
   for (const entry of state.journal) {
-    const key = entry.engine === 'TREND_PULLBACK' ? 'TREND PULLBACK' : 'ENTRÉES HISTORIQUES';
+    const key = entry.engine === 'TREND_PULLBACK' ? 'TREND PULLBACK'
+        : entry.engine === 'EMA_AVALEMENT' ? 'EMA AVALEMENT'
+        : entry.engine === GSB_ENGINE ? 'GOLD SNIPER BREAKOUT' : 'ENTRÉES HISTORIQUES';
     if (!groups.has(key)) groups.set(key, new Set());
     groups.get(key).add(entry.id);
   }
   const perStrategy = [...groups.entries()]
     .map(([key, ids]) => {
-      const tracked = state.tracking.filter((t) => ids.has(t.id));
-      const group = summarizeTracking(tracked, { capital: capitalReal });
-      return `<h4>${key}</h4>${statsRows(group.all)}`;
+      const lignes = state.journal.filter((e) => e && ids.has(e.id));
+      const moteur = lignes.find((e) => e.engine === 'EMA_AVALEMENT' || e.engine === GSB_ENGINE);
+      /* Ces deux modules résolvent leur R dans le journal : leurs stats se lisent
+         sur leurs lignes, pas sur le suivi M5. Le Trend Pullback garde son suivi,
+         inchangé. */
+      const group = moteur
+        ? journalGroupStats(lignes.filter((e) => e.engine === moteur.engine))
+        : summarizeTracking(state.tracking.filter((t) => ids.has(t.id)), { capital: capitalReal }).all;
+      return `<h4>${key}</h4>${statsRows(group)}`;
     })
     .join('') || '<p class="muted small">Aucune entrée classée pour le moment.</p>';
   box.innerHTML = `
@@ -2946,6 +3201,8 @@ function render() {
   renderDecision();
   lotPanel();
   renderTrendPullback();
+  renderEmaAvalement();
+  renderGoldSniper();
   if (state.tab === 'graphique') renderChart();
   if (state.tab === 'journal') {
     renderConfirmed();
@@ -3124,6 +3381,20 @@ function wire() {
     if (button.id === 'pr-notif-on') enableNotifications();
     else testPrNotification();
   });
+  document.addEventListener('click', (event) => {
+    const bouton = event.target.closest && event.target.closest('[data-gsb-copy]');
+    if (!bouton) return;
+    const texte = state.gsb ? gsbTicket(state.gsb) : null;
+    if (!texte) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(texte)
+        .then(() => toast('Ticket Gold Sniper copié.', 'ok'))
+        .catch(() => toast('Copie refusée par le navigateur.', 'warn'));
+    } else {
+      toast('Copie indisponible sur ce navigateur.', 'warn');
+    }
+  });
+
   el('notif-enable').addEventListener('click', enableNotifications);
   el('notif-test').addEventListener('click', testNotification);
   el('voice-test').addEventListener('click', testVoice);

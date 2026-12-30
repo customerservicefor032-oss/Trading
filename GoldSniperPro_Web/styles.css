@@ -584,6 +584,27 @@ ul.checklist li.done { color: var(--green); font-weight: 600; }
 
 /* --------------------------------------------- carte unique Trend Pullback */
 .tp-card .tp-score { display: flex; align-items: baseline; gap: 6px; margin: 6px 0 8px; }
+/* Carte du module EMA Avalement : même lecture que la carte de signal. */
+.ema-card .row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 12px;
+}
+.ema-card .tp-detail { font-size: 12px; opacity: 0.85; }
+.ema-card details summary { cursor: pointer; font-size: 12px; opacity: 0.85; margin: 6px 0; }
+/* Carte du module Gold Sniper Breakout : même lecture que les autres cartes. */
+.gsb-card .row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 12px;
+}
+.gsb-card .tp-detail { font-size: 12px; opacity: 0.85; }
+.gsb-card details summary { cursor: pointer; font-size: 12px; opacity: 0.85; margin: 6px 0; }
+.gsb-card .link { margin-top: 8px; }
 .tp-card .tp-score strong { font-size: 34px; line-height: 1; }
 .tp-card .tp-score span { font-size: 13px; opacity: 0.7; }
 .tp-card .tp-score em { margin-left: auto; font-style: normal; font-size: 12px; letter-spacing: 0.04em; }

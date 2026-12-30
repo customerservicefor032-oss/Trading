@@ -10,6 +10,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { execSync } from 'node:child_process';
 
 const ROOT = new URL('../', import.meta.url);
 const read = (name) => readFileSync(fileURLToPath(new URL(name, ROOT)), 'utf8');
@@ -571,7 +572,7 @@ function stalledClient() {
 
 section = 'G. integration';
 
-ok(swSrc.includes("const CACHE = 'gsp-v65';"), 'cache gsp-v65');
+ok(swSrc.includes("const CACHE = 'gsp-v67';"), 'cache gsp-v67');
 ok(swSrc.includes("'./js/ui.js'"), 'ui.js dans les assets du SW');
 ok(swSrc.includes("'./tests/'") === false, 'les tests ne sont pas precaches');
 ok(indexHtml.includes('id="freshness"'), 'index: emplacement de l\'age');
@@ -580,8 +581,8 @@ ok(indexHtml.includes('inputmode="decimal"'), 'index: inputmode decimal');
 ok(indexHtml.includes('inputmode="numeric"'), 'index: inputmode numeric');
 ok(!/id="capital"[^>]*type="number"/.test(indexHtml), 'capital n\'est plus type=number');
 ok(!/id="slippage"[^>]*type="number"/.test(indexHtml), 'slippage n\'est plus type=number');
-ok(indexHtml.includes('js/app.js?v=29.6.4'), 'app.js versionne v29.6.4');
-    ok(indexHtml.includes('<span id="build">v29.6.4</span>'), 'bandeau de build v29.6.4');
+ok(indexHtml.includes('js/app.js?v=29.6.6'), 'app.js versionne v29.6.6');
+    ok(indexHtml.includes('<span id="build">v29.6.6</span>'), 'bandeau de build v29.6.6');
 ok(stylesCss.includes('font-size: 16px'), 'champs a 16 px');
 ok(/min-height: 44px/.test(stylesCss), 'cibles tactiles 44 px');
 ok(stylesCss.includes('.live[hidden]'), 'badge LIVE masquable');
@@ -1101,7 +1102,7 @@ section = 'M. historique pagine';
   section = 'U. correctif tp et expiration';
   {
     ok(appSrc.includes('Par stratégie'), 'U13 resume par strategie dans le journal');
-    ok(appSrc.includes("entry.engine === 'TREND_PULLBACK' ? 'TREND PULLBACK' : 'ENTRÉES HISTORIQUES'"), 'U14 regroupement par moteur');
+    ok(appSrc.includes("entry.engine === 'EMA_AVALEMENT' ? 'EMA AVALEMENT'"), 'U14 regroupement par moteur');
     ok(appSrc.includes('regime: entry.regime ??'), 'U15 regime exporte avec le journal');
   }
 
@@ -1651,8 +1652,8 @@ section = 'AB. moteur unique trend pullback (checklist)';
   ok(!/data-tab="scalp"/.test(html) && !/id="scalp"/.test(html), 'AB75 section scalp supprimee du HTML');
   ok(src.includes('Extension zone'), 'AB76 extension de zone affichée');
   ok(src.includes('BLOC INSUFFISANT'), 'AB77 bloc fautif affiché sur la carte');
-  ok(read('sw.js').includes('gsp-v65'), 'AB78 cache gsp-v65');
-  ok(html.includes('v29.6.4'), 'AB79 build v29.6.4');
+  ok(read('sw.js').includes('gsp-v67'), 'AB78 cache gsp-v67');
+  ok(html.includes('v29.6.6'), 'AB79 build v29.6.6');
 
 /* ========== AC. contrat du robot, interface 4 onglets, biais ========== */
 
@@ -2253,6 +2254,642 @@ section = 'AD. nettoyage scalp';
     ok(/if \(limite\.veto\) \{[\s\S]{0,200}aucun push/.test(monitorAf), 'AF17 monitor : limite atteinte = aucun push');
     ok(/Les deux compteurs sont/.test(indexHtml) && /indépendants/.test(indexHtml), 'AF18 app : les deux compteurs R expliqués');
     ok(/ROBOT_LIMITS = \{ day: -2, week: -5 \}/.test(decideSrcAf), 'AF19 mêmes plafonds que la carte : -2 R / -5 R');
+  }
+
+  /* ==================== AG. module EMA AVALEMENT (v29.6.5) === */
+
+  section = 'AG. EMA AVALEMENT';
+  {
+    const eaModule = await load('js/ema_avalement.js');
+    const lotModule = await load('js/lot_pro.js');
+    const journalNorm = (await load('js/trend_pullback.js')).normalizeJournal;
+
+    /* 27/12/2026 00:00 UTC, puis 60 h : dernière H1 à 12:00 UTC, dernière M15 à 12:15. */
+    const T0 = Date.UTC(2026, 11, 27, 0, 0, 0) / 1000;
+    const FIN = T0 + 60 * 3600;
+    const m15At = (i) => FIN - (62 - i) * 900;
+    const bougie = (t0, o, h, l, c) => ({ epochSeconds: t0, open: o, high: h, low: l, close: c });
+
+    const h1Hausse = [];
+    for (let i = 0; i < 80; i += 1) {
+      const p = 3400 + i * 1.25;
+      h1Hausse.push(bougie(FIN - (80 - i) * 3600, p, p + 1.6, p - 0.8, p + 1.1));
+    }
+
+    /* M15 : rampe calme. Les mèches restent loin de l'EMA20, seul le pullback la touche. */
+    const base = [];
+    for (let i = 0; i < 60; i += 1) {
+      const p = 3490 + i * 0.1;
+      base.push(bougie(m15At(i), p + 0.2, p + 0.9, p + 0.1, p + 0.6));
+    }
+    const atrBase = eaModule.atrSeries(base, 14).at(-1).value;
+    const emaBase = eaModule.emaSeries(base, 20).at(-1).value;
+
+    /**
+     * Motif complet. `facteur` place la mèche du pullback par rapport à l'EMA20
+     * (+0,10 ATR = contact dans la tolérance, −0,20 ATR = à côté).
+     */
+    function fabrique({ facteur = 0.1, avalement = true, cloturePull = null } = {}) {
+      const ouverture = emaBase + 0.9;
+      const cloture = cloturePull === null ? emaBase + 0.4 : cloturePull;
+      const pull = bougie(m15At(60), ouverture, ouverture + 0.1, cloture - 0.3, cloture);
+      const eng = bougie(
+        m15At(61),
+        cloture - 0.05 * atrBase,
+        ouverture + 0.7 * atrBase,
+        cloture - 0.2,
+        avalement ? ouverture + 0.6 * atrBase : cloture + 0.05 * atrBase,
+      );
+      const serie = [...base, pull, eng];
+      const ema60 = eaModule.emaSeries(serie, 20).find((point) => point.index === 60).value;
+      pull.low = ema60 - facteur * atrBase;
+      return serie;
+    }
+
+    const m15Hausse = fabrique();
+    const nowSec = m15At(61) + 900 + 20;
+    const reglages = { capital: 1000, accountType: 'standard', riskPct: 2 };
+    const evaluer = (extra = {}) => eaModule.evaluateEmaAvalement({
+      h1: h1Hausse, m15: m15Hausse, nowSec, journal: [], settings: reglages, ...extra,
+    });
+    const achat = evaluer();
+    const plan = achat.plan;
+
+    /* --- fichier, cache, carte séparée */
+    ok(swSrc.includes("'./js/ema_avalement.js'"), 'AG1 module précaché par le service worker');
+    ok(swSrc.includes("const CACHE = 'gsp-v67'"), 'AG2 cache service worker incrémenté en gsp-v67');
+    ok(indexHtml.includes('id="ema-card"') && indexHtml.includes('id="tp-card"'), 'AG3 carte EMA séparée de la carte Trend Pullback');
+    ok(indexHtml.includes('<span id="build">v29.6.6</span>'), 'AG4 bandeau de build v29.6.6');
+    ok(!/document\.|window\.|localStorage/.test(read('js/ema_avalement.js')), 'AG5 module pur : aucun DOM, aucun stockage');
+
+    /* --- les quatre conditions */
+    eq(achat.tendanceDirection, 'BUY', 'AG6 tendance H1 au-dessus de l’EMA50 : direction BUY');
+    ok(achat.trend.ok && achat.trend.close > achat.trend.ema50 && achat.trend.slopeOk, 'AG7 EMA50 H1 : clôture au-dessus et pente dans le sens');
+    ok(achat.pullback.ok && achat.pullback.touched && achat.pullback.reclaimed, 'AG8 pullback : contact EMA20 puis clôture au-dessus de l’EMA50 M15');
+    ok(achat.engulf.ok, 'AG9 avalement haussier reconnu sur les deux dernières M15');
+    ok(achat.filter.ok && achat.filter.session.ok, 'AG10 filtre range/session : séance ouverte et écart EMA suffisant');
+    ok(achat.conditions.length === 4 && achat.conditions.every((c) => c.ok), 'AG11 les quatre conditions sont réunies');
+    eq(achat.state, eaModule.EA_STATES.SIGNAL, 'AG12 état SIGNAL quand tout est réuni');
+    ok(achat.signalOk === true, 'AG13 signal retenu, sans refus');
+
+    /* --- étiquetage : jamais « confirmé » */
+    eq(achat.label, 'CONDITIONS RÉUNIES · NON VALIDÉ', 'AG14 libellé CONDITIONS RÉUNIES · NON VALIDÉ');
+    ok(!/CONFIRM/i.test(achat.label) && !/CONFIRM/i.test(achat.state) && !/CONFIRM/i.test(read('js/ema_avalement.js')), 'AG15 le mot CONFIRMÉ n’apparaît ni dans le module ni dans son état');
+
+    /* --- bougies clôturées uniquement */
+    const avecFuture = evaluer({ m15: [...m15Hausse, bougie(m15At(62), 3497, 3520, 3490, 3519)] });
+    eq(avecFuture.trigger, achat.trigger, 'AG16 bougie M15 non clôturée ignorée');
+    eq(avecFuture.plan, achat.plan, 'AG17 niveaux inchangés par une bougie en cours');
+    eq(achat.m15Count, 62, 'AG18 seules les M15 clôturées sont comptées');
+
+    /* --- pullback : fenêtre de 5 bougies, tolérance ATR, EMA50 M15 */
+    eq(achat.pullback.window, 5, 'AG19 pullback : fenêtre de 5 bougies M15');
+    ok(achat.pullback.contact && achat.pullback.contact.index === 60, 'AG20 contact relevé sur la bougie du pullback');
+    eq(+achat.pullback.tolerance.toFixed(4), +(0.15 * achat.atrM15).toFixed(4), 'AG21 tolérance = 0,15 × ATR14 M15');
+    const loinEma = eaModule.evaluateEmaAvalement({ h1: h1Hausse, m15: fabrique({ facteur: -0.2 }), nowSec, journal: [], settings: reglages });
+    ok(loinEma.pullback.touched === false && loinEma.pullback.ok === false, 'AG22 mèche à 0,20 ATR de l’EMA20 : pas de contact');
+    const presEma = eaModule.evaluateEmaAvalement({ h1: h1Hausse, m15: fabrique({ facteur: 0.05 }), nowSec, journal: [], settings: reglages });
+    ok(presEma.pullback.touched === true, 'AG23 mèche à 0,05 ATR de l’EMA20 : contact accepté');
+    ok(achat.pullback.ema50 !== null && achat.pullback.ema50 < achat.pullback.contact.ema20, 'AG24 EMA50 M15 lue pour la clôture du bon côté');
+    const pivotEa = 3495;
+    const miroirEa = (serie) => serie.map((c) => ({
+      epochSeconds: c.epochSeconds,
+      open: 2 * pivotEa - c.open,
+      high: 2 * pivotEa - c.low,
+      low: 2 * pivotEa - c.high,
+      close: 2 * pivotEa - c.close,
+    }));
+    const venteOk = eaModule.pullbackEma20(miroirEa(m15Hausse), 'SELL');
+    ok(venteOk.ok === true && venteOk.contact.close < venteOk.contact.ema50, 'AG25 SELL : clôture de la bougie de contact sous son EMA50 M15');
+
+    /* --- filtre range : écart EMA20/EMA50 > 0,25 ATR, plus ATR mini */
+    ok(achat.filter.ecart > 0.25 * achat.filter.atr, 'AG26 écart EMA20/EMA50 supérieur à 0,25 ATR');
+    ok(achat.filter.atrOk && achat.filter.atr >= 0.6, 'AG27 ATR M15 minimum de 0,6 $ conservé en plus');
+    const plat = [];
+    for (let i = 0; i < 62; i += 1) plat.push(bougie(m15At(i), 3500, 3502, 3498, 3500));
+    const filtrePlat = eaModule.rangeSessionFilter(plat, achat.candleAt);
+    ok(filtrePlat.ecart === 0 && filtrePlat.rangeOk === false && filtrePlat.ok === false, 'AG28 EMA20 et EMA50 confondues : range refusé');
+    ok(/écart EMA20\/EMA50/.test(filtrePlat.text), 'AG29 le texte du filtre affiche l’écart EMA');
+
+    /* --- séance 11:00-19:00 EAT */
+    const heureEat = (h, min = 0) => Math.floor(FIN / 86400) * 86400 + (h - 3) * 3600 + min * 60;
+    ok(eaModule.inEaSession(heureEat(11)).ok && eaModule.inEaSession(heureEat(18, 59)).ok, 'AG30 séance ouverte de 11:00 à 18:59 EAT');
+    ok(!eaModule.inEaSession(heureEat(10, 59)).ok && !eaModule.inEaSession(heureEat(19)).ok, 'AG31 10:59 et 19:00 EAT hors séance');
+    ok(!eaModule.inEaSession(Date.UTC(2026, 11, 27, 9, 0, 0) / 1000).ok, 'AG32 week-end refusé même dans la plage horaire');
+
+    /* --- plan : swing des 5 bougies ± 0,3 ATR, TP 2 R, breakeven 1 R */
+    const fenetre = eaModule.pullbackWindow(m15Hausse, eaModule.EA_DEFAULTS);
+    const swingAttendu = Math.min(...fenetre.map((c) => c.low));
+    eq(+plan.swing.toFixed(6), +swingAttendu.toFixed(6), 'AG33 stop ancré sur le swingLow des 5 bougies du pullback');
+    eq(+plan.marge.toFixed(6), +(0.3 * achat.atrM15).toFixed(6), 'AG34 marge de stop = 0,3 × ATR14 M15');
+    eq(+plan.stopLoss.toFixed(6), +(swingAttendu - 0.3 * achat.atrM15).toFixed(6), 'AG35 stop = swingLow − 0,3 ATR');
+    eq(+plan.tp.toFixed(6), +(plan.entry + 2 * (plan.entry - plan.stopLoss)).toFixed(6), 'AG36 TP à 2 R');
+    eq(+plan.beTrigger.toFixed(6), +(plan.entry + (plan.entry - plan.stopLoss)).toFixed(6), 'AG37 breakeven à 1 R');
+    ok(plan.risk > 1.2 && plan.risk < 5, 'AG38 risque du stop dans la bande 1,2–5 $');
+
+    /* --- refus */
+    const tropSerre = evaluer({ settings: { ...reglages, emaAvalement: { riskMinUsd: plan.risk + 0.3 } } });
+    ok(tropSerre.refus.some((r) => r.code === 'RISQUE') && !tropSerre.signalOk, 'AG39 risque sous le minimum : refus RISQUE');
+    eq(tropSerre.state, eaModule.EA_STATES.RISQUE, 'AG40 état REFUS - RISQUE HORS BANDE');
+    const ligne = eaModule.eaJournalEntry(achat, nowSec);
+    const quota = evaluer({ journal: [ligne, { ...ligne, id: 'X', trigger: ligne.trigger - 900, at: nowSec - 900 }] });
+    ok(quota.refus.some((r) => r.code === 'QUOTA') && !quota.signalOk, 'AG41 deux signaux du jour : quota atteint');
+    const doublon = evaluer({ journal: [ligne] });
+    ok(doublon.refus.some((r) => r.code === 'DOUBLON'), 'AG42 même timestamp M15 : doublon refusé');
+    const pause = evaluer({ journal: [{ ...ligne, trigger: ligne.trigger - 7200, r: -1, exitAt: achat.candleAt - 10 * 60 }] });
+    ok(pause.cooldown.active && pause.cooldown.resteMin === 35, 'AG43 35 min restantes après un SL de 10 min');
+    ok(pause.refus.some((r) => r.code === 'COOLDOWN'), 'AG44 pause de 45 min après SL : refus COOLDOWN');
+    const pauseFinie = evaluer({ journal: [{ ...ligne, trigger: ligne.trigger - 7200, r: -1, exitAt: achat.candleAt - 50 * 60 }] });
+    ok(pauseFinie.signalOk === true, 'AG45 après 45 min, le module signale de nouveau');
+
+    /* --- résolution : TP 2 R, SL -1 R, breakeven 0 R, pire cas intra-bougie */
+    const apres = (i, o, h, l, c) => bougie(m15At(61) + i * 900, o, h, l, c);
+    const position = { engine: 'EMA_AVALEMENT', direction: 'BUY', trigger: m15At(61), plan };
+    const resoudre = (liste) => eaModule.resolveEmaAvalement(position, liste);
+    const milieu = (plan.entry + plan.stopLoss) / 2;
+    eq(resoudre([apres(1, plan.entry, plan.tp + 0.1, milieu, plan.tp)]), { r: 2, exitAt: m15At(61) + 1800, issue: 'tp' }, 'AG46 TP atteint : +2 R');
+    eq(resoudre([apres(1, plan.entry, milieu, plan.stopLoss - 0.1, plan.stopLoss)]), { r: -1, exitAt: m15At(61) + 1800, issue: 'stop' }, 'AG47 SL touché : -1 R');
+    eq(resoudre([apres(1, plan.entry, plan.tp + 0.1, plan.stopLoss - 0.1, plan.entry)]).r, -1, 'AG48 TP et SL dans la même bougie : le SL gagne');
+    eq(resoudre([apres(1, plan.entry, plan.beTrigger + 0.1, plan.stopLoss - 0.1, plan.entry)]).r, -1, 'AG49 SL et 1 R dans la même bougie : le SL gagne');
+    eq(resoudre([apres(1, plan.entry, plan.tp + 0.1, plan.entry - 0.05, plan.tp)]).r, 2, 'AG50 TP et 1 R dans la même bougie : le TP gagne (2 R traverse forcément 1 R)');
+    eq(resoudre([apres(1, plan.entry, plan.beTrigger + 0.1, plan.entry - 0.05, plan.beTrigger)]).r, 0, 'AG51 1 R touché puis retour à l’entrée : 0 R');
+    eq(resoudre([
+      apres(1, plan.entry, plan.beTrigger + 0.1, plan.entry + 0.02, plan.beTrigger),
+      apres(2, plan.beTrigger, plan.tp + 0.1, plan.entry - 0.05, plan.tp),
+    ]).r, 0, 'AG52 breakeven armé sur une bougie précédente : le retour à l’entrée donne 0 R, pas 2 R');
+    const calme = Array.from({ length: 30 }, (_, i) => apres(i + 1, plan.entry, plan.entry + 0.05, plan.entry + 0.01, plan.entry + 0.03));
+    eq(resoudre(calme), null, 'AG53 aucune expiration : 30 bougies sans niveau touché laissent la position ouverte');
+    ok(!('expiryCandles' in eaModule.EA_DEFAULTS) && !/expire/.test(eaModule.resolveEmaAvalement.toString()), 'AG54 plus aucune expiration dans le module');
+    eq(resoudre([]), null, 'AG55 aucune bougie après l’entrée : rien à résoudre');
+
+    /* --- journal : une ligne par signal 4/4, jamais par bougie */
+    eq(eaModule.eaJournalEntry(eaModule.evaluateEmaAvalement({
+      h1: h1Hausse, m15: fabrique({ avalement: false }), nowSec, journal: [], settings: reglages,
+    }), nowSec), null, 'AG56 motif 3/4 : aucune ligne de journal');
+    ok(ligne && ligne.engine === 'EMA_AVALEMENT' && ligne.tpR === 2 && ligne.beR === 1, 'AG57 ligne de journal : moteur, 2 R, breakeven 1 R');
+    eq(+ligne.stopUsd.toFixed(6), +plan.risk.toFixed(6), 'AG58 journal : distance du stop enregistrée');
+    eq(+ligne.riskUsd.toFixed(6), +achat.lot.riskRealUsd.toFixed(6), 'AG59 journal : risque réel du lot enregistré');
+    ok(ligne.alertEligible === false && /non validé/.test(ligne.alertRejectReason), 'AG60 ligne de journal jamais alertable');
+    ok(/if \(!signal \|\| !signal\.signalOk \|\| !signal\.plan\) return null;/.test(read('js/ema_avalement.js')), 'AG61 pas de ligne sans signal complet');
+    ok(/if \(sig\.signalOk\) recordEmaJournal\(sig, nowSeconds\);/.test(appSrc), 'AG62 app : journalisation uniquement sur signal retenu');
+
+    /* --- persistance après rechargement complet */
+    const recharger = (entrees) => journalNorm(JSON.parse(JSON.stringify(entrees)));
+    const quotaRelu = evaluer({ journal: recharger([ligne, { ...ligne, id: 'X', trigger: ligne.trigger - 900, at: nowSec - 900 }]) });
+    ok(quotaRelu.refus.some((r) => r.code === 'QUOTA'), 'AG63 quota du jour conservé après rechargement');
+    const pauseRelue = evaluer({ journal: recharger([{ ...ligne, trigger: ligne.trigger - 7200, r: -1, exitAt: achat.candleAt - 10 * 60 }]) });
+    ok(pauseRelue.refus.some((r) => r.code === 'COOLDOWN') && pauseRelue.cooldown.resteMin === 35, 'AG64 pause de 45 min conservée après rechargement');
+    const doublonRelu = evaluer({ journal: recharger([ligne]) });
+    ok(doublonRelu.refus.some((r) => r.code === 'DOUBLON'), 'AG65 clé anti-doublon conservée après rechargement');
+    ok(/persist\(STORAGE\.journal, state\.journal\)/.test(appSrc) && /state\.journal = normalizeJournal\(JSON\.parse\(localStorage\.getItem\(STORAGE\.journal\)/.test(appSrc), 'AG66 journal écrit puis relu depuis le stockage local');
+
+    /* --- vente symétrique, lot et câblage */
+    const P = 3500;
+    const miroir = (c) => bougie(c.epochSeconds, 2 * P - c.open, 2 * P - c.low, 2 * P - c.high, 2 * P - c.close);
+    const vente = eaModule.evaluateEmaAvalement({
+      h1: h1Hausse.map(miroir), m15: m15Hausse.map(miroir), nowSec, journal: [], settings: reglages,
+    });
+    eq(vente.tendanceDirection, 'SELL', 'AG67 H1 sous l’EMA50 : direction SELL');
+    ok(vente.signalOk && vente.engulf.ok && vente.pullback.ok, 'AG68 motif baissier symétrique accepté');
+    const lotDirect = lotModule.proLot({ capital: 1000, accountType: 'standard', riskPct: 2, entry: plan.entry, stop: plan.stopLoss });
+    ok(achat.lot.lot === lotDirect.lot && achat.lot.riskRealUsd === lotDirect.riskRealUsd, 'AG69 lot identique au module Cent/Standard existant');
+    const lotCent = eaModule.evaluateEmaAvalement({
+      h1: h1Hausse, m15: m15Hausse, nowSec, journal: [], settings: { capital: 200, accountType: 'cent', riskPct: 2 },
+    });
+    ok(lotCent.lot.lot < achat.lot.lot, 'AG70 compte cent : lot plus petit que le standard');
+    const params = eaModule.eaParamsRows();
+    ok(params.some(([, v]) => v === 'EMA50') && /EMA20 · 5 bougies · −0,15→0,5 ATR/.test(params.map(([, v]) => v).join('|')), 'AG71 paramètres : EMA50 H1 et pullback 5 bougies / −0,15→0,5 ATR');
+    ok(/swing 5 bougies ± 0,3 ATR/.test(params.map(([, v]) => v).join('|')), 'AG72 paramètres : stop sur le swing des 5 bougies');
+    ok(/\|EMA20−EMA50\| > 0,25 ATR/.test(params.map(([, v]) => v).join('|')), 'AG73 paramètres : filtre d’écart EMA');
+    ok(!params.some(([k]) => /expiration/i.test(k)), 'AG74 paramètres : aucune expiration affichée');
+    ok(/import \{[^}]*evaluateEmaAvalement[^}]*\} from '\.\/ema_avalement\.js'/.test(appSrc), 'AG75 app : module importé');
+    ok(/updateTrendPullback\(nowSeconds\);\s*\n\s*updateEmaAvalement\(nowSeconds\);/.test(appSrc), 'AG76 app : évaluation EMA Avalement à chaque recalcul');
+    ok(/function renderEmaAvalement\(\)/.test(appSrc) && /el\('ema-card'\)/.test(appSrc), 'AG77 app : carte dédiée rendue séparément');
+    ok(/engine !== 'EMA_AVALEMENT' \|\| e\.r !== undefined/.test(appSrc), 'AG78 app : résolution en R des lignes du module');
+    ok(/entry\.engine === 'EMA_AVALEMENT' \? 'EMA AVALEMENT'/.test(appSrc), 'AG79 app : statistiques du journal séparées par moteur');
+
+    /* --- corrections v29.6.7 : pullback borné, EMA50 de contact, signal unique */
+    const contact30 = eaModule.evaluateEmaAvalement({ h1: h1Hausse, m15: fabrique({ facteur: 0.3 }), nowSec, journal: [], settings: reglages });
+    ok(contact30.pullback.touched === true && contact30.pullback.ok === true, 'AG80 mèche à 0,30 ATR au-delà de l’EMA20 : contact accepté');
+    eq(+contact30.pullback.contact.distance.toFixed(4), +(0.3 * atrBase).toFixed(4), 'AG81 mèche placée à 0,30 ATR : distance mesurée identique');
+    ok(contact30.pullback.contact.distance <= contact30.pullback.plafond, 'AG81b 0,30 ATR reste sous le plafond de 0,5 ATR');
+
+    const contact100 = eaModule.evaluateEmaAvalement({ h1: h1Hausse, m15: fabrique({ facteur: 1.0 }), nowSec, journal: [], settings: reglages });
+    ok(contact100.pullback.touched === false && contact100.pullback.ok === false, 'AG82 mèche à 1,00 ATR au-delà de l’EMA20 : aucun contact');
+    eq(+contact100.pullback.plafond.toFixed(4), +(0.5 * contact100.atrM15).toFixed(4), 'AG83 plafond de contact = 0,5 × ATR14 M15');
+
+    const serieSonde = fabrique();
+    const ema50Contact = eaModule.emaSeries(serieSonde, 50)[60].value;
+    const mauvaiseCloture = fabrique({ cloturePull: ema50Contact - 0.4 });
+    const mauvaisCote = eaModule.evaluateEmaAvalement({ h1: h1Hausse, m15: mauvaiseCloture, nowSec, journal: [], settings: reglages });
+    ok(mauvaisCote.pullback.touched === true, 'AG84 contact présent malgré la clôture du mauvais côté');
+    ok(mauvaisCote.pullback.contact.close < mauvaisCote.pullback.contact.ema50, 'AG85 clôture de la bougie de contact sous son EMA50 M15');
+    ok(mauvaiseCloture.at(-1).close > mauvaisCote.pullback.ema50, 'AG86 clôture actuelle au-dessus de l’EMA50 finale : seul le filtre de contact refuse');
+    ok(mauvaisCote.pullback.reclaimed === false && mauvaisCote.pullback.ok === false, 'AG87 EMA50 testée sur la bougie de contact : refus');
+    ok(Math.abs(achat.pullback.contact.ema50 - achat.pullback.ema50) > 0.05, 'AG88 EMA50 utilisée = celle de la bougie de contact, pas la dernière');
+    const venteMauvais = eaModule.pullbackEma20(miroirEa(mauvaiseCloture), 'SELL');
+    ok(venteMauvais.touched === true && venteMauvais.reclaimed === false, 'AG89 SELL : clôture de contact au-dessus de son EMA50 M15 → refus');
+
+    const signalOuvert = evaluer({ journal: [ligne] });
+    ok(signalOuvert.refus[0].code === 'OUVERT' && /Signal déjà ouvert/.test(signalOuvert.refus[0].text), 'AG90 un signal encore ouvert bloque le suivant');
+    eq(signalOuvert.state, eaModule.EA_STATES.OUVERT, 'AG91 état SIGNAL DÉJÀ OUVERT');
+    ok(signalOuvert.signalOk === false, 'AG92 aucun nouveau signal tant que le précédent est ouvert');
+    const apresResolution = evaluer({ journal: [{ ...ligne, trigger: m15At(75), r: 1, exitAt: m15At(76) }] });
+    ok(apresResolution.refus.every((r) => r.code !== 'OUVERT') && apresResolution.signalOk === true, 'AG93 après résolution, un nouveau signal est possible');
+  }
+
+  /* ==================== AH. module GOLD SNIPER BREAKOUT (v29.6.6) === */
+
+  section = 'AH. GOLD SNIPER BREAKOUT';
+  {
+    const gsb = await load('js/gold_sniper_breakout.js');
+
+    /* --- fichier, cache, carte, câblage */
+    ok(swSrc.includes("'./js/gold_sniper_breakout.js'"), 'AH1 module précaché par le service worker');
+    ok(swSrc.includes("const CACHE = 'gsp-v67'"), 'AH2 cache service worker incrémenté en gsp-v67');
+    ok(indexHtml.includes('id="gsb-card"') && indexHtml.includes('id="ema-card"'), 'AH3 carte Gold Sniper séparée des autres cartes');
+    ok(indexHtml.includes('<span id="build">v29.6.6</span>'), 'AH4 bandeau de build v29.6.6');
+    const gsbSrc = read('js/gold_sniper_breakout.js');
+    ok(!/document\.|window\.|localStorage|sessionStorage/.test(gsbSrc), 'AH5 module pur : aucun DOM, aucun stockage');
+    ok(/import \{[^}]*proLot[^}]*\} from '\.\/lot_pro\.js'/.test(gsbSrc), 'AH6 lot réutilisé depuis lot_pro.js, aucun calcul parallèle');
+    ok(/from '\.\/gold_sniper_breakout\.js'/.test(appSrc), 'AH7 app : module importé');
+    ok(/updateEmaAvalement\(nowSeconds\);\s*\n\s*updateGoldSniper\(nowSeconds\);/.test(appSrc), 'AH8 app : évaluation Gold Sniper à chaque recalcul');
+    ok(/function renderGoldSniper\(\)/.test(appSrc) && /el\('gsb-card'\)/.test(appSrc), 'AH9 app : carte dédiée rendue séparément');
+    const interdits = ['js/scalp.js', 'js/trend_pullback.js', 'js/pullback_rejet.js', 'js/plan.js', 'js/engine.js', 'js/lot_pro.js'];
+    const modifie = (() => {
+      try {
+        return execSync(`git status --porcelain ${interdits.join(' ')}`, { cwd: fileURLToPath(ROOT), encoding: 'utf8' }).trim();
+      } catch (error) {
+        return `erreur git : ${error.message}`;
+      }
+    })();
+    eq(modifie, '', 'AH10 fichiers interdits intacts (scalp, trend pullback, pullback+rejet, plan, engine, lot_pro)');
+    ok(!/DEMO/.test(gsbSrc) && !/démo|demo/i.test(gsbSrc.replace(/\/\*[\s\S]*?\*\//g, '')), 'AH11 aucun mode démo dans le module');
+
+    /* --- indicateurs contre la référence Python indépendante */
+    const refCandles = JSON.parse(read('tests/fixtures/gold_sniper/candles.json'));
+    const reference = JSON.parse(read('tests/fixtures/gold_sniper/indicator_reference.json'));
+    const seriesGsb = {
+      ema21: gsb.emaSeries(refCandles, 21),
+      ema55: gsb.emaSeries(refCandles, 55),
+      ema200: gsb.emaSeries(refCandles, 200),
+      rsi14: gsb.rsiSeries(refCandles, 14),
+      atr14: gsb.atrSeries(refCandles, 14),
+      adx: gsb.adxSeries(refCandles, 14),
+    };
+    const lire = (serie, i) => {
+      const point = serie.find((p) => p.index === i);
+      return point ? point.value : null;
+    };
+    for (const i of reference.indices) {
+      const attendu = reference.values[String(i)];
+      const ecarts = [
+        Math.abs(lire(seriesGsb.ema21, i) - attendu.ema21),
+        Math.abs(lire(seriesGsb.ema55, i) - attendu.ema55),
+        Math.abs(lire(seriesGsb.ema200, i) - attendu.ema200),
+        Math.abs(lire(seriesGsb.rsi14, i) - attendu.rsi14),
+        Math.abs(lire(seriesGsb.atr14, i) - attendu.atr14),
+        Math.abs(lire(seriesGsb.adx.adx, i) - attendu.adx14),
+        Math.abs(lire(seriesGsb.adx.plusDI, i) - attendu.plusDI),
+        Math.abs(lire(seriesGsb.adx.minusDI, i) - attendu.minusDI),
+      ];
+      ok(Math.max(...ecarts) < 1e-9, `AH12.${i} EMA/RSI/ATR/ADX identiques à la référence Python (écart max ${Math.max(...ecarts).toExponential(1)})`);
+    }
+    eq(seriesGsb.ema200[0].index, 199, 'AH13 EMA200 alignée sur l’index des bougies, première valeur à 199');
+    eq(seriesGsb.atr14.length, refCandles.length - 13, 'AH14 ATR14 : une valeur par bougie après l’amorçage');
+
+    /* --- seuils exacts */
+    const valeurs = { close: 100, emaFast: 101, emaSlow: 99, emaTrend: 90, rsi: 52, adx: 22 };
+    const fenetre = { highest: 99, lowest: 98 };
+    eq(gsb.gsbChecks(valeurs, fenetre).direction, 'BUY', 'AH15 RSI 52 · ADX 22 · cassure : les cinq conditions donnent BUY');
+    ok(gsb.gsbChecks({ ...valeurs, rsi: 51.9 }, fenetre).direction === null, 'AH16 RSI 51,9 : refusé');
+    const vente = { close: 100, emaFast: 99, emaSlow: 101, emaTrend: 110, rsi: 48, adx: 22 };
+    const fenetreVente = { highest: 101, lowest: 100.1 };
+    eq(gsb.gsbChecks(vente, fenetreVente).direction, 'SELL', 'AH17 RSI 48 · cassure basse : SELL');
+    ok(gsb.gsbChecks({ ...vente, rsi: 48.1 }, fenetreVente).direction === null, 'AH18 RSI 48,1 : refusé');
+    ok(gsb.gsbChecks({ ...valeurs, adx: 21.9 }, fenetre).direction === null, 'AH19 ADX 21,9 : refusé');
+    ok(gsb.gsbChecks({ ...valeurs, close: 99 }, { highest: 99, lowest: 98 }).direction === null, 'AH20 cassure stricte : clôture égale au plus haut = refus');
+    ok(gsb.gsbChecks({ ...valeurs, close: 99.01 }, { highest: 99, lowest: 98 }).direction === 'BUY', 'AH21 cassure de 0,01 au-delà du plus haut = accepté');
+    ok(gsb.gsbChecks({ ...valeurs, emaTrend: 100 }, fenetre).direction === null, 'AH22 clôture égale à l’EMA200 = refus (comparaison stricte)');
+    ok(gsb.gsbChecks({ ...valeurs, emaFast: 99 }, fenetre).direction === null, 'AH23 EMA21 égale à EMA55 = refus (alignement strict)');
+
+    /* --- motif complet, séance, niveau, lot */
+    const gFin = Date.UTC(2027, 0, 1, 15, 30, 0) / 1000; /* vendredi, dernière clôture 18:45 EAT */
+    const gBougie = (t, o, h, l, c) => ({ epochSeconds: t, open: o, high: h, low: l, close: c });
+    const gSerie = (n = 300, amp = 2.5) => {
+      const out = [];
+      for (let i = 0; i < n; i += 1) {
+        const v = 2300 + i * 0.12 + amp * Math.sin(i / 7) + amp * 0.35 * Math.sin(i / 2.3);
+        const o = v - 0.25 * Math.sin(i / 3);
+        out.push(gBougie(
+          gFin - (n - 1 - i) * 900,
+          o,
+          Math.max(o, v) + 0.45 + 0.4 * Math.abs(Math.sin(i / 4.1)),
+          Math.min(o, v) - 0.45 - 0.4 * Math.abs(Math.cos(i / 5.3)),
+          v,
+        ));
+      }
+      return out;
+    };
+    const gReglages = { capital: 1000, accountType: 'standard', riskPct: 2 };
+    /* Motif reproductible : on avance jusqu'à 4 conditions réunies, puis on force la cassure. */
+    const gMotif = (() => {
+      const source = gSerie();
+      for (let i = 260; i < source.length; i += 1) {
+        const bougies = source.slice(0, i + 1).map((c) => ({ ...c }));
+        const nowSec = bougies[bougies.length - 1].epochSeconds + 900;
+        const essai = gsb.evaluateGoldSniper({ m15: bougies, nowSec, journal: [], settings: gReglages });
+        if (essai.signalOk) return { bougies, nowSec, signal: essai };
+        if (!essai.indicators) continue;
+        const cinq = essai.conditions.map((c) => c.ok);
+        if (!cinq.slice(0, 4).every(Boolean) || cinq[4]) continue;
+        const derniere = bougies[bougies.length - 1];
+        const cible = Math.max(...bougies.slice(-6, -1).map((c) => c.high)) + 0.05;
+        const delta = cible - derniere.close;
+        bougies[bougies.length - 1] = gBougie(derniere.epochSeconds, derniere.open + delta, derniere.high + delta, derniere.low + delta, cible);
+        const now2 = derniere.epochSeconds + 900;
+        const force = gsb.evaluateGoldSniper({ m15: bougies, nowSec: now2, journal: [], settings: gReglages });
+        if (force.signalOk) return { bougies, nowSec: now2, signal: force };
+      }
+      return null;
+    })();
+    ok(Boolean(gMotif && gMotif.signal.signalOk), 'AH24 motif 5/5 trouvé dans la série de test');
+    const gSig = gMotif.signal;
+    const gPlan = gSig.plan;
+
+    eq(gSig.direction, 'BUY', 'AH25 direction BUY');
+    eq(+gPlan.stopLoss.toFixed(2), +(gPlan.entry - 1.8 * gSig.atrM15).toFixed(2), 'AH26 stop = entrée − 1,8 × ATR14 M15');
+    eq(+gPlan.tp.toFixed(2), +(gPlan.entry + 3.0 * gSig.atrM15).toFixed(2), 'AH27 TP = entrée + 3,0 × ATR14 M15');
+    ok(Math.abs(gPlan.tpR - 3 / 1.8) < 1e-9, 'AH28 R:R = 3,0 / 1,8 = 1,67');
+    ok(gPlan.risk >= 1.2 && gPlan.risk <= 5, 'AH29 distance de stop dans la bande 1,2–5 $');
+    const bandeEtroite = gsb.evaluateGoldSniper({ m15: gMotif.bougies, nowSec: gMotif.nowSec, journal: [], settings: gReglages }, { ...gsb.GSB_DEFAULTS, slMaxUsd: 1 });
+    ok(bandeEtroite.refus.some((r) => r.code === 'RISQUE') && !bandeEtroite.signalOk, 'AH30 bande de stop dépassée : refus RISQUE');
+    ok(gSig.session.ok, 'AH31 dernière clôture dans la séance 11:00–19:00 EAT');
+
+    const weekend = gMotif.bougies.map((c) => ({ ...c, epochSeconds: c.epochSeconds + 86400 }));
+    const samedi = gsb.evaluateGoldSniper({ m15: weekend, nowSec: gMotif.nowSec + 86400, journal: [], settings: gReglages });
+    ok(samedi.refus.some((r) => r.code === 'SEANCE') && !samedi.signalOk, 'AH32 samedi : refus HORS SÉANCE');
+    const tard = gMotif.bougies.map((c) => ({ ...c, epochSeconds: c.epochSeconds + 8 * 3600 }));
+    const dixNeufHeures = gsb.evaluateGoldSniper({ m15: tard, nowSec: gMotif.nowSec + 8 * 3600, journal: [], settings: gReglages });
+    ok(dixNeufHeures.refus.some((r) => r.code === 'SEANCE'), 'AH33 19:00 EAT pile : hors séance (fin exclusive)');
+
+    /* --- garde-fous persistés */
+    const gLigne = gsb.gsbJournalEntry(gSig, gMotif.nowSec);
+    ok(gLigne && gLigne.engine === 'GOLD_SNIPER_BREAKOUT', 'AH34 ligne de journal créée pour un signal 5/5');
+    ok(gLigne.r === undefined && gLigne.trigger === gSig.trigger, 'AH35 ligne ouverte : r absent, trigger M15 conservé');
+    ok(gsb.gsbJournalEntry({ ...gSig, signalOk: false }, gMotif.nowSec) === null, 'AH36 aucun ligne de journal pour un refus');
+    eq(gsb.gsbKey('BUY', 12345), 'GSB|BUY|12345', 'AH37 clé anti-doublon GSB|direction|timestamp M15');
+
+    const quota = gsb.evaluateGoldSniper({
+      m15: gMotif.bougies, nowSec: gMotif.nowSec, settings: gReglages,
+      journal: [{ ...gLigne, id: 'a', at: gMotif.nowSec - 3600, r: 1 }, { ...gLigne, id: 'b', at: gMotif.nowSec - 7200, r: -1, exitAt: gMotif.nowSec - 3600 }],
+    });
+    ok(quota.refus.some((r) => r.code === 'QUOTA') && !quota.signalOk, 'AH38 deux signaux du jour : quota atteint');
+    const pause = gsb.evaluateGoldSniper({
+      m15: gMotif.bougies, nowSec: gMotif.nowSec, settings: gReglages,
+      journal: [{ ...gLigne, id: 'c', at: gMotif.nowSec - 600, r: -1, exitAt: gMotif.nowSec - 600 }],
+    });
+    ok(pause.refus.some((r) => r.code === 'COOLDOWN') && pause.cooldown.active, 'AH39 SL il y a 10 min : pause de 45 min');
+    eq(pause.cooldown.resteMin, 35, 'AH40 35 min restantes après un SL de 10 min');
+    const pauseFinie = gsb.evaluateGoldSniper({
+      m15: gMotif.bougies, nowSec: gMotif.nowSec, settings: gReglages,
+      journal: [{ ...gLigne, id: 'd', trigger: gSig.trigger - 900, at: gMotif.nowSec - 3000, r: -1, exitAt: gMotif.nowSec - 3000 }],
+    });
+    ok(pauseFinie.signalOk === true, 'AH41 après 45 min, le module signale de nouveau');
+    const ouvert = gsb.evaluateGoldSniper({ m15: gMotif.bougies, nowSec: gMotif.nowSec, settings: gReglages, journal: [{ ...gLigne, id: 'e' }] });
+    ok(ouvert.refus.some((r) => r.code === 'OUVERT') && !ouvert.signalOk, 'AH42 un seul signal du module ouvert à la fois');
+    const doublon = gsb.evaluateGoldSniper({
+      m15: gMotif.bougies, nowSec: gMotif.nowSec, settings: gReglages,
+      journal: [{ ...gLigne, id: 'f', at: gMotif.nowSec - 3600, r: 1 }],
+    });
+    ok(doublon.refus.some((r) => r.code === 'DOUBLON'), 'AH43 même bougie M15 : doublon refusé');
+
+    /* --- journal du module : N/50, total R, winrate */
+    const journalGsb = [
+      { ...gLigne, id: 'x1', r: 1.67, at: 1000 },
+      { ...gLigne, id: 'x2', r: -1, at: 900 },
+      { ...gLigne, id: 'x3', r: 0.5, at: 800 },
+      { id: 'autre', engine: 'TREND_PULLBACK', r: 2, at: 700 },
+    ];
+    const stats = gsb.gsbStats(journalGsb);
+    eq(stats.signals, 3, 'AH44 statistiques : seules les lignes du module comptent');
+    eq(stats.resolved, 3, 'AH45 statistiques : trois trades résolus sur une fenêtre de 50');
+    eq([stats.wins, stats.losses], [2, 1], 'AH46 statistiques : deux gains, une perte');
+    eq(stats.totalR, 1.17, 'AH47 statistiques : total en R = 1,17');
+    eq(stats.winrate, 66.67, 'AH48 statistiques : winrate 66,67 %');
+    eq(gsb.gsbStats([]).signals, 0, 'AH49 journal vide : aucune statistique inventée');
+
+    /* --- suiveurs : ATR figé, SL 1,2 ATR, TP jamais sous 3,0 ATR */
+    const gEntree = { direction: 'BUY', atr: 10, entry: 2000, stop: 1982, tp: 2030, trigger: 5000 };
+    const barre = (i, high, low) => gBougie(5000 + i * 900, low, high, low, high);
+    const suivi = (bars) => gsb.gsbTrailingView(gEntree, bars);
+
+    const avantArmement = suivi([barre(1, 2011, 2000)]);
+    ok(avantArmement.slActive === false && avantArmement.sl === 1982, 'AH50 SL suiveur non armé à +1,1 ATR');
+
+    const arme = suivi([barre(1, 2013, 2000)]);
+    ok(arme.slActive === true && Math.abs(arme.sl - (2013 - 12)) < 1e-6, 'AH51 SL armé à +1,3 ATR : 1,2 ATR sous le meilleur prix');
+
+    const quinze = suivi([barre(1, 2015, 2000)]);
+    ok(quinze.slActive === true && Math.abs(quinze.sl - 2003) < 1e-6, 'AH52 SL suiveur = entrée + 0,3 ATR à +1,5 ATR (distance 1,2 ATR)');
+    eq(quinze.tp, 2030, 'AH53 TP suiveur jamais sous le TP initial de 3,0 ATR');
+    ok(quinze.tpHeldByInitial === true, 'AH54 TP initial conservé à +1,5 ATR : flag affiché');
+    eq(quinze.targetR, 1.67, 'AH55 R du TP initial = 1,67');
+
+    const recul = suivi([barre(1, 2025, 2000), barre(2, 2010, 1990)]);
+    ok(Math.abs(recul.sl - (2025 - 12)) < 1e-6, 'AH56 SL suiveur ne recule jamais quand le prix revient');
+    ok(recul.tp >= 2030, 'AH57 TP avance seulement au-delà du TP courant');
+
+    const avance = suivi([barre(1, 2025, 2000)]);
+    ok(Math.abs(avance.tp - (2025 + 8)) < 1e-6, 'AH58 TP suiveur = meilleur prix + 0,8 ATR au-delà du TP initial');
+
+    const atrDouble = gsb.gsbTrailingView({ ...gEntree, atr: 20 }, [barre(1, 2015, 2000)]);
+    ok(Math.abs(atrDouble.sl - 2003) > 1e-6, 'AH59 ATR figé à l’entrée : un autre ATR change les niveaux');
+
+    /* --- résolution en R */
+    const echelle = (bars) => gsb.resolveGsbSignal(gEntree, bars);
+    eq(echelle([barre(1, 2005, 1981)]), { issue: 'sl', price: 1982, exitAt: 5000 + 900 + 900, r: -1 }, 'AH60 SL touché : −1 R');
+    const tp = echelle([barre(1, 2031, 2005)]);
+    eq([tp.issue, tp.r], ['tp', 1.67], 'AH61 TP initial touché : +1,67 R');
+    eq(echelle([barre(1, 2031, 1981)]).r, -1, 'AH62 TP et SL dans la même bougie : le SL gagne');
+    ok(echelle([barre(1, 2005, 1995)]) === null, 'AH63 aucune expiration : position non résolue reste ouverte');
+    const apresSl = echelle([barre(1, 2005, 1981)]);
+    ok(Math.abs(apresSl.r + 1) < 1e-9, 'AH64 sortie au stop initial : −1 R exactement');
+
+    /* --- lot Cent/Standard */
+    ok(gSig.lot && gSig.lot.valid && gSig.lot.accountType === 'standard', 'AH65 lot standard calculé par proLot');
+    const cent = gsb.evaluateGoldSniper({ m15: gMotif.bougies, nowSec: gMotif.nowSec, journal: [], settings: { ...gReglages, accountType: 'cent' } });
+    ok(Math.abs(cent.lot.riskRealUsd * 100 - gSig.lot.riskRealUsd) < 1e-6, 'AH66 compte cent : risque réel divisé par 100 pour le même lot');
+    eq(cent.lot.accountType, 'cent', 'AH67 bouton Cent pris en compte');
+
+    /* --- carte, libellés, spread, ticket */
+    ok(appSrc.includes('CONDITIONS RÉUNIES · NON VALIDÉ'), 'AH68 libellé CONDITIONS RÉUNIES · NON VALIDÉ');
+    ok(!/confirm/i.test(gsbSrc), 'AH69 module : jamais le mot confirmé');
+    ok(/const plan = sig\.conditionsOk \? sig\.plan : null/.test(appSrc), 'AH70 niveaux affichés seulement si les 5 conditions sont réunies');
+    ok(/sig\.conditions\.map\(\(c\) =>/.test(appSrc) && /c\.ok \? 'OK' : 'NON'/.test(appSrc), 'AH71 cinq conditions chiffrées OK/NON');
+    ok(appSrc.includes('Spread : non disponible') && /filtre désactivé/.test(appSrc), 'AH72 spread non disponible affiché, filtre désactivé');
+    ok(/data-gsb-copy/.test(appSrc) && /gsbTicket\(state\.gsb\)/.test(appSrc), 'AH73 bouton de copie du ticket câblé');
+    ok(/gsbStatsHtml\(\)/.test(appSrc) && /function gsbStatsHtml/.test(appSrc), 'AH74 journal du module affiché dans sa carte');
+    ok(/entry\.engine === GSB_ENGINE \? 'GOLD SNIPER BREAKOUT'/.test(appSrc), 'AH75 statistiques du journal séparées par moteur');
+    const ticket = gsb.gsbTicket(gSig);
+    ok(/^BUY XAUUSD M15/.test(ticket) && /aucune exécution automatique/.test(ticket), 'AH76 ticket : direction, niveaux, aucune exécution');
+    ok(/R:R 1,67/.test(ticket), 'AH77 ticket : R:R 1,67');
+    ok(gsb.gsbTicket({ ...gSig, plan: null }) === null, 'AH78 ticket : rien à copier sans plan');
+
+    /* --- données insuffisantes */
+    const court = gsb.evaluateGoldSniper({ m15: gMotif.bougies.slice(-100), nowSec: gMotif.nowSec, journal: [], settings: gReglages });
+    ok(court.signalOk === false && /DONNÉES INSUFFISANTES/.test(court.state), 'AH79 moins de 260 bougies M15 : aucun signal');
+    ok(court.plan === null && court.conditions.every((c) => c.ok === false), 'AH80 données insuffisantes : aucun niveau, aucune condition validée');
+
+    /* --- bande de stop : mini 1,2 $, garde-fou 20 $, lot jamais forcé */
+    const eaAh = await load('js/ema_avalement.js');
+    ok(gsb.GSB_DEFAULTS.slMinUsd === 1.2 && gsb.GSB_DEFAULTS.slMaxUsd === 20, 'AH81 Gold Sniper : minimum 1,2 $ et garde-fou 20 $');
+    ok(eaAh.EA_DEFAULTS.riskMinUsd === 1.2 && eaAh.EA_DEFAULTS.riskMaxUsd === 5, 'AH82 EMA AVALEMENT : bande 1,2–5 $ inchangée, aucun mélange entre modules');
+    ok(eaAh.eaParamsRows().some(([, v]) => /1,2–5 \$/.test(v)), 'AH83 carte EMA : bande 1,2–5 $ toujours affichée');
+    ok(gsb.gsbParamsRows().some(([, v]) => /refus < 1,2 \$/.test(v) && /refus > 20 \$/.test(v)), 'AH84 carte Gold Sniper : bande affichée en clair (bruit / panique)');
+
+    const gEtire = (bougies, k) => {
+      const out = bougies.map((c) => gBougie(
+        c.epochSeconds,
+        c.close + (c.open - c.close) * k,
+        c.close + (c.high - c.close) * k,
+        c.close + (c.low - c.close) * k,
+        c.close,
+      ));
+      const fin = out[out.length - 1];
+      const cible = Math.max(...out.slice(-6, -1).map((c) => c.high)) + 0.05;
+      const delta = cible - fin.close;
+      out[out.length - 1] = gBougie(fin.epochSeconds, fin.open + delta, fin.high + delta, fin.low + delta, cible);
+      return out;
+    };
+    const gEtireEval = (k, settings = {}) => {
+      const bougies = gEtire(gMotif.bougies, k);
+      return gsb.evaluateGoldSniper({
+        m15: bougies,
+        nowSec: bougies[bougies.length - 1].epochSeconds + 900,
+        journal: [],
+        settings: { ...gReglages, ...settings },
+      });
+    };
+
+    const grosStop = gEtireEval(3.55);
+    ok(grosStop.atrM15 > 5.5 && grosStop.atrM15 < 6, 'AH85 ATR M15 porté à 5,73 $');
+    ok(grosStop.plan.risk > 10 && grosStop.plan.risk < 11, 'AH86 stop de 10,32 $ : au-delà de l’ancienne borne de 5 $');
+    ok(grosStop.signalOk === true && grosStop.lot.minimum === false, 'AH87 SL de 10,32 $ accepté : le lot 0,01 couvre le risque');
+    ok(Math.abs(grosStop.plan.risk - 1.8 * grosStop.atrM15) < 0.011, 'AH88 stop jamais raboté : il reste 1,8 × ATR');
+
+    const sansCapital = gEtireEval(3.55, { capital: 100, riskPct: 2 });
+    ok(sansCapital.refus.some((r) => r.code === 'CAPITAL' && /Capital insuffisant pour ce SL/.test(r.text) && /en Standard/.test(r.text)), 'AH89 lot sous 0,01 en Standard : refus Capital insuffisant pour ce SL, unité précisée');
+    eq(sansCapital.state, gsb.GSB_STATES.CAPITAL, 'AH90 état CAPITAL INSUFFISANT POUR CE SL affiché');
+    ok(sansCapital.signalOk === false && sansCapital.lot.minimum === true, 'AH91 lot minimum jamais forcé en silence : signal refusé');
+
+    const panique = gEtireEval(7.1);
+    ok(panique.plan.risk > 20 && panique.refus.some((r) => r.code === 'RISQUE' && /SL trop grand, marché en panique/.test(r.text)), 'AH92 SL de 20,63 $ : refus SL trop grand');
+    ok(Math.abs(panique.plan.risk - 1.8 * panique.atrM15) < 0.011, 'AH93 refus sur le garde-fou : le stop reste 1,8 × ATR, pas 20 $');
+
+    const bruit = gEtireEval(0.25);
+    ok(bruit.plan.risk < 1.2 && bruit.refus.some((r) => r.code === 'RISQUE' && /SL trop petit, bruit/.test(r.text)), 'AH94 SL de 1,07 $ : refus SL trop petit, bruit');
+    ok(bruit.signalOk === false, 'AH95 stop dans le bruit : aucun signal');
+
+    /* --- unités Cent : contrat 1 once, capital affiché en centimes */
+    const cent10 = gEtireEval(3.55, { capital: 200, accountType: 'cent', riskPct: 10 });
+    eq(cent10.plan.risk, 10.32, 'AH102 Cent 200 · 10 % · stop 10,32 $ : stop conservé');
+    ok(cent10.signalOk === true && cent10.refus.length === 0, 'AH103 Cent 200 · 10 % · stop 10,32 $ : signal accepté');
+    eq(cent10.lot.lot, 0.01, 'AH104 Cent : lot 0,01 au pas minimum');
+    eq(cent10.lot.contractSize, 1, 'AH105 Cent : contrat 1 once par lot');
+    eq(cent10.lot.riskDisplay, '10 cent (0,10 $)', 'AH106 Cent : risque réel affiché 10 cent (0,10 $)');
+    ok(Math.abs(cent10.lot.riskRealUsd - 0.1032) < 1e-9, 'AH107 Cent : risque réel 0,1032 $');
+    eq(+cent10.lot.realRiskPct.toFixed(2), 5.16, 'AH108 Cent : 5,16 % du capital réel de 2,00 $');
+
+    const centLimite = gEtireEval(6.88, { capital: 200, accountType: 'cent', riskPct: 10 });
+    eq(centLimite.plan.risk, 20, 'AH109 Cent · 10 % · stop 20,00 $ : garde-fou atteint, pas dépassé');
+    ok(centLimite.signalOk === true, 'AH110 Cent · stop 20,00 $ : accepté à la limite');
+    eq(centLimite.lot.riskDisplay, '20 cent (0,20 $)', 'AH111 Cent · stop 20,00 $ : risque 20 cent = 0,20 $');
+    eq(+centLimite.lot.realRiskPct.toFixed(2), 10, 'AH112 Cent · stop 20,00 $ : 10,00 % du capital');
+
+    const cent25 = gEtireEval(8.6, { capital: 200, accountType: 'cent', riskPct: 10 });
+    ok(cent25.plan.risk > 20, 'AH113 Cent · stop 24,99 $ : au-delà du garde-fou');
+    eq(cent25.refus[0].code, 'RISQUE', 'AH114 Cent · stop 24,99 $ : refusé pour le garde-fou panique, pas pour le capital');
+    ok(/SL trop grand, marché en panique/.test(cent25.refus[0].text), 'AH115 motif affiché : SL trop grand, marché en panique');
+    ok(cent25.refus.every((r) => r.code !== 'CAPITAL'), 'AH116 un seul motif : pas de leçon de capital en plus du garde-fou');
+    eq(cent25.state, gsb.GSB_STATES.RISQUE, 'AH117 état DISTANCE SL HORS BANDE');
+
+    const std10 = gEtireEval(3.55, { capital: 100, accountType: 'standard', riskPct: 10 });
+    eq(std10.lot.contractSize, 100, 'AH118 Standard : contrat 100 onces par lot');
+    ok(std10.refus.some((r) => r.code === 'CAPITAL' && /10\.32 \$ en Standard/.test(r.text)), 'AH119 Standard 100 $ · stop 10,32 $ : refus capital, montant en $ Standard');
+    eq(std10.state, gsb.GSB_STATES.CAPITAL, 'AH120 Standard : état CAPITAL INSUFFISANT POUR CE SL');
+
+    const centPauvre = gEtireEval(3.55, { capital: 200, accountType: 'cent', riskPct: 1 });
+    ok(centPauvre.refus.some((r) => r.code === 'CAPITAL' && /10,32 cent en Cent/.test(r.text)), 'AH121 Cent : refus capital exprimé en cent, jamais en $ Standard');
+
+    const basculeCent = gEtireEval(0.64, { capital: 20000, accountType: 'cent', riskPct: 10 });
+    const basculeStd = gEtireEval(0.64, { capital: 200, accountType: 'standard', riskPct: 10 });
+    eq([basculeCent.plan.risk, basculeStd.plan.risk], [2, 2], 'AH122 même signal : stop de 2,00 $ dans les deux modes');
+    eq([basculeCent.lot.lot, basculeStd.lot.lot], [10, 0.1], 'AH123 Cent 10,00 lots contre Standard 0,10 lot : rapport 100');
+    eq([basculeCent.lot.contractSize, basculeStd.lot.contractSize], [1, 100], 'AH124 contrat 1 once contre 100 onces');
+    eq([+basculeCent.lot.riskRealUsd.toFixed(2), +basculeStd.lot.riskRealUsd.toFixed(2)], [20, 20], 'AH125 même risque réel 20,00 $ pour 200 $ réels à 10 %');
+    eq([basculeCent.lot.realRiskPct, basculeStd.lot.realRiskPct], [10, 10], 'AH126 même pourcentage de risque, 10 % dans les deux modes');
+
+    const grosCent = gEtireEval(3.55, { capital: 20000, accountType: 'cent', riskPct: 10 });
+    const grosStd = gEtireEval(3.55, { capital: 200, accountType: 'standard', riskPct: 10 });
+    ok(Math.abs(grosCent.lot.lotRaw / grosStd.lot.lotRaw - 100) < 1e-6, 'AH127 même capital réel : volume brut 100 × plus grand en Cent (1 once contre 100)');
+    ok(grosCent.lot.lot > grosStd.lot.lot && grosCent.lot.riskRealUsd > grosStd.lot.riskRealUsd, 'AH128 Cent 20000 : lot et risque affichés plus grands que Standard 200 $');
+
+    const ticketCent = gsb.gsbTicket(cent10);
+    ok(/stop 10\.32 \$/.test(ticketCent) && /Lot 0\.01 · risque 10 cent \(0,10 \$\)/.test(ticketCent), 'AH129 ticket Cent : distance de stop en $, risque du lot en cent');
+    ok(!/risque 10\.32 \$/.test(ticketCent), 'AH130 ticket Cent : le risque en dollars Standard n’apparaît jamais');
+    const ticketStd = gsb.gsbTicket(std10);
+    ok(/stop 10\.32 \$/.test(ticketStd) && /Lot 0\.01 · risque 10,32 \$/.test(ticketStd), 'AH131 ticket Standard : distance de stop et risque du lot en $');
+    ok(/sig\.lot\.riskDisplay/.test(appSrc), 'AH132 carte : risque du lot affiché au format du mode (cent ou $)');
+
+    /* --- stats globales : chaque moteur lit ses propres lignes */
+    const rowG = new Function(`${extractFunction(appSrc, 'row')}\n return row;`)();
+    const nfG = (value, digits = 2) => (value == null || Number.isNaN(value) ? '—' : Number(value).toFixed(digits).replace('.', ','));
+    const statsRowsG = new Function('row', 'nf', `${extractFunction(appSrc, 'statsRows')}\n return statsRows;`)(rowG, nfG);
+    const groupStats = new Function(`${extractFunction(appSrc, 'journalGroupStats')}\n return journalGroupStats;`)();
+
+    eq(
+      groupStats([{ r: 1.67 }, { r: -1 }, { r: 0.5 }, {}, { r: null }]),
+      { resolved: 3, wins: 2, losses: 1, totalManaged: 1.17, expectancyManaged: 0.39 },
+      'AH96 stats de groupe : seules les lignes résolues en R comptent',
+    );
+
+    const journalMixte = [
+      { id: 'e1', engine: 'EMA_AVALEMENT', r: 1.67 },
+      { id: 'e2', engine: 'EMA_AVALEMENT', r: -1 },
+      { id: 'e3', engine: 'EMA_AVALEMENT', r: 0.5 },
+      { id: 'e4', engine: 'EMA_AVALEMENT' },
+      { id: 'g1', engine: 'GOLD_SNIPER_BREAKOUT', r: 2 },
+      { id: 't1', engine: 'TREND_PULLBACK' },
+    ];
+    const zéroStats = { resolved: 0, wins: 0, losses: 0, totalManaged: 0, expectancyManaged: 0, open: 0 };
+    const suiviEspion = (rows) => ({
+      all: { ...zéroStats, resolved: rows.length * 10 },
+      alertable: { ...zéroStats },
+    });
+    const stateStats = { journal: journalMixte, tracking: [{ id: 't1' }], settings: { accountType: 'standard', capital: 1000 } };
+    const noeudStats = { innerHTML: '' };
+    const renduStats = new Function(
+      'el', 'state', 'summarizeTracking', 'GSB_ENGINE', 'row', 'nf', 'statsRows', 'journalGroupStats',
+      `${extractFunction(appSrc, 'renderJournalStats')}\n return renderJournalStats;`,
+    )(
+      (id) => (id === 'journal-stats' ? noeudStats : null),
+      stateStats,
+      suiviEspion,
+      'GOLD_SNIPER_BREAKOUT',
+      rowG,
+      nfG,
+      statsRowsG,
+      groupStats,
+    );
+    renduStats();
+    const htmlStats = noeudStats.innerHTML;
+    const blocEma = journalMixte.filter((e) => e.engine === 'EMA_AVALEMENT');
+    ok(htmlStats.includes(`<h4>EMA AVALEMENT</h4>${statsRowsG(groupStats(blocEma))}`), 'AH97 groupe EMA AVALEMENT : bloc calculé sur ses lignes de journal');
+    ok(/<h4>EMA AVALEMENT<\/h4>[\s\S]*?Trades résolus<\/span><span class="[^"]*">3</.test(htmlStats), 'AH98 groupe EMA AVALEMENT : 3 trades résolus, plus de 0/50 systématique');
+    ok(/<h4>EMA AVALEMENT<\/h4>[\s\S]*?1,17 R/.test(htmlStats), 'AH99 groupe EMA AVALEMENT : total en R = 1,17 R');
+    ok(/<h4>GOLD SNIPER BREAKOUT<\/h4>[\s\S]*?2,00 R/.test(htmlStats), 'AH100 groupe GOLD SNIPER BREAKOUT : total 2,00 R depuis le journal');
+    ok(/<h4>TREND PULLBACK<\/h4>[\s\S]*?Trades résolus<\/span><span class="[^"]*">10</.test(htmlStats), 'AH101 groupe Trend Pullback : toujours son suivi M5, inchangé');
   }
 
   /* -------------------------------------------------------------- resultat */
