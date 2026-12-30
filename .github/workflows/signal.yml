@@ -1,0 +1,72 @@
+name: Alerte Or Momentum
+
+# Le téléphone ne se réveille pas seul : cette tâche lit le marché à chaque
+# clôture de bougie M15 et envoie la notification quand les cinq conditions du
+# moteur sont réunies. Elle n'envoie rien d'autre, ne suit aucun trade.
+
+on:
+  schedule:
+    # Séance 08:00–17:00 UTC, du lundi au vendredi. Deux entrées décalées pour
+    # compenser les retards de GitHub sur les crons fréquents.
+    - cron: '*/10 8-16 * * 1-5'
+    - cron: '3,13,23,33,43,53 8-16 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      test:
+        description: 'Envoyer une notification de test'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: or-momentum
+  cancel-in-progress: false
+
+jobs:
+  envoyer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      VAPID_PUBLIC_KEY: BDNJClzjYZqEPUhayoizTPIM0D9HHN8oRaat7HB0o1gCDZdFQIh1Bm1ShLj5dqDBEQK-mqU5z9PVthKx_45il3o
+      VAPID_SUBJECT: mailto:alertes@or-momentum.app
+      VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+      PUSH_SUBSCRIPTION: ${{ secrets.PUSH_SUBSCRIPTION }}
+      SEND_TEST: ${{ inputs.test }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Installer les dépendances
+        run: npm install --prefix push --silent
+
+      - name: Restaurer l'abonnement push
+        run: |
+          if [ -n "$PUSH_SUBSCRIPTION" ]; then
+            mkdir -p push
+            printf '%s' "$PUSH_SUBSCRIPTION" > push/subscriptions.json
+          else
+            echo "Secret PUSH_SUBSCRIPTION absent : aucun envoi possible."
+          fi
+
+      - name: Restaurer l'état (dernière bougie envoyée)
+        uses: actions/cache/restore@v4
+        with:
+          path: push/state.json
+          key: or-momentum-state-${{ github.run_id }}
+          restore-keys: or-momentum-state-
+
+      - name: Analyser et envoyer
+        run: node push/send.mjs
+
+      - name: Enregistrer l'état
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: push/state.json
+          key: or-momentum-state-${{ github.run_id }}

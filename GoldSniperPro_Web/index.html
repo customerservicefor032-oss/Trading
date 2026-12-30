@@ -7,14 +7,13 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="GoldSniper" />
+    <meta name="apple-mobile-web-app-title" content="Or Momentum" />
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="icon" href="icons/icon-192.png" />
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
-    <meta name="description" content="Signaux XAUUSD M5/M15 sur flux public Deriv. Lecture seule, aucun ordre." />
-    <link rel="preload" href="styles.css?v32" as="style" />
-    <link rel="stylesheet" href="styles.css?v32" />
-    <title>GoldSniperPro</title>
+    <meta name="description" content="Signal BUY/SELL XAUUSD M15 confirmé par la tendance H1. Lecture seule, aucun ordre." />
+    <link rel="stylesheet" href="styles.css?v=1" />
+    <title>Or Momentum</title>
   </head>
   <body>
     <div id="net-banner" class="banner" role="status" hidden></div>
@@ -22,344 +21,78 @@
       Nouvelle version disponible
       <button id="update-btn" type="button">Recharger</button>
     </div>
+    <div id="flash" class="flash" hidden>
+      <strong id="flash-title">—</strong>
+      <span id="flash-body">—</span>
+    </div>
+
     <header class="topbar">
       <div>
-        <h1>GOLD SNIPER PRO</h1>
-        <p>XAUUSD &nbsp;•&nbsp; <span id="freshness" class="freshness idle">flux inactif</span> &nbsp;•&nbsp; <span id="build">v29.6.7</span></p>
+        <h1>OR MOMENTUM</h1>
+        <p>XAUUSD · M15 · tendance H1 · <span id="build">v30.0.0</span></p>
       </div>
-      <button id="install-btn" class="icon-btn" title="Installer l'application" aria-label="Installer l'application" hidden>⬇️</button>
-      <button id="voice" class="icon-btn" title="Annonce vocale" aria-label="Annonce vocale">🔊</button>
+      <div class="top-actions">
+        <button id="bell" class="pill-btn" type="button" title="Activer les alertes">Alertes</button>
+        <button id="sound" class="pill-btn" type="button" title="Couper ou remettre le son">Son</button>
+      </div>
     </header>
 
     <main>
-      <!-- ACCUEIL -->
-      <section data-tab="accueil">
-        <article class="card tp-card" id="tp-card">
-            <p class="muted tiny">Moteur Trend Pullback : en attente des données.</p>
-          </article>
-        <article class="card ema-card" id="ema-card">
-            <p class="muted tiny">Module EMA Avalement : en attente des données.</p>
-          </article>
-
-          <article class="card gsb-card" id="gsb-card">
-              <p class="muted tiny">Module Gold Sniper Breakout : en attente des données.</p>
-            </article>
-        <article class="hero">
-          <p class="hero-kicker">TABLEAU DE BORD</p>
-          <h2>XAUUSD / GOLD</h2>
-          <p class="hero-sub">M5 • Confirmation M15</p>
-          <div class="hero-price"><span id="price">—</span><small>USD</small><span id="live" class="live" hidden><i></i>LIVE</span></div>
-          <div class="hero-quote" id="quote-line">bid — · ask — · spread —</div>
-        </article>
-
-        <article class="card">
-          <div class="card-head">
-            <h3>SURVEILLANCE</h3>
-            <span id="conn-badge" class="badge">HORS LIGNE</span>
-          </div>
-          <p class="muted small" id="watch-state">La surveillance lit le flux public Deriv et analyse chaque bougie clôturée.</p>
-          <div class="row-buttons">
-            <button id="start" class="primary">DÉMARRER</button>
-            <button id="stop" class="ghost">ARRÊTER</button>
-          </div>
-        </article>
-
-        <article class="card">
-          <h3>DERNIÈRE COTATION</h3>
-          <div id="last-quote" class="kv"></div>
-        </article>
-
-        <div id="decision" hidden style="display:none"></div>
-
-        <div class="metrics">
-          <div class="metric"><span>Capital</span><strong id="m-capital">—</strong></div>
-          <div class="metric"><span>Risque / trade</span><strong id="m-risk">—</strong></div>
-        </div>
-
-        <article class="card">
-          <h3>ÉTAT DE LA LIAISON</h3>
-          <div id="link" class="kv"></div>
-        </article>
-
-        <article class="card">
-          <h3>ANNONCES ÉCONOMIQUES · HEURE MADA</h3>
-          <div id="news" class="kv"></div>
-          <p class="muted tiny" style="margin-top:6px">
-            Autour du NFP, le spread s'écarte et les mèches deviennent imprévisibles.
-            L'app te prévient et signale les entrées déconseillées.
-          </p>
-        </article>
-
-        <article class="card">
-          <h3>NOTIFICATIONS</h3>
-          <div id="notif-state" class="kv"></div>
-          <div class="row-buttons">
-            <button id="notif-enable" class="primary">ACTIVER</button>
-            <button id="notif-test" class="ghost">TESTER</button>
-          </div>
-          <div class="row-buttons">
-            <button id="voice-test" class="ghost">TESTER LA VOIX</button>
-          </div>
-          <p class="muted tiny" id="notif-hint"></p>
-        </article>
+      <section class="price">
+        <div class="price-value"><span id="price">—</span><small>USD</small></div>
+        <div class="price-line"><span id="spread">spread —</span> · <span id="status" class="dot off">hors ligne</span></div>
+        <div class="price-line"><span id="next-close">prochaine bougie —</span></div>
       </section>
 
-      <!-- GRAPHIQUE -->
-      <section data-tab="graphique" hidden>
-        <div class="segmented" id="chart-tf">
-          <button data-tf="300" class="active">M5</button>
-          <button data-tf="900">M15</button>
-          <button data-tf="3600">H1</button>
+      <section id="signal" class="signal idle">
+        <div class="signal-head">
+          <span id="signal-dir" class="dir">—</span>
+          <span id="signal-score" class="score">0/5</span>
         </div>
-        <article class="card">
-          <h3 id="chart-title">XAUUSD · M5</h3>
-          <canvas id="chart" height="240"></canvas>
-          <div class="chart-tools">
-            <button id="zoom-out" aria-label="Dézoomer">−</button>
-            <span id="chart-range">—</span>
-            <button id="zoom-in" aria-label="Zoomer">+</button>
-            <button id="chart-latest">À jour</button>
-          </div>
-          <p class="muted tiny" style="margin:6px 0 0">Glisse pour te déplacer dans le passé · pince ou molette pour zoomer</p>
-          <p class="legend"><span class="key ema9">EMA9</span><span class="key ema21">EMA21</span><span class="key ema50">EMA50</span></p>
-          <div id="chart-ohlc" class="kv"></div>
-        </article>
-        <article class="card">
-          <h3>INDICATEURS</h3>
-          <div id="chart-indicators" class="grid2"></div>
-        </article>
+        <p id="signal-state" class="signal-state">Connexion au flux…</p>
+        <dl class="levels">
+          <div><dt>Entrée</dt><dd id="lvl-entry">—</dd></div>
+          <div><dt>Stop</dt><dd id="lvl-stop">—</dd></div>
+          <div><dt>Objectif</dt><dd id="lvl-tp">—</dd></div>
+          <div><dt>R:R</dt><dd id="lvl-rr">—</dd></div>
+        </dl>
+        <p id="signal-expire" class="signal-expire">—</p>
       </section>
 
-      <!-- JOURNAL -->
-      <section data-tab="journal" hidden>
-        <article class="card" id="confirmed-card">
-          <div class="card-head">
-            <h3>HISTORIQUE DES CONFIRMÉS</h3>
-            <button id="confirmed-csv" class="link">CSV</button>
-          </div>
-          <p class="muted tiny">Uniquement les signaux Trend Pullback confirmés : score 75/100 ou plus, aucun veto.</p>
-          <div id="confirmed-stats" class="kv"></div>
-          <div id="confirmed-list"></div>
-          <p class="muted tiny">Historique sur cet appareil. Un signal reçu par push est ajouté à la réouverture de l'app.</p>
-        </article>
+      <section class="card">
+        <h2>Conditions</h2>
+        <ul id="conditions" class="conditions">
+          <li class="muted">en attente du flux</li>
+        </ul>
+      </section>
 
-        <article class="card" id="pro-stats-card">
-          <div class="card-head"><h3>STATS PRO</h3></div>
-          <div id="pro-stats" class="kv"></div>
-        </article>
-
-        <div class="card" hidden style="display:none">
-          <div class="card-head">
-            <h3>REJEU — BACKTEST SUR L'HISTORIQUE CHARGÉ</h3>
-            <button id="stats-run" class="link">Calculer</button>
-          </div>
-          <div class="segmented" style="margin-bottom:10px">
-            <button class="active" data-stats-mode="M5"><strong>M5</strong><small>ANALYSE</small></button>
-            <button data-stats-mode="M15"><strong>M15</strong><small>ANALYSE</small></button>
-          </div>
-          <p class="muted tiny">Rejeu du moteur sur les bougies déjà reçues. Ce n'est pas le journal en avant : aucun signal n'est suivi en direct ici.</p>
-          <div id="stats" class="kv"></div>
+      <section class="card">
+        <h2>Alerte app ouverte</h2>
+        <p class="muted small" id="alert-state">Notifications non activées.</p>
+        <div class="row">
+          <button id="enable" class="btn primary" type="button">Activer</button>
+          <button id="test" class="btn" type="button">Tester</button>
         </div>
+      </section>
 
-        <div class="card">
-          <div class="card-head">
-            <h3>JOURNAL EN AVANT</h3>
-          </div>
-          <p class="muted tiny">Chaque signal confirmé est enregistré, alertable ou non. Les trades inconnus (trou de bougies) sont exclus des statistiques.</p>
-          <p class="warn-line">Ouvre toujours l'app depuis l'icône écran d'accueil. Safari a un journal séparé.</p>
-          <div id="journal-stats" class="kv"></div>
+      <section class="card">
+        <h2>Alerte app fermée</h2>
+        <p class="muted small" id="closed-state">Une notification reçue app fermée vient d'un envoyeur externe. Rien ne peut réveiller le téléphone depuis la page.</p>
+        <div class="row">
+          <button id="closed-enable" class="btn primary" type="button">Activer app fermée</button>
+          <button id="closed-copy" class="btn" type="button">Copier l'abonnement</button>
         </div>
+        <pre id="closed-json" class="sub-json" hidden></pre>
+        <p class="muted small" id="closed-help" hidden>
+          Copie ce texte et colle-le dans GitHub → Settings → Secrets → Actions → <code>PUSH_SUBSCRIPTION</code>.
+        </p>
+      </section>
 
-        <div class="card">
-          <div class="card-head">
-            <h3>REFUS PAR MOTIF</h3>
-          </div>
-          <p class="muted tiny">Un comptage par bougie M5 clôturée, sur tous les refus du moteur.</p>
-          <div id="journal-counters" class="kv"></div>
-        </div>
-
-        <div class="card">
-          <div class="card-head">
-            <h3>JOURNAL</h3>
-            <span class="journal-tools">
-              <button id="journal-csv" class="link">CSV</button>
-              <button id="journal-json" class="link">JSON</button>
-              <button id="journal-clear" class="link danger">Vider</button>
-            </span>
-          </div>
-          <div id="journal"></div>
-        </div>
-                <article class="card" id="labo-card"></article>
-        </section>
-
-      <!-- RÉGLAGES -->
-      <section data-tab="reglages" hidden>
-        <article class="card">
-          <h3>RISQUE</h3>
-          <div class="segmented" id="account-type" style="margin-bottom:8px">
-            <button data-account="cent" class="active"><strong>CENT</strong><small>capital en cent</small></button>
-            <button data-account="standard"><strong>STANDARD</strong><small>capital en dollars</small></button>
-          </div>
-          <p class="muted tiny" id="risk-summary" style="margin:0 0 10px"></p>
-          <label class="field">
-            <span>Capital</span>
-            <input id="capital" type="text" inputmode="decimal" autocomplete="off" value="200" />
-          </label>
-          <label class="field">
-            <span>Risque par trade (%)</span>
-            <input id="risk" type="text" inputmode="decimal" autocomplete="off" value="10" />
-          </label>
-          <label class="field">
-            <span>Lot (défaut 0,01)</span>
-            <input id="lot-manuel" type="text" inputmode="decimal" autocomplete="off" placeholder="0,01" value="0,01" />
-          </label>
-          <div id="lot-panel" class="levels" style="margin-top:8px"></div>
-        </article>
-        <article class="card">
-          <h3>LIMITES PRO</h3>
-          <p class="muted tiny">Perte maximale en R. La coupure après 2 pertes le même jour reste active en plus.</p>
-          <label class="field">
-            <span>Perte max jour (R)</span>
-            <input id="limit-day" type="text" inputmode="decimal" autocomplete="off" value="-2" />
-          </label>
-          <label class="field">
-            <span>Perte max semaine (R)</span>
-            <input id="limit-week" type="text" inputmode="decimal" autocomplete="off" value="-5" />
-          </label>
-          <div id="limites-panel" class="kv" style="margin-top:8px"></div>
-        </article>
-
-        <article class="card">
-          <h3>ALERTES</h3>
-          <label class="switch">
-            <span>Signaux confirmés</span>
-            <input id="alert-confirmed" type="checkbox" checked />
-          </label>
-          <label class="switch">
-            <span>Potentiels à l'écran seulement</span>
-            <input id="alert-potential" type="checkbox" />
-          </label>
-          <label class="switch">
-            <p class="muted tiny" style="margin:2px 0 10px">
-              Un seul moteur alerte : <strong>Trend Pullback</strong>, mêmes minimums, mêmes vetos,
-              mêmes sessions que la carte. Aucune notification « entrée risquée » n'existe plus.
-            </p>
-          <label class="switch">
-            <span>Annonce vocale</span>
-            <input id="alert-voice" type="checkbox" />
-          </label>
-          <label class="switch">
-            <span>Garder l'écran allumé</span>
-            <input id="wake-lock" type="checkbox" />
-          </label>
-          <label class="switch">
-            <p class="muted small" style="margin:2px 0 10px">
-              Sessions appliquées par le moteur : <strong>Londres 08:00 – 10:30</strong> et
-              <strong>New York 09:30 – 12:30</strong>, heure locale, heure d'été automatique.
-            </p>
-            <p class="muted small" style="margin:2px 0 10px">
-              Filtre d'alerte : <strong>signal Trend Pullback ≥ 75</strong> uniquement.
-            </p>
-          <label class="switch">
-            <span>Coupure après 2 pertes le même jour</span>
-            <input id="daily-stop" type="checkbox" checked />
-          </label>
-          <label class="switch">
-            <span>Alertes TP1 / stop / expiration</span>
-            <input id="alert-follow" type="checkbox" checked />
-          </label>
-          <p class="muted tiny" style="margin:2px 0 10px">
-            Prévient quand le signal se termine : objectif touché, stop touché ou expiration après 1 h.
-          </p>
-          <label class="switch">
-            <span>Positions simultanées max</span>
-            <input id="max-open" type="text" inputmode="numeric" autocomplete="off" value="1" />
-          </label>
-          <p class="muted tiny" style="margin:2px 0 10px">
-            À 1, aucune nouvelle alerte tant que le signal en cours n'est pas terminé.
-          </p>
-          <label class="switch">
-            <span>Slippage estimé (USD)</span>
-            <input id="slippage" type="text" inputmode="decimal" autocomplete="off" value="0.2" />
-          </label>
-          <p class="muted tiny" style="margin:2px 0 10px">
-            Ajouté au risque pour calculer le lot : le volume affiché reste prudent.
-          </p>
-          <div class="row-buttons" style="margin-top:10px">
-            <button id="alert-test" class="ghost">TESTER UNE ALERTE BUY</button>
-          </div>
-          <div id="notif-state-2" class="kv"></div>
-          <div id="storage-state" class="kv" style="margin-top:10px"></div>
-          <p class="muted tiny" style="margin:4px 0 0">Sur iOS, la protection du stockage n'est jamais garantie : garde l'app installée sur l'écran d'accueil et exporte régulièrement.</p>
-          <div id="daily-state" class="kv" style="margin-top:10px"></div>
-        </article>
-        <article class="card">
-          <h3>ALERTES 24/7 (GRATUIT)</h3>
-          <p class="muted small">
-            Un robot GitHub analyse le marché toutes les 5 minutes et t'envoie le signal,
-            même téléphone verrouillé et app fermée. Aucun serveur à payer.
-          </p>
-          <p class="muted tiny">
-            Un seul envoi par signal : même sens, même zone et même heure de validation ne
-            produisent qu'une alerte, même si le robot repasse trois fois. Plafond dur de
-            <strong>2 push par jour</strong>, comptés de minuit à minuit à New York.
-          </p>
-          <p class="muted tiny">
-            Coupure après 2 pertes : le robot applique la sienne sur les signaux qu'il a
-            lui-même envoyés. Il ne peut pas lire le journal de ton téléphone.
-          </p>
-          <p class="muted tiny">
-            Limites R : le robot tient son propre compteur, sur ses push résolus
-            (−2 R par jour, −5 R par semaine, semaine à lundi 00:00 New York). Le
-            téléphone tient le sien sur ton journal. Les deux compteurs sont
-            indépendants : ils peuvent différer et l'un peut couper avant l'autre.
-          </p>
-          <div id="push-state" class="kv"></div>
-          <div class="row-buttons">
-            <button id="push-subscribe" class="primary">ACTIVER LES ALERTES 24/7</button>
-          </div>
-          <div id="push-output" hidden>
-            <p class="muted tiny" style="margin:10px 0 4px">
-              1. Copie ce texte. 2. Ouvre les secrets du dépôt. 3. Crée un secret nommé
-              <strong>PUSH_SUBSCRIPTION</strong> et colle-le comme valeur.
-            </p>
-            <textarea id="push-json" readonly rows="5"></textarea>
-            <div class="row-buttons">
-              <button id="push-copy" class="ghost">COPIER</button>
-              <a id="push-link" class="button-link" target="_blank" rel="noreferrer">OUVRIR LES SECRETS</a>
-            </div>
-          </div>
-        </article>
-
-        <article class="card">
-          <h3>À PROPOS</h3>
-          <p class="muted small">
-            Lecture seule du flux public Deriv (frxXAUUSD). Aucun ordre, aucun identifiant, aucun
-            mot de passe. Les niveaux affichés sont des propositions à saisir manuellement.
-            Le score est une qualité de setup, jamais une probabilité de gain.
-          </p>
-          <p class="muted tiny" id="version"></p>
-        </article>
-                <article class="card">
-            <h3>DIAGNOSTIC DES DONNÉES</h3>
-            <div id="diag" class="kv"></div>
-          </article>
-          <article class="card">
-            <h3>JOURNAL TECHNIQUE</h3>
-            <div id="logs" class="logs"></div>
-          </article>
-        </section>
+      <footer class="foot">
+        <span id="clock">—</span> · <span id="last-update">flux inactif</span>
+      </footer>
     </main>
 
-    <nav aria-label="Navigation principale">
-      <button data-go="accueil" class="active">Accueil</button>
-      <button data-go="graphique">Graphique</button>
-      <button data-go="journal">Journal</button>
-      <button data-go="reglages">Réglages</button>
-    </nav>
-
-    <div id="toast" class="toast"></div>
-    <script type="module" src="js/pwa.js?v=30"></script>
-    <script type="module" src="js/app.js?v=29.6.7"></script>
+    <script type="module" src="js/app.js?v=1"></script>
   </body>
 </html>
