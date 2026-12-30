@@ -159,6 +159,26 @@ function afficherConditions() {
     .join('');
 }
 
+/* Une alerte peut être reçue app fermée : le service worker en garde la trace,
+   sinon rien ne distingue « pas de signal » de « notification perdue ». */
+async function afficherPushRecu() {
+  const ligne = $('push-recue');
+  if (!ligne) return;
+  try {
+    const cache = await caches.open('or-momentum-recues');
+    const reponse = await cache.match('./push-recue');
+    if (!reponse) {
+      ligne.textContent = 'Aucune alerte reçue app fermée pour le moment.';
+      return;
+    }
+    const trace = await reponse.json();
+    const quand = new Date(trace.at).toLocaleString('fr-FR', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
+    ligne.textContent = `Dernière alerte reçue app fermée : ${quand} — « ${trace.titre} »`;
+  } catch {
+    ligne.textContent = '';
+  }
+}
+
 function afficherAlerte() {
   const autorise = typeof Notification !== 'undefined' && Notification.permission === 'granted';
   $('alert-state').textContent = autorise
@@ -506,5 +526,6 @@ $('closed-copy').addEventListener('click', async () => {
 
 restaurerPlans();
 afficherAlerte();
+afficherPushRecu();
 afficherTout();
 if (localStorage.getItem(CLE_ABONNEMENT)) afficherAbonnement(localStorage.getItem(CLE_ABONNEMENT));
