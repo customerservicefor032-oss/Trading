@@ -3080,6 +3080,7 @@ async function refreshRobotState() {
     state.robot = run
       ? {
           at: Math.floor(new Date(run.updated_at || run.created_at).getTime() / 1000),
+          startedAt: Math.floor(new Date(run.run_started_at || run.created_at).getTime() / 1000),
           status: run.status,
           conclusion: run.conclusion,
           event: run.event,
@@ -3094,7 +3095,7 @@ async function refreshRobotState() {
 
 /** Prévient une fois par jour si le robot 24/7 ne tourne plus pendant la session. */
 function checkRobot() {
-  if (!state.robot) return;
+  if (!state.robot || state.robot.status !== 'completed') return;
   const ageMin = (now() - state.robot.at) / 60;
   if (ageMin < 120 || sessionOf(now()) !== SESSIONS.NEWYORK) return;
   const day = nyDayKey(now());
@@ -3111,17 +3112,35 @@ function checkRobot() {
   }
 }
 
+/**
+ * Etat du robot en trois cas lisibles : run en cours, dernier run recent, silence.
+ * `at` est la date `updated_at` de GitHub : elle ne bouge pas pendant un job long,
+ * d'ou le test du statut avant celui de l'age.
+ */
+function robotStatus(robot, nowSec) {
+  if (!robot) return { text: 'aucun passage enregistré', tone: 'bad' };
+  const heure = (epochSeconds) =>
+    new Date(epochSeconds * 1000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  if (robot.status === 'queued') {
+    return { text: `en attente de démarrage depuis ${heure(robot.startedAt || robot.at)}`, tone: 'warn' };
+  }
+  if (robot.status && robot.status !== 'completed') {
+    return { text: `en surveillance depuis ${heure(robot.startedAt || robot.at)}`, tone: 'ok' };
+  }
+  const age = Math.max(0, nowSec - robot.at);
+  const mode = robot.event === 'schedule' ? 'automatique' : 'manuel';
+  if (age <= 7200) {
+    const quand = age < 3600 ? `il y a ${Math.round(age / 60)} min` : `il y a ${Math.round(age / 3600)} h`;
+    const bon = robot.conclusion === 'success';
+    return { text: `${bon ? 'ok' : robot.conclusion} · terminé ${quand} · ${mode}`, tone: bon ? 'ok' : 'bad' };
+  }
+  return { text: `Aucun run depuis ${Math.round(age / 3600)} h`, tone: 'warn' };
+}
+
 function robotLine() {
   if (state.robotError && !state.robot) return row('Robot', `état illisible (${state.robotError})`, 'warn');
-  if (!state.robot) return row('Robot', 'aucun passage enregistré', 'bad');
-  const age = Math.max(0, now() - state.robot.at);
-  const minutes = Math.round(age / 60);
-  const when = age < 3600 ? `il y a ${minutes} min` : `il y a ${Math.round(age / 3600)} h`;
-  const mode = state.robot.event === 'schedule' ? 'automatique' : 'manuel';
-  if (age > 7200) return row('Robot', `muet depuis ${Math.round(age / 3600)} h — vérifie GitHub Actions`, 'bad');
-  if (state.robot.status !== 'completed') return row('Robot', `en cours (${mode})`, 'warn');
-  const ok = state.robot.conclusion === 'success';
-  return row('Robot', `${ok ? 'ok' : state.robot.conclusion} · ${when} · ${mode}`, ok ? 'ok' : 'bad');
+  const etat = robotStatus(state.robot, now());
+  return row('Robot', etat.text, etat.tone);
 }
 
 function renderPushState() {

@@ -8,7 +8,9 @@
  * avec un DOM minimal. Le moteur de signal, le score, les niveaux, le lot et
  * les regles de session sont seulement verifies, jamais modifies.
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execSync } from 'node:child_process';
 
@@ -572,7 +574,7 @@ function stalledClient() {
 
 section = 'G. integration';
 
-ok(swSrc.includes("const CACHE = 'gsp-v67';"), 'cache gsp-v67');
+ok(swSrc.includes("const CACHE = 'gsp-v68';"), 'cache gsp-v68');
 ok(swSrc.includes("'./js/ui.js'"), 'ui.js dans les assets du SW');
 ok(swSrc.includes("'./tests/'") === false, 'les tests ne sont pas precaches');
 ok(indexHtml.includes('id="freshness"'), 'index: emplacement de l\'age');
@@ -581,8 +583,8 @@ ok(indexHtml.includes('inputmode="decimal"'), 'index: inputmode decimal');
 ok(indexHtml.includes('inputmode="numeric"'), 'index: inputmode numeric');
 ok(!/id="capital"[^>]*type="number"/.test(indexHtml), 'capital n\'est plus type=number');
 ok(!/id="slippage"[^>]*type="number"/.test(indexHtml), 'slippage n\'est plus type=number');
-ok(indexHtml.includes('js/app.js?v=29.6.6'), 'app.js versionne v29.6.6');
-    ok(indexHtml.includes('<span id="build">v29.6.6</span>'), 'bandeau de build v29.6.6');
+ok(indexHtml.includes('js/app.js?v=29.6.7'), 'app.js versionne v29.6.7');
+    ok(indexHtml.includes('<span id="build">v29.6.7</span>'), 'bandeau de build v29.6.7');
 ok(stylesCss.includes('font-size: 16px'), 'champs a 16 px');
 ok(/min-height: 44px/.test(stylesCss), 'cibles tactiles 44 px');
 ok(stylesCss.includes('.live[hidden]'), 'badge LIVE masquable');
@@ -818,7 +820,56 @@ ok(/granularity: 3600/.test(monitorSrc) && /granularity: 14400/.test(monitorSrc)
 ok(!/NOTIFY_RISKY|potentialTier|riskyKey/i.test(monitorSrc), 'L6 robot : aucune notification « entrée risquée »');
 ok(!/NOTIFY_RISKY|SESSION_MODE/.test(watchSrc), 'L7 workflow : variables de l ancien moteur retirées');
 ok(/LOOP_MINUTES/.test(watchSrc), 'L8 workflow : boucle de surveillance conservée');
-ok(/MarketIsClosed|presently closed/i.test(monitorSrc), 'L9 robot : reconnaît le marché fermé');
+  ok(/MarketIsClosed|presently closed/i.test(monitorSrc), 'L9 robot : reconnaît le marché fermé');
+
+  /* Fenêtre longue en quatre tranches : un seul démarrage doit couvrir une
+     session entière, avec un checkpoint d'état après chaque tranche, et le délai
+     du job doit rester sous la limite dure de 6 h des runners GitHub. */
+  const loopMin = Number((/LOOP_MINUTES: '(\d+)'/.exec(watchSrc) || [])[1]);
+  const jobTimeout = Number((/timeout-minutes: (\d+)/.exec(watchSrc) || [])[1]);
+  const tranches = (watchSrc.match(/run: node push\/monitor\.mjs/g) || []).length;
+  const checkpoints = (watchSrc.match(/uses: actions\/cache\/save@v4/g) || []).length;
+  eq(loopMin, 60, 'L10 workflow : tranches de 60 min');
+  eq(tranches, 4, 'L11 workflow : quatre tranches de surveillance');
+  eq(jobTimeout, 270, 'L12 workflow : délai du job à 270 min');
+  ok(jobTimeout - tranches * loopMin >= 15, 'L13 marge entre les tranches et le délai ≥ 15 min');
+  ok(jobTimeout < 360, 'L14 délai du job sous la limite GitHub de 6 h');
+  eq(checkpoints, 4, 'L15 workflow : quatre checkpoints de l état');
+  for (const n of [1, 2, 3, 4]) {
+    ok(
+      watchSrc.includes('key: gsp-state-${{ github.run_id }}-${{ github.run_attempt }}-' + n),
+      `L16.${n} checkpoint ${n} : clé unique de tranche`,
+    );
+  }
+  const cles = [...watchSrc.matchAll(/key: (gsp-state-[^\n]+)/g)].map((m) => m[1].trim());
+  eq(cles.length, 5, 'L17 cinq clés de cache : une restauration, quatre checkpoints');
+  eq(new Set(cles).size, 5, 'L18 aucune clé de cache en double');
+  ok(/restore-keys: gsp-state-/.test(watchSrc), 'L19 restauration par préfixe gsp-state-');
+  ok(/actions\/cache\/restore@v4/.test(watchSrc), 'L20 restauration dans une étape dédiée');
+  eq(
+    (watchSrc.match(/if: always\(\) && steps\.boucle\d\.outcome != 'skipped'/g) || []).length,
+    4,
+    'L21 chaque contrôle tourne même après un échec de sa tranche',
+  );
+  eq(
+    (watchSrc.match(/if: always\(\) && steps\.controle\d\.outcome == 'success' && steps\.controle\d\.outputs\.pret == 'true'/g) || []).length,
+    4,
+    'L22 chaque checkpoint exige un état contrôlé',
+  );
+  eq((watchSrc.match(/continue-on-error: true/g) || []).length, 4, 'L23 un état illisible ne fait pas échouer le run');
+  eq(
+    (watchSrc.match(/MEMOIRE: \$\{\{ steps\.memoire\.outputs\.cache-matched-key \}\}/g) || []).length,
+    4,
+    'L24 restauration détectée par cache-matched-key',
+  );
+  ok(!/outputs\.cache-hit/.test(watchSrc), 'L25 cache-hit réservé aux clés exactes : plus utilisé');
+  eq(
+    (watchSrc.match(/if \(!memoire && !process\.env\.MEMOIRE\)/g) || []).length,
+    4,
+    'L25b état vide refusé seulement quand rien n a été restauré',
+  );
+  eq((watchSrc.match(/for \(const cle of \['alerted', 'open', 'closed', 'day'\]\)/g) || []).length, 4, 'L25c état incomplet détecté');
+  ok(/^    if: always\(\)$/m.test(watchSrc), 'L26 job maintenu vivant le temps de ses checkpoints');
 
 /* ========================== M. historique pagine (v29.5.7) === */
 
@@ -1652,8 +1703,8 @@ section = 'AB. moteur unique trend pullback (checklist)';
   ok(!/data-tab="scalp"/.test(html) && !/id="scalp"/.test(html), 'AB75 section scalp supprimee du HTML');
   ok(src.includes('Extension zone'), 'AB76 extension de zone affichée');
   ok(src.includes('BLOC INSUFFISANT'), 'AB77 bloc fautif affiché sur la carte');
-  ok(read('sw.js').includes('gsp-v67'), 'AB78 cache gsp-v67');
-  ok(html.includes('v29.6.6'), 'AB79 build v29.6.6');
+  ok(read('sw.js').includes('gsp-v68'), 'AB78 cache gsp-v68');
+  ok(html.includes('v29.6.7'), 'AB79 build v29.6.7');
 
 /* ========== AC. contrat du robot, interface 4 onglets, biais ========== */
 
@@ -2317,9 +2368,9 @@ section = 'AD. nettoyage scalp';
 
     /* --- fichier, cache, carte séparée */
     ok(swSrc.includes("'./js/ema_avalement.js'"), 'AG1 module précaché par le service worker');
-    ok(swSrc.includes("const CACHE = 'gsp-v67'"), 'AG2 cache service worker incrémenté en gsp-v67');
+    ok(swSrc.includes("const CACHE = 'gsp-v68'"), 'AG2 cache service worker incrémenté en gsp-v68');
     ok(indexHtml.includes('id="ema-card"') && indexHtml.includes('id="tp-card"'), 'AG3 carte EMA séparée de la carte Trend Pullback');
-    ok(indexHtml.includes('<span id="build">v29.6.6</span>'), 'AG4 bandeau de build v29.6.6');
+    ok(indexHtml.includes('<span id="build">v29.6.7</span>'), 'AG4 bandeau de build v29.6.7');
     ok(!/document\.|window\.|localStorage/.test(read('js/ema_avalement.js')), 'AG5 module pur : aucun DOM, aucun stockage');
 
     /* --- les quatre conditions */
@@ -2498,7 +2549,7 @@ section = 'AD. nettoyage scalp';
     ok(apresResolution.refus.every((r) => r.code !== 'OUVERT') && apresResolution.signalOk === true, 'AG93 après résolution, un nouveau signal est possible');
   }
 
-  /* ==================== AH. module GOLD SNIPER BREAKOUT (v29.6.6) === */
+  /* ==================== AH. module GOLD SNIPER BREAKOUT (v29.6.7) === */
 
   section = 'AH. GOLD SNIPER BREAKOUT';
   {
@@ -2506,9 +2557,9 @@ section = 'AD. nettoyage scalp';
 
     /* --- fichier, cache, carte, câblage */
     ok(swSrc.includes("'./js/gold_sniper_breakout.js'"), 'AH1 module précaché par le service worker');
-    ok(swSrc.includes("const CACHE = 'gsp-v67'"), 'AH2 cache service worker incrémenté en gsp-v67');
+    ok(swSrc.includes("const CACHE = 'gsp-v68'"), 'AH2 cache service worker incrémenté en gsp-v68');
     ok(indexHtml.includes('id="gsb-card"') && indexHtml.includes('id="ema-card"'), 'AH3 carte Gold Sniper séparée des autres cartes');
-    ok(indexHtml.includes('<span id="build">v29.6.6</span>'), 'AH4 bandeau de build v29.6.6');
+    ok(indexHtml.includes('<span id="build">v29.6.7</span>'), 'AH4 bandeau de build v29.6.7');
     const gsbSrc = read('js/gold_sniper_breakout.js');
     ok(!/document\.|window\.|localStorage|sessionStorage/.test(gsbSrc), 'AH5 module pur : aucun DOM, aucun stockage');
     ok(/import \{[^}]*proLot[^}]*\} from '\.\/lot_pro\.js'/.test(gsbSrc), 'AH6 lot réutilisé depuis lot_pro.js, aucun calcul parallèle');
@@ -2890,6 +2941,130 @@ section = 'AD. nettoyage scalp';
     ok(/<h4>EMA AVALEMENT<\/h4>[\s\S]*?1,17 R/.test(htmlStats), 'AH99 groupe EMA AVALEMENT : total en R = 1,17 R');
     ok(/<h4>GOLD SNIPER BREAKOUT<\/h4>[\s\S]*?2,00 R/.test(htmlStats), 'AH100 groupe GOLD SNIPER BREAKOUT : total 2,00 R depuis le journal');
     ok(/<h4>TREND PULLBACK<\/h4>[\s\S]*?Trades résolus<\/span><span class="[^"]*">10</.test(htmlStats), 'AH101 groupe Trend Pullback : toujours son suivi M5, inchangé');
+  }
+
+  /* ==================== AI. libelle de l'etat du robot (v29.6.7) === */
+
+  section = 'AI. etat du robot';
+
+  {
+    const robotStatus = new Function(`${extractFunction(appSrc, 'robotStatus')}\n return robotStatus;`)();
+    const hhmm = (s) => new Date(s * 1000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    const T = 1798548000;
+
+    const enCours = robotStatus({ at: T, startedAt: T - 7200, status: 'in_progress', conclusion: null, event: 'schedule' }, T);
+    eq(enCours.text, `en surveillance depuis ${hhmm(T - 7200)}`, 'AI1 run en cours : « en surveillance depuis HH:MM »');
+    eq(enCours.tone, 'ok', 'AI2 run en cours : ton vert');
+
+    /* `updated_at` ne bouge pas pendant un job long : 3 h sans mise a jour ne
+       doivent pas se lire comme un silence tant que le run tourne. */
+    const long = robotStatus({ at: T - 10800, startedAt: T - 14400, status: 'in_progress', conclusion: null, event: 'schedule' }, T);
+    eq(long.text, `en surveillance depuis ${hhmm(T - 14400)}`, 'AI3 run de 4 h non rafraichi : pas de faux silence');
+    ok(!/Aucun run|muet/.test(long.text), 'AI4 run en cours : aucun mot de silence');
+
+    const recent = robotStatus({ at: T - 600, startedAt: T - 3600, status: 'completed', conclusion: 'success', event: 'schedule' }, T);
+    eq(recent.text, 'ok · terminé il y a 10 min · automatique', 'AI5 run terminé récent : libelle vert');
+    ok(!/GitHub Actions/.test(recent.text), 'AI6 tout est vert : plus de « vérifie GitHub Actions »');
+
+    const echec = robotStatus({ at: T - 1200, startedAt: T - 4000, status: 'completed', conclusion: 'failure', event: 'workflow_dispatch' }, T);
+    eq(echec.text, 'failure · terminé il y a 20 min · manuel', 'AI7 run en échec : conclusion affichée');
+    eq(echec.tone, 'bad', 'AI8 run en échec : ton rouge');
+
+    const silence = robotStatus({ at: T - 12600, startedAt: T - 15000, status: 'completed', conclusion: 'success', event: 'schedule' }, T);
+    eq(silence.text, 'Aucun run depuis 4 h', 'AI9 silence long : « Aucun run depuis X h »');
+    eq(silence.tone, 'warn', 'AI10 silence long : ton orange');
+    ok(!/GitHub Actions/.test(silence.text), 'AI11 silence : aucune consigne trompeuse');
+
+    const enFile = robotStatus({ at: T - 900, startedAt: T - 900, status: 'queued', conclusion: null, event: 'schedule' }, T);
+    eq(enFile.text, `en attente de démarrage depuis ${hhmm(T - 900)}`, 'AI12 run en file : libelle d\'attente');
+    eq(enFile.tone, 'warn', 'AI13 run en file : ton orange');
+
+    eq(robotStatus(null, T).text, 'aucun passage enregistré', 'AI14 aucun run connu');
+  }
+
+  /* ==================== AJ. cle de deduction sur bougie M15 (v29.6.7) === */
+
+  section = 'AJ. cle de deduction M15';
+
+  const decideAj = await load('../push/decide.mjs');
+  {
+    const mkMarche = (m5Epoch, m15Epoch) => ({
+      m5: [{ epochSeconds: m5Epoch, open: 3592, high: 3593, low: 3591, close: 3592 }],
+      m15: m15Epoch === null ? [] : [{ epochSeconds: m15Epoch, open: 3592, high: 3593, low: 3591, close: 3592 }],
+    });
+    const signal = { direction: 'SELL', zones: { support: 3547.24, resistance: 3572.79 } };
+    const base = Date.UTC(2026, 11, 29, 12, 0, 0) / 1000;
+
+    const cle1 = decideAj.pushKey(signal, mkMarche(base + 300, base));
+    const cle2 = decideAj.pushKey(signal, mkMarche(base + 600, base));
+    eq(cle1, cle2, 'AJ1 même bougie M15, deux bougies M5 différentes : même clé');
+    eq(cle1, 'TP-SELL-z3547.24-3572.79-20261229T1200', 'AJ2 clé calée sur l heure de la bougie M15');
+
+    const suivante = decideAj.pushKey(signal, mkMarche(base + 1200, base + 900));
+    ok(suivante !== cle1, 'AJ3 bougie M15 suivante : clé différente');
+    eq(suivante, 'TP-SELL-z3547.24-3572.79-20261229T1215', 'AJ4 bougie M15 suivante : heure mise à jour');
+
+    ok(decideAj.pushKey({ direction: 'BUY', zones: signal.zones }, mkMarche(base + 300, base)) !== cle1, 'AJ5 sens opposé : clé différente');
+    ok(decideAj.pushKey({ direction: 'SELL', zones: { support: 1, resistance: 2 } }, mkMarche(base + 300, base)) !== cle1, 'AJ6 zone différente : clé différente');
+
+    const etat = { alerted: {}, open: {}, closed: [], day: null };
+    const premier = decideAj.registerPush(etat, cle1, base + 300);
+    eq(premier.ok, true, 'AJ7 premier envoi dans la bougie M15 : accepté');
+    etat.day = premier.day;
+    const second = decideAj.registerPush(etat, decideAj.pushKey(signal, mkMarche(base + 600, base)), base + 600);
+    eq(second.ok, false, 'AJ8 second passage dans la même bougie M15 : refusé');
+    eq(second.reason, 'DOUBLON', 'AJ9 second passage : motif DOUBLON');
+
+    const repli = decideAj.pushKey(signal, mkMarche(base + 300, null));
+    ok(/^TP-SELL-z3547\.24-3572\.79-\d{8}T\d{4}$/.test(repli), 'AJ10 M15 absente : repli sur M5 sans casser');
+
+    const ancienneCle = 'TP-SELL-z3547.24-3572.79-20261229T1245';
+    ok(ancienneCle !== cle1, 'AJ11 ancien format (bougie M5 dans la clé) : clé différente de la nouvelle');
+  }
+
+  /* ==================== AK. verrou de checkpoint (comportement) === */
+
+  section = 'AK. checkpoint (comportement)';
+
+  {
+    /* Le script est celui du workflow, exécuté pour de vrai : un état restauré
+       par préfixe doit être reconnu même quand cache-hit vaut false. */
+    const bloc = watchSrc.split("- name: Contrôler l'état (1/4)")[1].split("- name: Checkpoint de l'état (1/4)")[0];
+    const script = bloc.split('run: |')[1].replace(/^ {10}/gm, '');
+    const dossier = mkdtempSync(join(tmpdir(), 'gsp-checkpoint-'));
+    mkdirSync(join(dossier, 'push'));
+    writeFileSync(join(dossier, 'controle.sh'), script);
+
+    const verifier = (etat, memoire) => {
+      const sortie = join(dossier, 'sortie.txt');
+      const fichier = join(dossier, 'push', 'state.json');
+      writeFileSync(sortie, '');
+      if (etat === null) rmSync(fichier, { force: true });
+      else writeFileSync(fichier, etat === 'CORROMPU' ? '{"alerted":{}' : JSON.stringify(etat));
+      try {
+        execSync('bash controle.sh', {
+          cwd: dossier,
+          stdio: 'pipe',
+          env: { ...process.env, GITHUB_OUTPUT: sortie, MEMOIRE: memoire },
+        });
+      } catch {
+        /* sortie en erreur : le script n'écrit pas pret */
+      }
+      return readFileSync(sortie, 'utf8').includes('pret=true');
+    };
+
+    const vide = { alerted: {}, open: {}, closed: [], day: null };
+    const pleine = { alerted: { 'TP-SELL-z3547.24-3572.79-20261229T1200': '2026-12-29T12:45:00Z' }, open: {}, closed: [], day: null };
+    const restauree = 'gsp-state-52667520408-1-3';
+
+    eq(verifier(vide, restauree), true, 'AK1 restauration par préfixe + état vide : checkpoint accepté');
+    eq(verifier(vide, ''), false, 'AK2 aucune restauration + état vide : checkpoint refusé');
+    eq(verifier(pleine, restauree), true, 'AK3 restauration par préfixe + état rempli : checkpoint accepté');
+    eq(verifier(pleine, ''), true, 'AK4 aucune restauration + état rempli : checkpoint accepté');
+    eq(verifier(null, restauree), false, 'AK5 état absent : aucun checkpoint');
+    eq(verifier('CORROMPU', restauree), false, 'AK6 état tronqué : aucun checkpoint');
+
+    rmSync(dossier, { recursive: true, force: true });
   }
 
   /* -------------------------------------------------------------- resultat */

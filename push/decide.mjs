@@ -87,12 +87,14 @@ import { nyDayKey } from '../GoldSniperPro_Web/js/session.js';
   const arrondi = (value) => (Number.isFinite(Number(value)) ? Number(value).toFixed(2) : 'na');
 
   /**
-   * Clé de déduplication : sens + zone M15 + heure de validation (bougie M5).
-   * Deux passages sur la même bougie produisent la même clé, donc un seul push ;
+   * Clé de déduplication : sens + zone M15 + heure de la bougie M15 close.
+   * Deux passages dans la même bougie M15 produisent la même clé, donc un seul
+   * push, même si un run annulé a fait perdre la mémoire entre-temps ;
    * la zone évite de rejouer une alerte si le suivi est perdu puis reconstruit.
    */
   export function pushKey(tp, market) {
-    const last = market.m5[market.m5.length - 1];
+    const bougies = market.m15 && market.m15.length ? market.m15 : market.m5;
+    const last = bougies[bougies.length - 1];
     const bougie = last ? Number(last.epochSeconds) : 0;
     const zones = tp && tp.zones ? `z${arrondi(tp.zones.support)}-${arrondi(tp.zones.resistance)}` : 'zna';
     const heure = new Date(bougie * 1000).toISOString().slice(0, 16).replace(/[-:]/g, '');
