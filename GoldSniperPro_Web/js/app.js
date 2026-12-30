@@ -1,27 +1,34 @@
 /**
- * Or Momentum — écran unique : un signal BUY/SELL XAUUSD M15 confirmé par la
- * tendance H1, avec entrée, stop, objectif et alerte bannière + son.
+ * Or Momentum — un signal BUY/SELL XAUUSD, deux unités de temps.
+ *
+ * Onglet M15 : cassure des 3 dernières bougies, stop 1,5 ATR, objectif 3 ATR.
+ * Onglet M5  : cassure des 5 dernières bougies, stop 2 ATR, objectif 4 ATR.
+ * Les deux partagent la même tendance H1, la même séance et le même score.
  *
  * Aucun ordre n'est envoyé, aucune donnée ne quitte l'appareil : le flux Deriv
  * public est lu, le moteur `or_momentum.js` décide, l'app affiche.
  */
 
 import { DerivClient, GOLD_SYMBOL } from './deriv.js';
-import { evaluateOrMomentum } from './or_momentum.js';
+import { OM_UNITES, evaluateOrMomentum, orMomentumKey } from './or_momentum.js';
 
 const $ = (id) => document.getElementById(id);
 const CLE_SON = 'om-son';
 const CLE_ALERTE = 'om-derniere-alerte';
 const CLE_ABONNEMENT = 'om-abonnement';
+const CLE_UNITE = 'om-unite';
 /* Clé publique VAPID : elle identifie l'expéditeur, elle n'est pas secrète et
    doit être identique à celle du workflow (.github/workflows/signal.yml). */
 const VAPID_PUBLIQUE = 'BDNJClzjYZqEPUhayoizTPIM0D9HHN8oRaat7HB0o1gCDZdFQIh1Bm1ShLj5dqDBEQK-mqU5z9PVthKx_45il3o';
 
+const UNITES = ['M5', 'M15'];
+
 const state = {
   conn: 'HORS LIGNE',
   quote: null,
-  evaluation: null,
-  confirme: null,
+  unite: UNITES.includes(localStorage.getItem(CLE_UNITE)) ? localStorage.getItem(CLE_UNITE) : 'M15',
+  evaluations: { M5: null, M15: null },
+  confirmes: { M5: null, M15: null },
   son: localStorage.getItem(CLE_SON) !== 'non',
   horloge: null,
 };
@@ -42,17 +49,24 @@ function afficherPrix() {
   const q = state.quote;
   if (!q) return;
   $('price').textContent = fixe(q.price);
-  const spread = Number.isFinite(q.spread) ? `spread ${fixe(q.spread)}` : 'spread —';
-  $('spread').textContent = spread;
+  $('spread').textContent = Number.isFinite(q.spread) ? `spread ${fixe(q.spread)}` : 'spread —';
   $('last-update').textContent = `dernier tick ${heure(q.epochSeconds)}`;
+}
+
+function afficherNav() {
+  for (const unite of UNITES) {
+    const bouton = $(`tab-${unite.toLowerCase()}`);
+    if (bouton) bouton.classList.toggle('actif', unite === state.unite);
+  }
 }
 
 function afficherCompteARebours() {
   const maintenant = Math.floor(Date.now() / 1000);
-  const restant = 900 - (maintenant % 900);
-  $('next-close').textContent = `prochaine bougie M15 dans ${String(Math.floor(restant / 60)).padStart(2, '0')}:${String(restant % 60).padStart(2, '0')}`;
+  const pas = OM_UNITES[state.unite].step;
+  const restant = pas - (maintenant % pas);
+  $('next-close').textContent = `prochaine bougie ${state.unite} dans ${String(Math.floor(restant / 60)).padStart(2, '0')}:${String(restant % 60).padStart(2, '0')}`;
 
-  const plan = state.confirme && state.confirme.plan;
+  const plan = state.confirmes[state.unite] && state.confirmes[state.unite].plan;
   if (!plan) { $('signal-expire').textContent = '—'; return; }
   const reste = plan.expireAt - maintenant;
   $('signal-expire').textContent = reste > 0
@@ -62,14 +76,18 @@ function afficherCompteARebours() {
 
 function afficherSignal() {
   const carte = $('signal');
-  const cible = state.confirme;
-  const courant = state.evaluation;
+  const unite = state.unite;
+  const cible = state.confirmes[unite];
+  const courant = state.evaluations[unite];
   const plan = cible && cible.plan;
 
   carte.className = 'signal idle';
   $('signal-dir').textContent = 'ATTENTE';
   $('signal-score').textContent = courant ? `${courant.score}/5` : '0/5';
   $('signal-state').textContent = courant ? courant.state : 'Connexion au flux…';
+  $('signal-unite').textContent = unite === 'M5'
+    ? 'M5 · observation · aucun signal envoyé · stop 2 ATR · objectif 4 ATR'
+    : 'M15 · signal tradé · stop 1,5 ATR · objectif 3 ATR';
   $('lvl-entry').textContent = '—';
   $('lvl-stop').textContent = '—';
   $('lvl-tp').textContent = '—';
@@ -80,7 +98,7 @@ function afficherSignal() {
   carte.className = `signal ${plan.direction === 'BUY' ? 'buy' : 'sell'}`;
   $('signal-dir').textContent = plan.direction;
   $('signal-score').textContent = '5/5';
-  $('signal-state').textContent = `Confirmé sur la bougie M15 de ${heure(cible.trigger)} · tendance H1 alignée`;
+  $('signal-state').textContent = `Confirmé ${unite} sur la bougie de ${heure(cible.trigger)} · tendance H1 alignée`;
   $('lvl-entry').textContent = fixe(plan.entry);
   $('lvl-stop').textContent = fixe(plan.stopLoss);
   $('lvl-tp').textContent = fixe(plan.tp);
@@ -89,7 +107,8 @@ function afficherSignal() {
 
 function afficherConditions() {
   const liste = $('conditions');
-  const conditions = state.evaluation && state.evaluation.conditions;
+  const evaluation = state.evaluations[state.unite];
+  const conditions = evaluation && evaluation.conditions;
   if (!conditions || !conditions.length) {
     liste.innerHTML = '<li class="muted">en attente du flux</li>';
     return;
@@ -102,7 +121,7 @@ function afficherConditions() {
 function afficherAlerte() {
   const autorise = typeof Notification !== 'undefined' && Notification.permission === 'granted';
   $('alert-state').textContent = autorise
-    ? 'Alertes autorisées : bannière, son et notification à chaque signal.'
+    ? 'Alertes autorisées : bannière, son et notification à chaque signal M15. Le M5 reste en observation, sans alerte.'
     : 'Notifications non activées : la bannière et le son fonctionnent quand l’app est ouverte.';
   $('bell').classList.toggle('off', !autorise);
   $('sound').classList.toggle('off', !state.son);
@@ -111,6 +130,7 @@ function afficherAlerte() {
 function afficherTout() {
   afficherStatut();
   afficherPrix();
+  afficherNav();
   afficherSignal();
   afficherConditions();
   afficherCompteARebours();
@@ -145,14 +165,15 @@ function bip() {
 
 function texteSignal(signal) {
   const plan = signal.plan;
-  const titre = `${plan.direction} XAUUSD M15`;
-  const corps = `Entrée ${fixe(plan.entry)} · Stop ${fixe(plan.stopLoss)} · Objectif ${fixe(plan.tp)}`;
-  return { titre, corps };
+  return {
+    titre: `${plan.direction} XAUUSD ${signal.unite} — entre maintenant`,
+    corps: `Entrée ${fixe(plan.entry)} · Stop ${fixe(plan.stopLoss)} · Objectif ${fixe(plan.tp)}`,
+  };
 }
 
 function banniere(signal) {
   const { titre, corps } = texteSignal(signal);
-  $('flash-title').textContent = `${titre} — entre maintenant`;
+  $('flash-title').textContent = titre;
   $('flash-body').textContent = corps;
   const flash = $('flash');
   flash.hidden = false;
@@ -164,12 +185,11 @@ function banniere(signal) {
 async function notification(signal) {
   if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
   const { titre, corps } = texteSignal(signal);
-  $('closed-state').textContent = 'Abonnement en cours…';
   try {
     const registration = await navigator.serviceWorker.ready;
     await registration.showNotification(titre, {
       body: corps,
-      tag: 'or-momentum',
+      tag: `or-momentum-${signal.unite}`,
       icon: 'icons/icon-192.png',
       badge: 'icons/icon-192.png',
       vibrate: [180, 90, 180],
@@ -182,9 +202,9 @@ async function notification(signal) {
 }
 
 function alerter(signal) {
-  const cle = `${signal.plan.direction}|${signal.trigger}`;
-  if (localStorage.getItem(CLE_ALERTE) === cle) return;
-  localStorage.setItem(CLE_ALERTE, cle);
+  const cle = orMomentumKey(signal.unite, signal.plan.direction, signal.trigger);
+  if (localStorage.getItem(`${CLE_ALERTE}-${signal.unite}`) === cle) return;
+  localStorage.setItem(`${CLE_ALERTE}-${signal.unite}`, cle);
   banniere(signal);
   bip();
   notification(signal);
@@ -204,18 +224,20 @@ function convertir(bougies) {
 
 function recalculer(client) {
   const maintenant = Math.floor(Date.now() / 1000);
-  const evaluation = evaluateOrMomentum({
-    m15: convertir(client.candles.M15),
-    h1: convertir(client.candles.H1),
-    nowSec: maintenant,
-  });
-  state.evaluation = evaluation;
+  const heures = convertir(client.candles.H1);
 
-  if (evaluation.conditionsOk && evaluation.plan) {
-    state.confirme = { ...evaluation, plan: evaluation.plan, trigger: evaluation.trigger };
-    alerter(state.confirme);
-  } else if (state.confirme && state.confirme.plan.expireAt <= maintenant) {
-    state.confirme = null;
+  for (const unite of UNITES) {
+    const serie = convertir(unite === 'M5' ? client.candles.M5 : client.candles.M15);
+    const evaluation = evaluateOrMomentum({ unite, bougies: serie, h1: heures, nowSec: maintenant });
+    state.evaluations[unite] = evaluation;
+
+    if (evaluation.conditionsOk && evaluation.plan) {
+      state.confirmes[unite] = evaluation;
+      /* Seul le M15 alerte : le M5 est une fenêtre d'observation. */
+      if (unite === 'M15') alerter(evaluation);
+    } else if (state.confirmes[unite] && state.confirmes[unite].plan.expireAt <= maintenant) {
+      state.confirmes[unite] = null;
+    }
   }
 
   afficherSignal();
@@ -241,7 +263,7 @@ const client = new DerivClient({
     afficherCompteARebours();
   },
   onCandles: (tag) => {
-    if (tag === 'M15' || tag === 'H1') recalculer(client);
+    if (tag === 'M5' || tag === 'M15' || tag === 'H1') recalculer(client);
   },
   onError: () => {},
 });
@@ -255,6 +277,19 @@ setInterval(() => {
 }, 5000);
 
 /* ------------------------------------------------------------------ boutons */
+
+for (const unite of UNITES) {
+  const bouton = $(`tab-${unite.toLowerCase()}`);
+  if (!bouton) continue;
+  bouton.addEventListener('click', () => {
+    state.unite = unite;
+    localStorage.setItem(CLE_UNITE, unite);
+    afficherNav();
+    afficherSignal();
+    afficherConditions();
+    afficherCompteARebours();
+  });
+}
 
 $('enable').addEventListener('click', async () => {
   if (typeof Notification === 'undefined') {
@@ -286,12 +321,15 @@ $('sound').addEventListener('click', () => {
 });
 
 $('test').addEventListener('click', () => {
-  const essai = state.confirme || {
+  const essai = {
+    unite: 'M15',
     plan: { direction: 'BUY', entry: 3565.2, stopLoss: 3562.8, tp: 3570, expireAt: Date.now() / 1000 + 3600 },
     trigger: Math.floor(Date.now() / 1000),
   };
-  localStorage.removeItem(CLE_ALERTE);
-  alerter(essai);
+  localStorage.removeItem(`${CLE_ALERTE}-M15`);
+  banniere({ ...essai, plan: { ...essai.plan } });
+  bip();
+  notification(essai);
 });
 
 /* ------------------------------------------------------------ mise a jour */
@@ -330,16 +368,14 @@ function base64VersOctets(texte) {
 }
 
 function afficherAbonnement(json) {
-  const bloc = $('closed-json');
-  const aide = $('closed-help');
   if (!json) {
-    bloc.hidden = true;
-    aide.hidden = true;
+    $('closed-json').hidden = true;
+    $('closed-help').hidden = true;
     return;
   }
-  bloc.textContent = json;
-  bloc.hidden = false;
-  aide.hidden = false;
+  $('closed-json').textContent = json;
+  $('closed-json').hidden = false;
+  $('closed-help').hidden = false;
 }
 
 async function abonnerAppFermee() {
@@ -385,7 +421,7 @@ $('closed-copy').addEventListener('click', async () => {
     await navigator.clipboard.writeText(json);
     $('closed-state').textContent = 'Abonnement copié. Colle-le dans le secret GitHub PUSH_SUBSCRIPTION.';
   } catch {
-    $('closed-state').textContent = "Copie automatique refusée : sélectionne le texte affiché et copie-le à la main.";
+    $('closed-state').textContent = 'Copie automatique refusée : sélectionne le texte affiché et copie-le à la main.';
   }
 });
 

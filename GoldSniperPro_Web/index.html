@@ -29,13 +29,18 @@
     <header class="topbar">
       <div>
         <h1>OR MOMENTUM</h1>
-        <p>XAUUSD · M15 · tendance H1 · <span id="build">v30.0.0</span></p>
+        <p>XAUUSD · M15 · tendance H1 · <span id="build">v30.1.0</span></p>
       </div>
       <div class="top-actions">
         <button id="bell" class="pill-btn" type="button" title="Activer les alertes">Alertes</button>
         <button id="sound" class="pill-btn" type="button" title="Couper ou remettre le son">Son</button>
       </div>
     </header>
+
+    <nav class="nav" aria-label="Unité de temps">
+      <button id="tab-m5" class="nav-btn" type="button" data-unite="M5">M5<small>observation</small></button>
+      <button id="tab-m15" class="nav-btn actif" type="button" data-unite="M15">M15<small>signal</small></button>
+    </nav>
 
     <main>
       <section class="price">
@@ -50,6 +55,7 @@
           <span id="signal-score" class="score">0/5</span>
         </div>
         <p id="signal-state" class="signal-state">Connexion au flux…</p>
+        <p id="signal-unite" class="signal-unite">M15 · bougie de 15 min</p>
         <dl class="levels">
           <div><dt>Entrée</dt><dd id="lvl-entry">—</dd></div>
           <div><dt>Stop</dt><dd id="lvl-stop">—</dd></div>

@@ -170,7 +170,7 @@ function ecrireEtat(dernier) {
 writeFileSync(STATE, JSON.stringify({ dernier: null, at: now }, null, 2));
 
 const marché = await fetchMarche();
-const signal = evaluateOrMomentum({ m15: marché.M15, h1: marché.H1, nowSec: now });
+const signal = evaluateOrMomentum({ unite: 'M15', bougies: marché.M15, h1: marché.H1, nowSec: now });
 log(`M15 ${marché.M15.length} · H1 ${marché.H1.length} · ${signal.state} · ${signal.score}/5`);
 
 /* L'état conserve la dernière clé livrée ; une clé n'est écrite qu'après un
@@ -181,7 +181,7 @@ ecrireEtat(deja);
 
 if (!signal.conditionsOk) process.exit(0);
 
-const cle = orMomentumKey(signal.direction, signal.trigger);
+const cle = orMomentumKey(signal.unite, signal.direction, signal.trigger);
 if (deja === cle) {
   log('déjà envoyé pour cette bougie');
   process.exit(0);

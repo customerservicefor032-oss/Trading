@@ -5,6 +5,7 @@
 
 import {
   OM_DEFAULTS,
+  OM_UNITES,
   adxSeries,
   atrSeries,
   closedSeries,
@@ -125,7 +126,7 @@ function m15Cassure(sens, { heures = 100, base = 3550 } = {}) {
   proche(signal.plan.tp, signal.plan.entry + 3 * atr, 'M8 objectif à 3 × ATR');
   eq(signal.plan.tpR, 2, 'M9 rapport 2 : 1');
   eq(signal.plan.expireAt, m15[m15.length - 1].epochSeconds + 24 * 900, 'M10 expiration 24 bougies plus tard');
-  eq(orMomentumKey(signal.direction, signal.trigger), `OM|BUY|${m15[m15.length - 1].epochSeconds}`, 'M11 clé de dédoublonnage');
+  eq(orMomentumKey(signal.unite, signal.direction, signal.trigger), `OM|M15|BUY|${m15[m15.length - 1].epochSeconds}`, 'M11 clé de dédoublonnage');
 }
 
 {
@@ -193,6 +194,59 @@ function m15Cassure(sens, { heures = 100, base = 3550 } = {}) {
   eq(Object.keys(OM_DEFAULTS).length > 0, true, 'M31 réglages par défaut exposés');
   eq(signal.conditions.length, 5, 'M32 cinq conditions affichées');
   ok(signal.conditions.every((c) => typeof c.label === 'string' && c.label.length > 3), 'M33 chaque condition porte un libellé lisible');
+}
+
+/* --------------------------------------------------- unités M5 et M15 */
+
+function serieCassure(sens, pas, nombre) {
+  const bougies = [];
+  const debut = FIN - nombre * pas;
+  for (let i = 0; i < nombre; i += 1) {
+    const p = 3550 + i * (pas === 300 ? 0.15 : 0.35);
+    bougies.push(bougie(debut + i * pas, p, p + 1.1, p - 1.1, p + 0.2));
+  }
+  const derniere = bougies[bougies.length - 1].close;
+  const marge = pas === 300 ? 8 : 8;
+  bougies.push(sens === 'BUY'
+    ? bougie(FIN, derniere + 2, derniere + marge, derniere + 1.5, derniere + marge - 1)
+    : bougie(FIN, derniere - 2, derniere - 1.5, derniere - marge, derniere - marge + 1));
+  return bougies;
+}
+
+{
+  eq(OM_UNITES.M5.step, 300, 'U1 le M5 avance par 300 secondes');
+  eq(OM_UNITES.M15.step, 900, 'U2 le M15 avance par 900 secondes');
+  eq(OM_UNITES.M15.cassure, 2, 'U3 le M15 casse les 2 dernières bougies');
+  eq([OM_UNITES.M15.sessionDebut, OM_UNITES.M15.sessionFin], [4, 17], 'U4 séance 04h–17h UTC, soit 07h–20h à Madagascar');
+}
+
+{
+  const m5 = serieCassure('BUY', 300, 100);
+  const signal = evaluateOrMomentum({ unite: 'M5', bougies: m5, h1: h1Haussiere(), nowSec: FIN + 300 });
+  eq(signal.unite, 'M5', 'U5 le signal porte son unité');
+  eq(signal.conditionsOk, true, 'U6 cassure M5 en tendance : signal');
+  eq(signal.plan.expireAt, FIN + 48 * 300, 'U7 expiration M5 : 48 bougies de 5 min');
+  proche(signal.plan.risk, 2 * signal.plan.atr, 'U8 stop M5 à 2 ATR', 0.05);
+  proche(signal.plan.tp - signal.plan.entry, 4 * signal.plan.atr, 'U9 objectif M5 à 4 ATR', 0.05);
+  eq(signal.plan.tpR, 2, 'U10 rapport M5 : 2 pour 1');
+  eq(orMomentumKey('M5', 'BUY', FIN), `OM|M5|BUY|${FIN}`, 'U11 clé M5 distincte de la clé M15');
+}
+
+{
+  const m15 = serieCassure('BUY', 900, 100);
+  const signal = evaluateOrMomentum({ unite: 'M15', bougies: m15, h1: h1Haussiere(), nowSec: FIN + 900 });
+  eq(signal.plan.expireAt, FIN + 24 * 900, 'U12 expiration M15 : 24 bougies de 15 min');
+  proche(signal.plan.risk, 1.5 * signal.plan.atr, 'U13 stop M15 à 1,5 ATR', 0.05);
+  proche(signal.plan.tp - signal.plan.entry, 3 * signal.plan.atr, 'U14 objectif M15 à 3 ATR', 0.05);
+  eq(orMomentumKey('M15', 'BUY', FIN) !== orMomentumKey('M5', 'BUY', FIN), true, 'U15 une même bougie ne mélange pas les deux unités');
+}
+
+{
+  /* 03h45 UTC : en dehors de la séance 04h–17h. */
+  const serie = serieCassure('BUY', 900, 100).map((c) => bougie(c.epochSeconds - 8 * 3600 - 900, c.open, c.high, c.low, c.close));
+  const signal = evaluateOrMomentum({ unite: 'M15', bougies: serie, h1: h1Haussiere(), nowSec: FIN - 8 * 3600 });
+  eq(signal.conditionsOk, false, 'U16 03h45 UTC : refusé');
+  eq(signal.state, 'HORS SÉANCE', 'U17 03h45 UTC : hors séance');
 }
 
 /* ------------------------------------------------------------------ resultat */

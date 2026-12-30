@@ -12,6 +12,35 @@
 
 export const OM_LABEL = 'OR MOMENTUM';
 
+/* Deux unités de temps, mesurées séparément sur l'or.
+   M15 : la référence tradée. Séance 04h–17h UTC, soit 07h–20h à Madagascar.
+   M5  : observation seule, aucun envoi. Sans filtre serré le spread mange
+   l'avantage (3,5 signaux par jour mais +0,06 R et −22 R de pire série) ; avec
+   le filtre il tombe sous le M15 (1,9 signaux par jour, +0,13 R) et son gain
+   vient presque d'un seul mois. Il informe, il ne déclenche rien. */
+export const OM_UNITES = {
+  M5: {
+    step: 300,
+    cassure: 5,
+    adxMin: 28,
+    slAtr: 2,
+    tpAtr: 4,
+    expireBars: 48,
+    sessionDebut: 4,
+    sessionFin: 17,
+  },
+  M15: {
+    step: 900,
+    cassure: 2,
+    adxMin: 22,
+    slAtr: 1.5,
+    tpAtr: 3,
+    expireBars: 24,
+    sessionDebut: 4,
+    sessionFin: 17,
+  },
+};
+
 export const OM_DEFAULTS = {
   cassure: 3,
   adxMin: 22,
@@ -26,7 +55,6 @@ export const OM_DEFAULTS = {
   atrMin: 1,
 };
 
-const M15 = 900;
 const H1 = 3600;
 
 const num = (value) => (Number.isFinite(Number(value)) ? Number(value) : null);
@@ -132,9 +160,9 @@ export function adxSeries(candles, period = 14) {
   return out;
 }
 
-export function orMomentumKey(direction, trigger) {
+export function orMomentumKey(unite, direction, trigger) {
   if (!direction || trigger === null || trigger === undefined) return null;
-  return `OM|${direction}|${Number(trigger)}`;
+  return `OM|${unite}|${direction}|${Number(trigger)}`;
 }
 
 const heureUtc = (epochSeconds) => new Date(Number(epochSeconds) * 1000).getUTCHours();
@@ -143,11 +171,14 @@ const heureUtc = (epochSeconds) => new Date(Number(epochSeconds) * 1000).getUTCH
  * Évalue la dernière M15 clôturée. Retourne toujours un objet : `direction` et
  * `plan` ne valent que si les cinq conditions sont réunies.
  */
-export function evaluateOrMomentum({ m15 = [], h1 = [], nowSec = 0, settings = {} } = {}) {
-  const o = { ...OM_DEFAULTS, ...settings };
-  const bougies = closedSeries(m15, M15, nowSec);
+export function evaluateOrMomentum({ unite = 'M15', bougies = [], m15, h1 = [], nowSec = 0, settings = {} } = {}) {
+  const reglage = OM_UNITES[unite] || OM_UNITES.M15;
+  const o = { ...OM_DEFAULTS, ...reglage, ...settings };
+  const serie = bougies.length ? bougies : m15 || [];
+  const closes = closedSeries(serie, reglage.step, nowSec);
   const heures = closedSeries(h1, H1, nowSec);
   const manque = (libelle) => ({
+    unite,
     direction: null,
     conditionsOk: false,
     conditions: [],
@@ -159,15 +190,15 @@ export function evaluateOrMomentum({ m15 = [], h1 = [], nowSec = 0, settings = {
     score: 0,
   });
 
-  if (bougies.length < o.cassure + 2 || heures.length < o.emaH1 + 1) return manque('en attente du flux');
+  if (closes.length < o.cassure + 2 || heures.length < o.emaH1 + 1) return manque('en attente du flux');
 
-  const signal = bougies[bougies.length - 1];
-  const precedentes = bougies.slice(bougies.length - 1 - o.cassure, bougies.length - 1);
+  const signal = closes[closes.length - 1];
+  const precedentes = closes.slice(closes.length - 1 - o.cassure, closes.length - 1);
   const haut = Math.max(...precedentes.map((c) => c.high));
   const bas = Math.min(...precedentes.map((c) => c.low));
 
-  const atr = atrSeries(bougies, 14)[bougies.length - 1];
-  const adx = adxSeries(bougies, 14)[bougies.length - 1];
+  const atr = atrSeries(closes, 14)[closes.length - 1];
+  const adx = adxSeries(closes, 14)[closes.length - 1];
   const emaH1 = emaSeries(heures.map((c) => c.close), o.emaH1)[heures.length - 1];
   const h1Close = heures[heures.length - 1].close;
 
@@ -192,8 +223,8 @@ export function evaluateOrMomentum({ m15 = [], h1 = [], nowSec = 0, settings = {
   const conditions = [
     { key: 'seance', label: `Séance ${String(o.sessionDebut).padStart(2, '0')}h–${o.sessionFin}h UTC`, ok: seanceOk },
     { key: 'tendance', label: `Tendance H1 ${direction === 'SELL' ? 'baissière' : 'haussière'} (EMA${o.emaH1})`, ok: tendanceOk },
-    { key: 'adx', label: `ADX M15 > ${o.adxMin}`, ok: adxOk },
-    { key: 'cassure', label: `Cassure des ${o.cassure} dernières M15`, ok: cassureOk },
+    { key: 'adx', label: `ADX ${unite} > ${o.adxMin}`, ok: adxOk },
+    { key: 'cassure', label: `Cassure des ${o.cassure} dernières ${unite}`, ok: cassureOk },
     { key: 'risque', label: `Stop ${o.slAtr} × ATR dans ${o.stopMin}–${o.stopMax} $`, ok: risqueOk },
   ];
   const score = conditions.filter((c) => c.ok).length;
@@ -208,7 +239,7 @@ export function evaluateOrMomentum({ m15 = [], h1 = [], nowSec = 0, settings = {
       risk: round2(stop),
       tpR: round2(o.tpAtr / o.slAtr),
       atr: round2(atr),
-      expireAt: Number(signal.epochSeconds) + o.expireBars * M15,
+      expireAt: Number(signal.epochSeconds) + o.expireBars * reglage.step,
       expireBars: o.expireBars,
     }
     : null;
@@ -223,6 +254,7 @@ export function evaluateOrMomentum({ m15 = [], h1 = [], nowSec = 0, settings = {
   }
 
   return {
+    unite,
     direction: conditionsOk ? direction : null,
     conditionsOk,
     conditions,

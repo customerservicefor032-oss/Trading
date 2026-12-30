@@ -81,7 +81,32 @@ body { padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
 }
 .pill-btn.off { opacity: 0.45; }
 
+.nav {
+  display: flex;
+  gap: 8px;
+  margin: 0 16px 12px;
+  padding: 4px;
+  background: var(--fond-2);
+  border: 1px solid var(--bord);
+  border-radius: 14px;
+}
+.nav-btn {
+  flex: 1;
+  padding: 11px 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  cursor: pointer;
+}
+.nav-btn.actif { background: var(--or); color: #1A1206; }
+.nav-btn small { display: block; font-size: 10px; font-weight: 500; letter-spacing: 0.3px; opacity: 0.75; }
+
 main { padding: 0 16px 32px; display: grid; gap: 14px; }
+.signal-unite { margin: 0; font-size: 11px; color: var(--muted); letter-spacing: 0.5px; text-transform: uppercase; }
 
 .price {
   background: var(--fond-2);
