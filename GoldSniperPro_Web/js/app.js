@@ -18,6 +18,7 @@ const CLE_ALERTE = 'om-derniere-alerte';
 const CLE_ABONNEMENT = 'om-abonnement';
 const CLE_UNITE = 'om-unite';
 const CLE_PLAN = 'om-plan';
+const CLE_VOIX = 'om-voix';
 /* Clé publique VAPID : elle identifie l'expéditeur, elle n'est pas secrète et
    doit être identique à celle du workflow (.github/workflows/signal.yml). */
 const VAPID_PUBLIQUE = 'BDNJClzjYZqEPUhayoizTPIM0D9HHN8oRaat7HB0o1gCDZdFQIh1Bm1ShLj5dqDBEQK-mqU5z9PVthKx_45il3o';
@@ -31,6 +32,7 @@ const state = {
   evaluations: { M5: null, M15: null },
   confirmes: { M5: null, M15: null },
   son: localStorage.getItem(CLE_SON) !== 'non',
+  voix: localStorage.getItem(CLE_VOIX) !== 'non',
   horloge: null,
 };
 
@@ -189,6 +191,7 @@ function afficherAlerte() {
     : 'Notifications non activées : la bannière et le son fonctionnent quand l’app est ouverte.';
   $('bell').classList.toggle('off', !autorise);
   $('sound').classList.toggle('off', !state.son);
+  $('voix').classList.toggle('off', !state.voix);
 }
 
 function afficherTout() {
@@ -203,6 +206,25 @@ function afficherTout() {
 /* ------------------------------------------------------------------- alerte */
 
 let contexteAudio = null;
+
+/* La synthèse vocale du navigateur ne parle que l'app ouverte : une
+   notification reçue app fermée reste une notification système, iOS
+   n'autorise pas une page web à parler dans ce cas. */
+function parler(signal) {
+  if (!state.voix || !('speechSynthesis' in window) || !signal || !signal.plan) return;
+  const plan = signal.plan;
+  const dire = (v) => Number(v).toFixed(2).replace('.', ',');
+  const sens = plan.direction === 'BUY' ? 'Achat' : 'Vente';
+  const phrase = new SpeechSynthesisUtterance(
+    `${sens} or dollar. Entrée ${dire(plan.entry)}. Stop ${dire(plan.stopLoss)}. Objectif ${dire(plan.tp)}.`,
+  );
+  phrase.lang = 'fr-FR';
+  phrase.rate = 0.95;
+  const francaise = speechSynthesis.getVoices().find((v) => /^fr[-_]/i.test(v.lang));
+  if (francaise) phrase.voice = francaise;
+  speechSynthesis.cancel();
+  speechSynthesis.speak(phrase);
+}
 
 function bip() {
   if (!state.son) return;
@@ -305,6 +327,7 @@ function alerter(signal) {
   localStorage.setItem(`${CLE_ALERTE}-${signal.unite}`, cle);
   banniere(signal);
   bip();
+    parler(signal);
   notification(signal);
 }
 
@@ -415,6 +438,17 @@ $('bell').addEventListener('click', async () => {
 
 $('flash').addEventListener('click', fermerBanniere);
 
+$('voix').addEventListener('click', () => {
+  state.voix = !state.voix;
+  localStorage.setItem(CLE_VOIX, state.voix ? 'oui' : 'non');
+  if (state.voix) {
+    parler({ plan: { direction: 'BUY', entry: 0, stopLoss: 0, tp: 0 } });
+  } else {
+    speechSynthesis.cancel();
+  }
+  afficherAlerte();
+});
+
 $('sound').addEventListener('click', () => {
   state.son = !state.son;
   localStorage.setItem(CLE_SON, state.son ? 'oui' : 'non');
@@ -431,6 +465,7 @@ $('test').addEventListener('click', () => {
   localStorage.removeItem(`${CLE_ALERTE}-M15`);
   banniere({ ...essai, plan: { ...essai.plan } });
   bip();
+    parler(essai);
   notification(essai);
 });
 

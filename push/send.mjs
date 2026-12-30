@@ -127,12 +127,18 @@ async function envoyer(abonnements, charge) {
 
 function texte(signal) {
   const plan = signal.plan;
-  const prix = (v) => Number(v).toFixed(2);
+  /* Virgule décimale et mot « Vente »/« Achat » : iOS peut lire la notification
+     à voix haute, et « 3520.31 » s'y prononce mal. */
+  const prix = (v) => Number(v).toFixed(2).replace('.', ',');
   return {
-    title: `${plan.direction} XAUUSD M15 — entre maintenant`,
+    title: `${plan.direction === 'BUY' ? 'Achat' : 'Vente'} or XAUUSD M15 — entre maintenant`,
     body: `Entrée ${prix(plan.entry)} · Stop ${prix(plan.stopLoss)} · Objectif ${prix(plan.tp)}`,
     tag: 'or-momentum',
     url: './',
+    /* La clé voyage avec la notification : l'app la relit à l'ouverture pour ne
+       pas renotifier un signal déjà reçu app fermée. */
+    cle: orMomentumKey(signal.unite, plan.direction, signal.trigger),
+    unite: signal.unite,
   };
 }
 
