@@ -172,6 +172,9 @@ async function afficherPushRecu() {
       return;
     }
     const trace = await reponse.json();
+    /* Une alerte déjà reçue par le téléphone ne doit pas être répétée en
+       ouvrant l'app : on inscrit sa clé comme si l'app l'avait annoncée. */
+    if (trace.cle && trace.unite) localStorage.setItem(`${CLE_ALERTE}-${trace.unite}`, trace.cle);
     const quand = new Date(trace.at).toLocaleString('fr-FR', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
     ligne.textContent = `Dernière alerte reçue app fermée : ${quand} — « ${trace.titre} »`;
   } catch {

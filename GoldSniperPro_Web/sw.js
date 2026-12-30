@@ -2,7 +2,7 @@
    Aucun serveur, aucun push : l'app affiche elle-même l'alerte quand un signal
    est confirmé, le service worker la rend visible écran éteint ou app en fond. */
 
-const CACHE = 'or-momentum-v4';
+const CACHE = 'or-momentum-v5';
 const ASSETS = [
   './',
   './index.html',
@@ -58,7 +58,9 @@ self.addEventListener('push', (event) => {
      arrivée app fermée, sans dépendre du journal GitHub. */
   const trace = caches.open('or-momentum-recues').then((cache) => cache.put(
     './push-recue',
-    new Response(JSON.stringify({ titre: charge.title, corps: charge.body, at: Date.now() })),
+    new Response(JSON.stringify({
+      titre: charge.title, corps: charge.body, cle: charge.cle || null, unite: charge.unite || null, at: Date.now(),
+    })),
   ));
   event.waitUntil(Promise.all([trace, self.registration.showNotification(charge.title, {
       body: charge.body,
