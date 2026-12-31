@@ -14,6 +14,7 @@ import { OM_UNITES, evaluateOrMomentum, orMomentumKey } from './or_momentum.js';
 import { rapportAudit } from './audit_stats.js';
 import { EFFICACITE_A, evaluateAsianRange, formaterPrix, heureEat } from './asian_range_a.js';
 import { EFFICACITE_C, evaluateTurtleC } from './turtle_c.js';
+import { evaluerDisponibilite } from './disponibilite.js';
 import {
   cleNotif,
   construireTexte,
@@ -187,6 +188,57 @@ function rendreAudit(cible, rapport) {
   `;
 }
 
+const CLASSE_DISPO = { DISPONIBLE: 'disponible', EXPIRE: 'expire', FERME_RANGE: 'ferme', FERME_ELOIGNE: 'ferme' };
+
+/* Le signal garde ses niveaux, mais la carte dit s'il est encore prenable.
+   Vert et rouge seulement quand l'entrée est ouverte ; orange quand le temps a
+   fermé l'entrée, gris quand c'est le prix. */
+function afficherDisponibilite({ prefixe, carte, dispo, direction, etatEl, etatActuelEl }) {
+  const badge = $(`${prefixe}-badge`);
+  const classe = CLASSE_DISPO[dispo.etat] || '';
+  badge.hidden = !dispo.badge;
+  badge.textContent = dispo.badge;
+  badge.className = `badge-dispo${classe ? ` ${classe}` : ''}`;
+
+  if (dispo.etat === 'DISPONIBLE') carte.className = `signal ${direction === 'BUY' ? 'buy' : 'sell'}`;
+  else if (dispo.etat === 'EXPIRE') carte.className = 'signal expire';
+  else if (dispo.etat === 'FERME_RANGE' || dispo.etat === 'FERME_ELOIGNE') carte.className = 'signal ferme';
+  else carte.className = 'signal idle';
+
+  $(`${prefixe}-dir`).textContent = dispo.etat === 'EXPIRE' ? `${direction} EXPIRÉ` : direction;
+
+  $(`${prefixe}-echeance`).hidden = !dispo.echeanceTexte;
+  $(`${prefixe}-echeance`).textContent = dispo.echeanceTexte;
+  $(`${prefixe}-compte`).hidden = !dispo.compteARebours;
+  $(`${prefixe}-compte`).textContent = dispo.compteARebours;
+  $(`${prefixe}-ecart`).hidden = false;
+  $(`${prefixe}-ecart`).textContent = dispo.ecartTexte;
+  $(`${prefixe}-age`).hidden = false;
+  $(`${prefixe}-age`).textContent = dispo.ageTexte;
+  $(`${prefixe}-theorique`).hidden = !dispo.theoriqueTexte;
+  $(`${prefixe}-theorique`).textContent = dispo.theoriqueTexte;
+
+  if (etatEl) {
+    etatEl.textContent = dispo.etat === 'DISPONIBLE' ? 'Signal disponible · entrée ouverte'
+      : dispo.etat === 'EXPIRE' ? 'Signal expiré · entrée fermée'
+        : dispo.etat === 'FERME_RANGE' ? 'Entrée fermée · prix revenu dans le range'
+          : dispo.etat === 'FERME_ELOIGNE' ? "Entrée fermée · prix trop éloigné de l'entrée"
+            : etatEl.textContent;
+  }
+  if (etatActuelEl) {
+    etatActuelEl.hidden = false;
+    etatActuelEl.textContent = `État actuel : ${dispo.etat === 'DISPONIBLE' ? 'entrée encore disponible'
+      : dispo.etat === 'EXPIRE' ? 'entrée fermée, signal périmé'
+        : dispo.etat === 'SANS_PRIX' ? 'prix live indisponible, entrée non confirmée'
+          : 'entrée fermée par le prix'}`;
+  }
+}
+
+function masquerDisponibilite(prefixe) {
+  $(`${prefixe}-badge`).hidden = true;
+  for (const ligne of ['echeance', 'compte', 'ecart', 'age', 'theorique']) $(`${prefixe}-${ligne}`).hidden = true;
+}
+
 function afficherAsan() {
   const evaluation = state.asan;
   const carte = $('asan-carte');
@@ -195,7 +247,7 @@ function afficherAsan() {
 
   carte.className = 'signal idle';
   $('asan-dir').textContent = (evaluation && ETIQUETTES_A[evaluation.etat]) || 'ATTENTE';
-  $('asan-score').textContent = `${auSignal === null ? actuelles : auSignal}/4`;
+  $('asan-score').textContent = auSignal === null ? `${actuelles}/4` : `${auSignal}/4 au signal`;
   $('asan-etat').textContent = evaluation ? TITRES_A[evaluation.etat] || 'Attente' : 'Connexion au flux…';
   $('asan-raison').textContent = evaluation ? evaluation.raison : 'en attente du flux';
   $('asan-mention').hidden = !evaluation || !['SIGNAL', 'SIGNAL_DEJA_DONNE'].includes(evaluation.etat);
@@ -236,11 +288,29 @@ function afficherAsan() {
 
   const signal = evaluation && evaluation.signal;
   if (signal) {
-    carte.className = `signal ${signal.direction === 'BUY' ? 'buy' : 'sell'}`;
-    $('asan-dir').textContent = signal.direction;
+    const dispo = evaluerDisponibilite({
+      module: 'ASIAN_RANGE_A',
+      direction: signal.direction,
+      entry: signal.entry,
+      sl: signal.sl,
+      tp: signal.tp,
+      riskDistance: signal.riskDistance,
+      asianHigh: signal.asianHigh,
+      asianLow: signal.asianLow,
+      confirmation: signal.epochBougie + 900,
+      maintenant: Math.floor(Date.now() / 1000),
+      prixLive,
+      prixEpoch: state.quote && state.quote.epochSeconds,
+      bougies: state.bougiesM15,
+    });
+    afficherDisponibilite({
+      prefixe: 'asan', carte, dispo, direction: signal.direction,
+      etatEl: $('asan-etat'), etatActuelEl: $('asan-etat-actuel'),
+    });
     $('asan-heure').textContent = `Bougie M15 ${signal.ouvertureUtc || heureUtc(signal.epochBougie)}-${signal.clotureUtc || heureUtc(signal.epochBougie + 900)} UTC · Signal confirmé ${signal.heureEat} EAT`;
     return;
   }
+  masquerDisponibilite('asan');
   $('asan-heure').textContent = plage && plage.provisoire ? 'Range figé à 09h00 EAT' : 'Prochain contrôle à la clôture M15';
 }
 
@@ -252,7 +322,7 @@ function afficherTurtle() {
   const actuelles = evaluation ? evaluation.conditions.filter((c) => c.ok).length : 0;
   const auSignal = evaluation && evaluation.conditionsAuSignal ? evaluation.conditionsAuSignal : null;
   $('turtle-dir').textContent = (evaluation && ETIQUETTES_C[evaluation.etat]) || 'ATTENTE';
-  $('turtle-score').textContent = `${auSignal === null ? actuelles : auSignal}/4`;
+  $('turtle-score').textContent = auSignal === null ? `${actuelles}/4` : `${auSignal}/4 au signal`;
   $('turtle-etat').textContent = evaluation ? TITRES_C[evaluation.etat] || 'Attente' : 'Connexion au flux…';
   $('turtle-raison').textContent = evaluation ? evaluation.raison : 'en attente du flux';
   $('turtle-mention').hidden = !evaluation || !['SIGNAL'].includes(evaluation.etat);
@@ -302,12 +372,26 @@ function afficherTurtle() {
   $('turtle-derniere').textContent = derniere;
   rendreAudit('turtle-stats-audit', rapportAudit(lireJournalTurtle()));
 
-  if (evaluation && evaluation.signal) {
-    carte.className = `signal ${evaluation.signal.direction === 'BUY' ? 'buy' : 'sell'}`;
-    $('turtle-dir').textContent = evaluation.signal.direction;
-  } else if (evaluation && evaluation.position) {
-    carte.className = `signal ${evaluation.position.direction === 'BUY' ? 'buy' : 'sell'}`;
-    $('turtle-dir').textContent = evaluation.position.direction;
+  const ouverte = evaluation && (evaluation.position || evaluation.signal);
+  if (ouverte) {
+    const dispo = evaluerDisponibilite({
+      module: 'TURTLE_C',
+      direction: ouverte.direction,
+      entry: ouverte.entry,
+      sl: ouverte.sl,
+      riskDistance: ouverte.riskDistance,
+      confirmation: ouverte.epochBougie + 4 * 3600,
+      maintenant: Math.floor(Date.now() / 1000),
+      prixLive,
+      prixEpoch: state.quote && state.quote.epochSeconds,
+      bougies: state.bougiesM15,
+    });
+    afficherDisponibilite({
+      prefixe: 'turtle', carte, dispo, direction: ouverte.direction,
+      etatEl: $('turtle-etat'), etatActuelEl: $('turtle-etat-actuel'),
+    });
+  } else {
+    masquerDisponibilite('turtle');
   }
 }
 
@@ -444,7 +528,7 @@ async function afficherPushRecu() {
 function afficherAlerte() {
   const autorise = typeof Notification !== 'undefined' && Notification.permission === 'granted';
   $('alert-state').textContent = autorise
-    ? 'Alertes autorisées : bannière, son et notification à chaque signal M15. Le M5 reste en observation, sans alerte.'
+    ? 'Alertes autorisées : bannière, son et notification à chaque signal M15, ainsi qu’aux signaux A et C. Le M5 reste en observation, sans alerte.'
     : 'Notifications non activées : la bannière et le son fonctionnent quand l’app est ouverte.';
   $('bell').classList.toggle('off', !autorise);
   $('sound').classList.toggle('off', !state.son);
@@ -606,6 +690,7 @@ function convertir(bougies) {
 function recalculer(client) {
   const maintenant = Math.floor(Date.now() / 1000);
   const heures = convertir(client.candles.H1);
+  state.bougiesM15 = convertir(client.candles.M15);
 
   for (const unite of UNITES) {
     const serie = convertir(unite === 'M5' ? client.candles.M5 : client.candles.M15);

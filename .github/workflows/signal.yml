@@ -1,20 +1,20 @@
-name: Alerte Or Momentum
+name: Alertes Or Momentum M15, A et C
 
-# Le téléphone ne se réveille pas seul : cette tâche lit le marché à chaque
-# clôture de bougie M15 et envoie la notification quand les cinq conditions du
-# moteur sont réunies. Elle n'envoie rien d'autre, ne suit aucun trade.
+# Le téléphone ne se réveille pas seul : cette tâche lit le marché et envoie la
+# notification même quand l'app est fermée. Trois moteurs sont concernés : le
+# signal M15 d'origine, le module A (range asiatique) et le module C (Turtle H4,
+# signal et sortie Donchian 10). Elle n'envoie rien d'autre, ne suit aucun trade.
 
 on:
   schedule:
-    # Séance 04:00–17:00 UTC, soit 07:00–20:00 à Madagascar, du lundi au
-    # vendredi. Deux entrées décalées de trois minutes : GitHub retarde souvent
-    # les crons fréquents, ce décalage garantit un passage toutes les cinq
-    # minutes environ.
-    - cron: '*/10 4-16 * * 1-5'
-    - cron: '3,13,23,33,43,53 4-16 * * 1-5'
-  # La derniere bougie de la seance se ferme a 17h00, apres le dernier passage
-  # regulier : sans ces trois executions, son signal ne serait jamais envoye.
-    - cron: '0,5,10 17 * * 1-5'
+    # L'or cote presque toute la journée UTC. Le M15 n'alerte que dans sa séance,
+    # mais le module A peut casser à toute clôture M15 après 06:00 UTC et le
+    # module C à chaque clôture H4 (00, 04, 08, 12, 16, 20 UTC). La couverture
+    # doit donc être large, et rester sous la fenêtre de quinze minutes après
+    # confirmation. Deux entrées décalées de cinq minutes garantissent un passage
+    # toutes les cinq minutes environ, dimanche soir (réouverture) compris.
+    - cron: '*/10 0-23 * * 0-5'
+    - cron: '5,15,25,35,45,55 0-23 * * 0-5'
   workflow_dispatch:
     inputs:
       test:

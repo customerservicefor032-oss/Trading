@@ -12,7 +12,7 @@
     <link rel="icon" href="icons/icon-192.png" />
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
     <meta name="description" content="Signal BUY/SELL XAUUSD M15 confirmé par la tendance H1. Lecture seule, aucun ordre." />
-    <link rel="stylesheet" href="styles.css?v=6" />
+    <link rel="stylesheet" href="styles.css?v=8" />
     <title>Or Momentum</title>
   </head>
   <body>
@@ -29,7 +29,7 @@
     <header class="topbar">
       <div>
         <h1>OR MOMENTUM</h1>
-        <p>XAUUSD · M15 · tendance H1 · <span id="build">v30.6.0</span></p>
+        <p>XAUUSD · M15 · tendance H1 · <span id="build">v30.6.2</span></p>
       </div>
       <div class="top-actions">
         <button id="bell" class="pill-btn" type="button" title="Activer les alertes">Alertes</button>
@@ -89,6 +89,7 @@
             <span id="asan-score" class="score">0/4</span>
           </div>
           <p id="asan-etat" class="signal-state">Range asiatique 03h00–09h00</p>
+          <p id="asan-badge" class="badge-dispo" hidden>—</p>
           <p id="asan-mention" class="asan-mention" hidden>CONDITIONS RÉUNIES · NON VALIDÉ</p>
           <p id="asan-raison" class="signal-unite">en attente du flux</p>
           <p id="asan-conditions-signal" class="signal-ligne" hidden>Conditions au signal : —</p>
@@ -109,6 +110,11 @@
 
           <p id="asan-biais" class="muted small">Biais H1 : AUCUN</p>
           <p id="asan-live" class="muted small">Prix live : —</p>
+          <p id="asan-echeance" class="signal-ligne" hidden>—</p>
+          <p id="asan-compte" class="signal-ligne" hidden>—</p>
+          <p id="asan-ecart" class="signal-ligne" hidden>—</p>
+          <p id="asan-age" class="signal-ligne" hidden>—</p>
+          <p id="asan-theorique" class="signal-ligne" hidden>—</p>
           <p id="asan-heure" class="signal-expire">—</p>
         </section>
 
@@ -139,6 +145,7 @@
             <span id="turtle-score" class="score">0/4</span>
           </div>
           <p id="turtle-etat" class="signal-state">Donchian 20 · H4</p>
+          <p id="turtle-badge" class="badge-dispo" hidden>—</p>
           <p id="turtle-mention" class="asan-mention" hidden>CONDITIONS RÉUNIES · NON VALIDÉ</p>
           <p id="turtle-raison" class="signal-unite">en attente du flux</p>
           <p id="turtle-conditions-signal" class="signal-ligne" hidden>Conditions au signal : —</p>
@@ -159,6 +166,11 @@
 
           <p id="turtle-bougie" class="muted small">—</p>
           <p id="turtle-live" class="muted small">Prix live : —</p>
+          <p id="turtle-echeance" class="signal-ligne" hidden>—</p>
+          <p id="turtle-compte" class="signal-ligne" hidden>—</p>
+          <p id="turtle-ecart" class="signal-ligne" hidden>—</p>
+          <p id="turtle-age" class="signal-ligne" hidden>—</p>
+          <p id="turtle-theorique" class="signal-ligne" hidden>—</p>
         </section>
 
         <section class="card">
@@ -188,7 +200,7 @@
 
       <section class="card">
         <h2>Alerte app fermée</h2>
-        <p class="muted small" id="closed-state">Une notification reçue app fermée vient d'un envoyeur externe. Rien ne peut réveiller le téléphone depuis la page.</p>
+        <p class="muted small" id="closed-state">Une notification reçue app fermée vient d'un envoyeur externe : le workflow GitHub lit le marché et pousse M15, module A et module C, sortie Donchian comprise. Rien ne peut réveiller le téléphone depuis la page.</p>
         <div class="row">
           <button id="closed-enable" class="btn primary" type="button">Activer app fermée</button>
           <button id="closed-copy" class="btn" type="button">Copier l'abonnement</button>
@@ -205,6 +217,6 @@
       </footer>
     </main>
 
-    <script type="module" src="js/app.js?v=6"></script>
+    <script type="module" src="js/app.js?v=8"></script>
   </body>
 </html>

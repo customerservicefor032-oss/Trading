@@ -12,6 +12,9 @@ import { WebSocket } from 'ws';
 import webpush from 'web-push';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { evaluateOrMomentum, orMomentumKey } from '../GoldSniperPro_Web/js/or_momentum.js';
+import { evaluateAsianRange } from '../GoldSniperPro_Web/js/asian_range_a.js';
+import { evaluateTurtleC } from '../GoldSniperPro_Web/js/turtle_c.js';
+import { choisirAlertes } from './alertes.mjs';
 
 const ENDPOINT = 'wss://api.derivws.com/trading/v1/options/ws/public';
 const SYMBOL = 'frxXAUUSD';
@@ -143,8 +146,13 @@ function texte(signal) {
 }
 
 function etat() {
-  if (!existsSync(STATE)) return { dernier: null };
-  try { return JSON.parse(readFileSync(STATE, 'utf8')); } catch { return { dernier: null }; }
+  if (!existsSync(STATE)) return { dernier: null, envoyes: [] };
+  try {
+    const lu = JSON.parse(readFileSync(STATE, 'utf8'));
+    return { dernier: lu.dernier || null, envoyes: Array.isArray(lu.envoyes) ? lu.envoyes : [] };
+  } catch {
+    return { dernier: null, envoyes: [] };
+  }
 }
 
 /* -------------------------------------------------------------------- main */
@@ -152,14 +160,20 @@ function etat() {
 const abonnements = chargerAbonnements();
 const pret = configurerPush();
 
-function ecrireEtat(dernier) {
-  writeFileSync(STATE, JSON.stringify({ dernier: dernier || null, at: now }, null, 2));
+function ecrireEtat(courant) {
+  writeFileSync(STATE, JSON.stringify({
+    dernier: courant.dernier || null,
+    envoyes: (courant.envoyes || []).slice(-200),
+    at: now,
+  }, null, 2));
 }
 
-/* L'état restauré du cache GitHub porte la dernière clé livrée. Le fichier doit
-   aussi exister quand rien n'est envoyé, sinon le cache n'a rien à sauvegarder. */
-const deja = etat().dernier;
-ecrireEtat(deja);
+/* L'état restauré du cache GitHub porte la dernière clé livrée en M15 et la liste
+   des clés livrées en A et C. Le fichier doit aussi exister quand rien n'est
+   envoyé, sinon le cache n'a rien à sauvegarder. */
+const courant = etat();
+const deja = courant.dernier;
+ecrireEtat(courant);
 
 if (process.env.SEND_TEST === 'true') {
   if (!abonnements.length || !pret) {
@@ -177,27 +191,63 @@ if (process.env.SEND_TEST === 'true') {
 }
 
 const marché = await fetchMarche();
+
+/* ------------------------------------------------------------ M15 d'origine */
+
 const signal = evaluateOrMomentum({ unite: 'M15', bougies: marché.M15, h1: marché.H1, nowSec: now });
 log(`M15 ${marché.M15.length} · H1 ${marché.H1.length} · ${signal.state} · ${signal.score}/5`);
 
 /* Une clé n'est écrite qu'après un envoi réellement servi : si l'envoi échoue,
    la bougie reste disponible pour l'exécution suivante. */
-if (!signal.conditionsOk) process.exit(0);
+if (signal.conditionsOk) {
+  const cle = orMomentumKey(signal.unite, signal.direction, signal.trigger);
+  if (deja === cle) {
+    log('M15 : déjà envoyé pour cette bougie');
+  } else if (!abonnements.length || !pret) {
+    log(`M15 : signal ${cle} validé mais aucun abonnement ou clés VAPID absents`);
+  } else {
+    const servis = await envoyer(abonnements, JSON.stringify(texte(signal)));
+    if (servis < 1) {
+      log('M15 : aucun appareil servi : la bougie reste disponible pour la prochaine exécution');
+    } else {
+      courant.dernier = cle;
+      ecrireEtat(courant);
+      log(`M15 : push ${signal.direction} envoyé à ${servis} appareil(s) — ${cle}`);
+    }
+  }
+}
 
-const cle = orMomentumKey(signal.unite, signal.direction, signal.trigger);
-if (deja === cle) {
-  log('déjà envoyé pour cette bougie');
-  process.exit(0);
-}
-if (!abonnements.length || !pret) {
-  log(`signal ${cle} validé mais aucun abonnement ou clés VAPID absents`);
-  process.exit(0);
-}
+/* ----------------------------------------------------------- modules A et C */
 
-const servis = await envoyer(abonnements, JSON.stringify(texte(signal)));
-if (servis < 1) {
-  log('aucun appareil servi : la bougie reste disponible pour la prochaine exécution');
-  process.exit(0);
+/* Les journaux vivent dans le navigateur : le serveur repart d'un journal vide.
+   L'anti-doublon est tenu par la clé du signal, pas par le journal. */
+const asan = evaluateAsianRange({ bougies: marché.M15, h1: marché.H1, nowSec: now, journal: [] });
+log(`A ${asan.etat}${asan.raison ? ` · ${asan.raison}` : ''}`);
+
+const turtle = evaluateTurtleC({ h1: marché.H1, nowSec: now, journal: [] });
+log(`C ${turtle.etat}${turtle.raison ? ` · ${turtle.raison}` : ''}`);
+
+const alertes = choisirAlertes({ asan, turtle, maintenant: now, envoyees: courant.envoyes });
+if (!alertes.length) log('A et C : aucune alerte à pousser maintenant');
+
+for (const alerte of alertes) {
+  if (!abonnements.length || !pret) {
+    log(`${alerte.module} ${alerte.type} prêt (${alerte.cle}) mais aucun abonnement ou clés VAPID absents`);
+    continue;
+  }
+  const servis = await envoyer(abonnements, JSON.stringify({
+    title: alerte.titre,
+    body: alerte.corps,
+    tag: alerte.cle,
+    url: './',
+    cle: alerte.cle,
+    module: alerte.module,
+  }));
+  if (servis < 1) {
+    log(`${alerte.module} ${alerte.type} : aucun appareil servi, la clé reste disponible`);
+    continue;
+  }
+  courant.envoyes.push(alerte.cle);
+  ecrireEtat(courant);
+  log(`push ${alerte.module} ${alerte.type} envoyé à ${servis} appareil(s) — ${alerte.cle}`);
 }
-ecrireEtat(cle);
-log(`push ${signal.direction} envoyé à ${servis} appareil(s) — ${cle}`);

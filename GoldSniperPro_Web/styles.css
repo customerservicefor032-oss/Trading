@@ -277,3 +277,29 @@ code { background: rgba(255, 255, 255, 0.08); padding: 1px 5px; border-radius: 5
 .audit th:first-child, .audit td:first-child { text-align: left; }
 .audit thead th { color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--bord); }
 .audit tbody tr + tr td { border-top: 1px solid rgba(255, 255, 255, 0.04); }
+
+/* Disponibilité d'une entrée : le signal peut être encore prenable, ou périmé.
+   Vert et rouge restent réservés au signal prenable ; l'expiré passe en orange,
+   l'entrée fermée par le prix en gris. */
+.badge-dispo {
+  margin: 0;
+  display: inline-block;
+  justify-self: start;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--muted);
+}
+.badge-dispo.disponible { background: var(--or); color: #10233D; }
+.badge-dispo.expire { background: #B4761F; color: #FFF6E6; }
+.badge-dispo.ferme { background: rgba(148, 163, 184, 0.22); color: #D7E1EC; }
+
+.signal.expire { border-color: #B4761F; background: linear-gradient(180deg, #3A2A12, #241B0E); }
+.signal.expire .dir { color: #E8A94A; font-size: 28px; letter-spacing: 2px; }
+.signal.ferme { border-color: var(--neutre); background: linear-gradient(180deg, #1A2434, #131B27); }
+.signal.ferme .dir { color: #AEBACB; font-size: 28px; letter-spacing: 2px; }
+.signal.ferme .dir, .signal.expire .dir { opacity: 1; }

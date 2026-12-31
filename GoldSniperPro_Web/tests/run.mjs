@@ -995,6 +995,231 @@ function serieCassure(sens, pas, nombre) {
   eq(okSell.signal.direction, 'SELL', 'R10 direction SELL');
 }
 
+/* ---------------------- ALERTES SERVEUR APP FERMÉE (groupe push) */
+
+{
+  const alertes = await import('../../push/alertes.mjs');
+  const notif = await import('../js/notifications.js');
+
+  const T0 = 1_800_000_000;
+  const bougie = (epochSeconds = T0 - 900) => ({ epochSeconds });
+
+  const asanFrais = {
+    etat: 'SIGNAL',
+    signal: { direction: 'BUY', entry: 3582.9, sl: 3509.39, tp: 3693.15, epochBougie: T0 - 900 },
+    bougie: bougie(),
+  };
+  const asanVieux = { ...asanFrais, signal: { ...asanFrais.signal, epochBougie: T0 - 900 - 1000 } };
+  const turtleSignal = {
+    etat: 'SIGNAL',
+    signal: { direction: 'SELL', entry: 3563.24, sl: 3617.29, epochBougie: T0 - 4 * 3600 },
+    bougie: bougie(T0 - 4 * 3600),
+  };
+  const turtlePosition = {
+    etat: 'POSITION_EN_COURS',
+    position: { direction: 'SELL', entry: 3563.24, sl: 3617.29 },
+    signal: null,
+    bougie: bougie(),
+  };
+  const turtleSortie = {
+    etat: 'SORTIE_DONCHIAN',
+    position: { direction: 'BUY', entry: 3905, sl: 3855 },
+    sortie: { exitRef: 3860, resultatR: -0.9 },
+    bougie: bougie(T0 - 4 * 3600),
+  };
+
+  const choisir = (charge) => alertes.choisirAlertes({ maintenant: T0, envoyees: [], ...charge });
+
+  /* fraîcheur, identique à la page */
+  eq(alertes.FRAICHEUR_SECONDES, notif.FRAICHEUR_SECONDES, 'X1 même fenêtre de quinze minutes que la page');
+  eq(alertes.estFrais(T0, T0 + 900), true, 'X2 quinze minutes pile : encore frais');
+  eq(alertes.estFrais(T0, T0 + 901), false, 'X3 au-delà : plus de push');
+
+  /* module A */
+  const uneA = choisir({ asan: asanFrais });
+  eq(uneA.length, 1, 'X4 signal A frais : une alerte');
+  eq(uneA[0].cle, `ASIAN_RANGE_A|SIGNAL|${T0}`, 'X5 clé A horodatée à la confirmation');
+  eq(uneA[0].module, 'ASIAN_RANGE_A', 'X6 module A');
+  eq(uneA[0].titre, 'Achat or XAUUSD · range asiatique', 'X7 titre A');
+  eq(uneA[0].corps, 'Entrée 3582,90 · Stop 3509,39 · Objectif 3693,15', 'X8 corps A, virgule décimale');
+  eq(choisir({ asan: asanVieux }).length, 0, 'X9 signal A de plus de quinze minutes : aucun push rétroactif');
+  eq(alertes.choisirAlertes({ maintenant: T0, envoyees: [uneA[0].cle], asan: asanFrais }).length, 0, 'X10 alerte A déjà servie : aucun doublon');
+
+  /* module C */
+  const uneC = choisir({ turtle: turtleSignal });
+  eq(uneC.length, 1, 'X11 signal C frais : une alerte');
+  eq(uneC[0].cle, `TURTLE_C|SIGNAL|${T0}`, 'X12 clé C horodatée à la confirmation H4');
+  eq(uneC[0].titre, 'Vente or XAUUSD · H4 Donchian', 'X13 titre C');
+  eq(choisir({ turtle: turtlePosition }).length, 0, 'X14 position C en cours : aucun nouveau signal');
+
+  const sortie = choisir({ turtle: turtleSortie });
+  eq(sortie.length, 1, 'X15 sortie Donchian fraîche : une alerte');
+  eq(sortie[0].type, 'SORTIE', 'X16 type SORTIE');
+  eq(sortie[0].cle, `TURTLE_C|SORTIE|${T0}`, 'X17 clé de sortie sur la clôture H4');
+  eq(sortie[0].titre, 'Sortie Donchian · Achat -0,90 R', 'X18 titre de sortie avec le R brut');
+  const sortieVieille = { ...turtleSortie, bougie: bougie(T0 - 4 * 3600 - 1200) };
+  eq(choisir({ turtle: sortieVieille }).length, 0, 'X19 sortie de plus de quinze minutes : aucun push rétroactif');
+
+  /* rien à signaler */
+  eq(choisir({ asan: { etat: 'ATTENTE', signal: null }, turtle: { etat: 'ATTENTE', signal: null } }).length, 0, 'X20 aucune alerte quand tout est en attente');
+  eq(choisir({}).length, 0, 'X21 aucune évaluation : aucune alerte');
+
+  /* A et C le même passage */
+  eq(choisir({ asan: asanFrais, turtle: turtleSignal }).length, 2, 'X22 A et C peuvent alerter dans la même exécution');
+}
+
+/* ------------------------- DISPONIBILITÉ D'UNE ENTRÉE (groupe dispo) */
+
+{
+  const dispo = await import('../js/disponibilite.js');
+
+  const T0 = 1_800_000_000;                       // confirmation : 11:00 EAT
+  const A = {
+    module: 'ASIAN_RANGE_A',
+    direction: 'BUY',
+    entry: 3600,
+    sl: 3550,
+    tp: 3675,
+    riskDistance: 50,
+    asianHigh: 3595,
+    asianLow: 3550,
+  };
+  const C = {
+    module: 'TURTLE_C',
+    direction: 'SELL',
+    entry: 3563.24,
+    sl: 3617.29,
+    riskDistance: 54.05,
+  };
+  const etat = (charge, maintenant, prixLive, prixEpoch = maintenant) => dispo.evaluerDisponibilite({
+    confirmation: T0, maintenant, prixLive, prixEpoch, ...charge,
+  });
+
+  /* fenêtre de quinze minutes */
+  eq(etat(A, T0 + 899, 3600).etat, 'DISPONIBLE', 'D1 âge 14:59 : disponible');
+  eq(etat(A, T0 + 900, 3600).etat, 'DISPONIBLE', 'D2 âge 15:00 pile : encore disponible');
+  eq(etat(A, T0 + 901, 3600).etat, 'EXPIRE', 'D3 âge 15:01 : expiré');
+  eq(etat(A, T0 + 901, 3600).badge, 'BUY EXPIRÉ', 'D4 badge expiré');
+  eq(etat(A, T0 + 901, 3600).disponible, false, 'D5 expiré : plus disponible');
+
+  /* prix revenu dans le range, module A */
+  eq(etat(A, T0 + 60, 3595).etat, 'FERME_RANGE', 'D6 BUY prix égal Asian High : entrée fermée');
+  eq(etat(A, T0 + 60, 3590).etat, 'FERME_RANGE', 'D7 BUY prix sous Asian High : entrée fermée');
+  eq(etat({ ...A, direction: 'SELL', entry: 3550, tp: 3475 }, T0 + 60, 3550).etat, 'FERME_RANGE', 'D8 SELL prix égal Asian Low : entrée fermée');
+  eq(etat({ ...A, direction: 'SELL', entry: 3550, tp: 3475 }, T0 + 60, 3555).etat, 'FERME_RANGE', 'D9 SELL prix au-dessus Asian Low : entrée fermée');
+  eq(etat(A, T0 + 60, 3595).badge, 'ENTRÉE FERMÉE · prix revenu dans le range', 'D10 badge range');
+  eq(etat(A, T0 + 60, 3595).compteARebours, '', 'D10b entrée fermée : aucun compte à rebours');
+  eq(etat(A, T0 + 60, 3595).echeanceTexte, 'Entrée fermée · échéance 11:15 EAT', 'D10c entrée fermée : échéance annoncée sans invitation');
+
+  /* écart prix live / entrée */
+  eq(etat(A, T0 + 60, 3605).etat, 'DISPONIBLE', 'D11 écart exactement 0,10 R : disponible');
+  eq(etat(A, T0 + 60, 3605).ecartR, 0.1, 'D12 écart lu en R');
+  eq(etat(A, T0 + 60, 3605.01).etat, 'FERME_ELOIGNE', 'D13 écart au-delà de 0,10 R : entrée fermée');
+  eq(etat(A, T0 + 60, 3605.01).badge, "ENTRÉE FERMÉE · prix trop éloigné de l'entrée", 'D14 badge éloigné');
+  eq(etat(A, T0 + 60, 3605.01).compteARebours, '', 'D14b prix trop loin : aucun compte à rebours');
+
+  /* position théorique du module A, une fois l'entrée fermée */
+  const bougies = [
+    { epochSeconds: T0 + 900, high: 3610, low: 3590 },
+    { epochSeconds: T0 + 1800, high: 3620, low: 3595 },
+  ];
+  eq(etat(A, T0 + 7200, 3600).theoriqueTexte, 'Position théorique encore ouverte · TP/SL non touchés', 'D15 expiré, TP/SL non touchés');
+  eq(etat({ ...A, bougies: [{ epochSeconds: T0 + 900, high: 3680, low: 3590 }] }, T0 + 7200, 3600).theoriqueTexte, 'Trade théorique terminé · TP touché', 'D16 expiré, TP touché');
+  eq(etat({ ...A, bougies: [{ epochSeconds: T0 + 900, high: 3610, low: 3540 }] }, T0 + 7200, 3600).theoriqueTexte, 'Trade théorique terminé · SL touché', 'D17 expiré, SL touché');
+  eq(etat({ ...A, bougies }, T0 + 7200, 3600).theoriqueTexte, 'Position théorique encore ouverte · TP/SL non touchés', 'D18 bougies postérieures sans touche');
+
+  /* module C : âge seul, pas de range, pas de TP */
+  eq(etat(C, T0 + 900, 3563.24).etat, 'DISPONIBLE', 'D19 C dans les quinze minutes : disponible');
+  const cExpire = etat(C, T0 + 901, 3563.24);
+  eq(cExpire.etat, 'EXPIRE', 'D20 C après quinze minutes : expiré');
+  eq(cExpire.badge, 'SELL EXPIRÉ', 'D21 badge C expiré');
+  eq(cExpire.theoriqueTexte, 'Position théorique en cours · sortie Donchian 10 · aucun TP', 'D22 position théorique C');
+  eq(etat({ ...C, entry: 3563.24 }, T0 + 60, 3569.5).etat, 'FERME_ELOIGNE', 'D23 C prix trop loin de l entrée : fermée');
+
+  /* textes affichés */
+  const frais = etat(A, T0 + 60, 3600);
+  eq(frais.echeanceTexte, 'Entrée jusqu\'à 11:15 EAT', 'D24 échéance en EAT');
+  eq(frais.compteARebours, 'Expire dans 14:00', 'D25 compte à rebours');
+  eq(frais.ageTexte, 'Confirmé à 11:00 EAT · il y a 1 min', 'D26 âge lisible');
+  eq(frais.ecartTexte, 'Écart prix live / entrée : 0,00 $ (0,00 R)', 'D27 écart affiché en dollars et en R');
+  const vieux = etat(A, T0 + 6 * 3600 + 540, 3600);
+  eq(vieux.ageTexte, 'Confirmé à 11:00 EAT · il y a 6 h 09', 'D28 âge long formaté');
+  eq(vieux.echeanceTexte, 'ENTRÉE FERMÉE À 11:15 EAT', 'D29 échéance passée annoncée');
+
+  /* sans prix live : ni disponible ni fermé, on le dit */
+  eq(etat(A, T0 + 60, null).etat, 'SANS_PRIX', 'D30 prix live absent : état explicite');
+  eq(etat(A, T0 + 60, null).disponible, false, 'D31 prix live absent : jamais disponible');
+
+  /* la stratégie n'est pas touchée : le module ne fait que lire */
+  eq(typeof dispo.evaluerDisponibilite, 'function', 'D32 module pur exporté');
+  eq(dispo.FENETRE_ENTREE_SECONDES, 15 * 60, 'D33 fenêtre de quinze minutes');
+  eq(dispo.ECART_MAX_R, 0.1, 'D34 seuil d écart 0,10 R');
+  /* prix live absent ou périmé : jamais disponible */
+  const perime = etat(A, T0 + 300, 3600, T0 + 239);
+  eq(perime.etat, 'SANS_PRIX', 'D35 prix vieux de 61 s : entrée non confirmée');
+  eq(perime.badge, 'PRIX LIVE INDISPONIBLE · entrée non confirmée', 'D36 libellé prix indisponible');
+  eq(perime.disponible, false, 'D37 jamais disponible sans prix frais');
+  eq(perime.compteARebours, 'Expire dans 10:00', 'D37b la fenêtre reste annoncée');
+  eq(etat(A, T0 + 300, 3600, T0 + 270).etat, 'DISPONIBLE', 'D38 prix vieux de 30 s : disponible');
+  eq(etat(A, T0 + 300, 3600, T0 + 240).etat, 'DISPONIBLE', 'D39 prix vieux de 60 s pile : disponible');
+  eq(etat(A, T0 + 300, 3600, null).etat, 'SANS_PRIX', 'D40 prix sans horodatage : non confirmé');
+  eq(etat(A, T0 + 300, 3600, T0 + 420).etat, 'SANS_PRIX', 'D41 horodatage futur : non confirmé');
+  eq(etat(A, T0 + 4000, 3600, T0 + 3000).etat, 'EXPIRE', 'D42 signal expiré : l âge prime sur le prix');
+  eq(dispo.FRAICHEUR_PRIX_SECONDES, 60, 'D43 seuil de fraîcheur du prix live');
+
+  /* au-delà de 24 h, la date complète remplace l heure seule */
+  eq(etat(A, T0 + 52 * 3600 + 35 * 60, 3600).ageTexte, 'Confirmé le 15 janv. à 11:00 EAT · il y a 52 h 35', 'D44 au-delà de 24 h : date complète EAT');
+  eq(etat(A, T0 + 23 * 3600 + 59 * 60, 3600).ageTexte, 'Confirmé à 11:00 EAT · il y a 23 h 59', 'D45 sous 24 h : format court conservé');
+}
+  /* ------------- anti-doublon entre deux exécutions (deux processus) */
+
+  {
+    const { mkdtempSync, writeFileSync, readFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { execFileSync } = await import('node:child_process');
+
+    const moduleAlertes = new URL('../../push/alertes.mjs', import.meta.url).href;
+    const dossier = mkdtempSync(join(tmpdir(), 'or-momentum-etat-'));
+    const fichier = join(dossier, 'state.json');
+    const instant = 1_800_000_000;
+    writeFileSync(fichier, JSON.stringify({ dernier: null, envoyes: [], at: instant }));
+
+    /* Même fichier, même forme que ecrireEtat() dans push/send.mjs, mais lu par
+       un processus neuf : c'est ce que fait un runner GitHub au run suivant. */
+    const enfant = [
+      `import { choisirAlertes } from ${JSON.stringify(moduleAlertes)};`,
+      "import { readFileSync, writeFileSync, existsSync } from 'node:fs';",
+      'const [fichier, phase, maintenant] = process.argv.slice(1);',
+      'const instant = Number(maintenant);',
+      "const lu = existsSync(fichier) ? JSON.parse(readFileSync(fichier, 'utf8')) : { envoyes: [] };",
+      "const asan = { etat: 'SIGNAL', signal: { direction: 'BUY', epochBougie: instant - 1200, entry: 3600, sl: 3550, tp: 3675 } };",
+      "const turtle = { etat: 'SIGNAL', signal: { direction: 'SELL', epochBougie: instant - 4 * 3600 - 300, entry: 3563, sl: 3617 } };",
+      'const alertes = choisirAlertes({ asan, turtle, maintenant: instant, envoyees: lu.envoyes || [] });',
+      "if (phase === 'envoyer') {",
+      '  const envoyes = [...(lu.envoyes || []), ...alertes.map((a) => a.cle)];',
+      '  writeFileSync(fichier, JSON.stringify({ dernier: null, envoyes, at: instant }));',
+      '}',
+      'console.log(JSON.stringify({ n: alertes.length, cles: alertes.map((a) => a.cle) }));',
+    ].join('\n');
+
+    const lancer = (phase) => JSON.parse(execFileSync(
+      process.execPath,
+      ['--input-type=module', '-e', enfant, fichier, phase, String(instant)],
+      { encoding: 'utf8' },
+    ).trim());
+
+    const premier = lancer('envoyer');
+    eq(premier.n, 2, 'S1 premier run : deux alertes, A et C');
+    eq(premier.cles.includes('ASIAN_RANGE_A|SIGNAL|1799999700'), true, 'S2 clé A : module|type|confirmation');
+    eq(premier.cles.includes('TURTLE_C|SIGNAL|1799999700'), true, 'S3 clé C : module|type|confirmation');
+
+    const deuxieme = lancer('verifier');
+    eq(deuxieme.n, 0, 'S4 second run, même signal : zéro alerte');
+    eq(JSON.parse(readFileSync(fichier, 'utf8')).envoyes.length, 2, 'S5 état relu depuis le disque par un nouveau processus');
+  }
+
+
 /* ------------------------------------------------------------------ resultat */
 
 console.log(`\n  ${pass} PASS / ${fail} FAIL`);
