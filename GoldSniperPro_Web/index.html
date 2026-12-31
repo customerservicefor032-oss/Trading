@@ -12,7 +12,7 @@
     <link rel="icon" href="icons/icon-192.png" />
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
     <meta name="description" content="Signal BUY/SELL XAUUSD M15 confirmé par la tendance H1. Lecture seule, aucun ordre." />
-    <link rel="stylesheet" href="styles.css?v=1" />
+    <link rel="stylesheet" href="styles.css?v=6" />
     <title>Or Momentum</title>
   </head>
   <body>
@@ -29,7 +29,7 @@
     <header class="topbar">
       <div>
         <h1>OR MOMENTUM</h1>
-        <p>XAUUSD · M15 · tendance H1 · <span id="build">v30.1.4</span></p>
+        <p>XAUUSD · M15 · tendance H1 · <span id="build">v30.6.0</span></p>
       </div>
       <div class="top-actions">
         <button id="bell" class="pill-btn" type="button" title="Activer les alertes">Alertes</button>
@@ -39,8 +39,10 @@
     </header>
 
     <nav class="nav" aria-label="Unité de temps">
-      <button id="tab-m5" class="nav-btn" type="button" data-unite="M5">M5<small>observation</small></button>
-      <button id="tab-m15" class="nav-btn actif" type="button" data-unite="M15">M15<small>signal</small></button>
+      <button id="tab-m5" class="nav-btn" type="button" data-vue="M5">M5<small>observation</small></button>
+      <button id="tab-m15" class="nav-btn actif" type="button" data-vue="M15">M15<small>signal</small></button>
+      <button id="tab-asan" class="nav-btn" type="button" data-vue="ASAN">A · ASIAN<small>03h–09h EAT</small></button>
+      <button id="tab-turtle" class="nav-btn" type="button" data-vue="TURTLE">C · TURTLE<small>H4 Donchian</small></button>
     </nav>
 
     <main>
@@ -67,11 +69,112 @@
         <p id="signal-expire" class="signal-expire">—</p>
       </section>
 
-      <section class="card">
+      <section class="card" id="card-conditions">
         <h2>Conditions</h2>
         <ul id="conditions" class="conditions">
           <li class="muted">en attente du flux</li>
         </ul>
+      </section>
+
+      <section id="asan" class="asan" hidden>
+        <div class="module-titre">
+          <p class="module-nom">MODULE A · ASIAN RANGE</p>
+          <p id="asan-audit" class="module-audit">—</p>
+          <p id="asan-base" class="module-base">—</p>
+        </div>
+
+        <section id="asan-carte" class="signal idle">
+          <div class="signal-head">
+            <span id="asan-dir" class="dir">ATTENTE</span>
+            <span id="asan-score" class="score">0/4</span>
+          </div>
+          <p id="asan-etat" class="signal-state">Range asiatique 03h00–09h00</p>
+          <p id="asan-mention" class="asan-mention" hidden>CONDITIONS RÉUNIES · NON VALIDÉ</p>
+          <p id="asan-raison" class="signal-unite">en attente du flux</p>
+          <p id="asan-conditions-signal" class="signal-ligne" hidden>Conditions au signal : —</p>
+          <p id="asan-etat-actuel" class="signal-ligne" hidden>État actuel : —</p>
+
+          <dl class="levels">
+            <div><dt>Asian High</dt><dd id="asan-haut">—</dd></div>
+            <div><dt>Asian Low</dt><dd id="asan-bas">—</dd></div>
+            <div><dt>Largeur</dt><dd id="asan-largeur">—</dd></div>
+            <div><dt>Risque</dt><dd id="asan-risque">—</dd></div>
+          </dl>
+          <dl class="levels">
+            <div><dt>Entrée</dt><dd id="asan-entry">—</dd></div>
+            <div><dt>SL</dt><dd id="asan-sl">—</dd></div>
+            <div><dt>TP</dt><dd id="asan-tp">—</dd></div>
+            <div><dt>RR</dt><dd id="asan-rr">1.5</dd></div>
+          </dl>
+
+          <p id="asan-biais" class="muted small">Biais H1 : AUCUN</p>
+          <p id="asan-live" class="muted small">Prix live : —</p>
+          <p id="asan-heure" class="signal-expire">—</p>
+        </section>
+
+        <section class="card">
+          <h2>Conditions · état actuel</h2>
+          <ul id="asan-conditions" class="conditions">
+            <li class="muted">en attente du flux</li>
+          </ul>
+        </section>
+
+        <section class="card">
+          <h2>Résultats PWA mesurés</h2>
+          <p id="asan-stats" class="muted small">Aucun trade mesuré</p>
+          <div id="asan-stats-audit" class="audit"></div>
+        </section>
+      </section>
+
+      <section id="turtle" class="turtle" hidden>
+        <div class="module-titre">
+          <p class="module-nom">MODULE C · TURTLE DONCHIAN H4</p>
+          <p id="turtle-audit" class="module-audit">—</p>
+          <p id="turtle-base" class="module-base">—</p>
+        </div>
+
+        <section id="turtle-carte" class="signal idle">
+          <div class="signal-head">
+            <span id="turtle-dir" class="dir">ATTENTE</span>
+            <span id="turtle-score" class="score">0/4</span>
+          </div>
+          <p id="turtle-etat" class="signal-state">Donchian 20 · H4</p>
+          <p id="turtle-mention" class="asan-mention" hidden>CONDITIONS RÉUNIES · NON VALIDÉ</p>
+          <p id="turtle-raison" class="signal-unite">en attente du flux</p>
+          <p id="turtle-conditions-signal" class="signal-ligne" hidden>Conditions au signal : —</p>
+          <p id="turtle-etat-actuel" class="signal-ligne" hidden>État actuel : —</p>
+
+          <dl class="levels">
+            <div><dt>Donchian High 20</dt><dd id="turtle-haut">—</dd></div>
+            <div><dt>Donchian Low 20</dt><dd id="turtle-bas">—</dd></div>
+            <div><dt id="turtle-range-dt">Range moyenne 20 actuelle</dt><dd id="turtle-range">—</dd></div>
+            <div><dt id="turtle-risque-dt">Risque</dt><dd id="turtle-risque">—</dd></div>
+          </dl>
+          <dl class="levels">
+            <div><dt>Entrée</dt><dd id="turtle-entry">—</dd></div>
+            <div><dt>SL</dt><dd id="turtle-sl">—</dd></div>
+            <div><dt>Sortie Donchian 10</dt><dd id="turtle-sortie">—</dd></div>
+            <div><dt>TP</dt><dd id="turtle-tp">aucun</dd></div>
+          </dl>
+
+          <p id="turtle-bougie" class="muted small">—</p>
+          <p id="turtle-live" class="muted small">Prix live : —</p>
+        </section>
+
+        <section class="card">
+          <h2>Conditions · état actuel</h2>
+          <ul id="turtle-conditions" class="conditions">
+            <li class="muted">en attente du flux</li>
+          </ul>
+        </section>
+
+        <section class="card">
+          <h2>Résultats PWA mesurés</h2>
+          <p id="turtle-stats" class="muted small">Aucun trade mesuré</p>
+          <p id="turtle-derniere" class="muted small">Dernière sortie : —</p>
+          <p class="muted small">R brut, hors spread et swap.</p>
+          <div id="turtle-stats-audit" class="audit"></div>
+        </section>
       </section>
 
       <section class="card">
@@ -102,6 +205,6 @@
       </footer>
     </main>
 
-    <script type="module" src="js/app.js?v=1"></script>
+    <script type="module" src="js/app.js?v=6"></script>
   </body>
 </html>

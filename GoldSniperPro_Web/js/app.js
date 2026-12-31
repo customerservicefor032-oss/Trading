@@ -11,6 +11,23 @@
 
 import { DerivClient, GOLD_SYMBOL } from './deriv.js';
 import { OM_UNITES, evaluateOrMomentum, orMomentumKey } from './or_momentum.js';
+import { rapportAudit } from './audit_stats.js';
+import { EFFICACITE_A, evaluateAsianRange, formaterPrix, heureEat } from './asian_range_a.js';
+import { EFFICACITE_C, evaluateTurtleC } from './turtle_c.js';
+import {
+  cleNotif,
+  construireTexte,
+  envoyer,
+  estFrais,
+} from './notifications.js';
+import {
+  cloturerDonchian,
+  creerEntree as creerEntreeTurtle,
+  lireJournal as lireJournalTurtle,
+  statistiques as statistiquesC,
+  suivrePrix as suivrePrixTurtle,
+} from './turtle_journal.js';
+import { creerEntree, lireJournal, statistiques, suivrePrix } from './asan_journal.js';
 
 const $ = (id) => document.getElementById(id);
 const CLE_SON = 'om-son';
@@ -19,16 +36,21 @@ const CLE_ABONNEMENT = 'om-abonnement';
 const CLE_UNITE = 'om-unite';
 const CLE_PLAN = 'om-plan';
 const CLE_VOIX = 'om-voix';
+const CLE_VUE = 'om-vue';
 /* Clé publique VAPID : elle identifie l'expéditeur, elle n'est pas secrète et
    doit être identique à celle du workflow (.github/workflows/signal.yml). */
 const VAPID_PUBLIQUE = 'BDNJClzjYZqEPUhayoizTPIM0D9HHN8oRaat7HB0o1gCDZdFQIh1Bm1ShLj5dqDBEQK-mqU5z9PVthKx_45il3o';
 
 const UNITES = ['M5', 'M15'];
+const VUES = ['M5', 'M15', 'ASAN', 'TURTLE'];
 
 const state = {
   conn: 'HORS LIGNE',
   quote: null,
   unite: UNITES.includes(localStorage.getItem(CLE_UNITE)) ? localStorage.getItem(CLE_UNITE) : 'M15',
+  vue: VUES.includes(localStorage.getItem(CLE_VUE)) ? localStorage.getItem(CLE_VUE) : 'M15',
+  asan: null,
+  turtle: null,
   evaluations: { M5: null, M15: null },
   confirmes: { M5: null, M15: null },
   son: localStorage.getItem(CLE_SON) !== 'non',
@@ -57,17 +79,252 @@ function afficherPrix() {
 }
 
 function afficherNav() {
-  for (const unite of UNITES) {
-    const bouton = $(`tab-${unite.toLowerCase()}`);
-    if (bouton) bouton.classList.toggle('actif', unite === state.unite);
+  for (const vue of VUES) {
+    const bouton = $(`tab-${vue.toLowerCase()}`);
+    if (bouton) bouton.classList.toggle('actif', vue === state.vue);
   }
+}
+
+/* L'onglet NY a son propre moteur : sa carte remplace celle du signal M5/M15,
+   jamais les deux en meme temps. */
+function afficherVue() {
+  const module = state.vue === 'ASAN' || state.vue === 'TURTLE';
+  $('signal').hidden = module;
+  $('card-conditions').hidden = module;
+  $('asan').hidden = state.vue !== 'ASAN';
+  $('turtle').hidden = state.vue !== 'TURTLE';
+}
+
+/** Dernière sortie du module C, tirée du journal, jamais des constantes d'audit. */
+function mesureDerniereSortie() {
+  const closes = lireJournalTurtle().filter((e) => e.statut !== 'en cours');
+  if (!closes.length) return 'Dernière sortie : —';
+  const derniere = closes[closes.length - 1];
+  return `Dernière sortie : ${derniere.statut} · ${Number(derniere.resultatR).toFixed(2)} R`;
+}
+
+const heureUtc = (epochSeconds) => {
+  const d = new Date(Number(epochSeconds) * 1000);
+  return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
+};
+
+const TITRES_A = {
+  RANGE_EN_FORMATION: 'Range en formation',
+  ATTENTE_CASSURE: 'En attente de cassure',
+  CASSURE_CONTRE_H1: 'Cassure contre filtre H1',
+  SIGNAL: 'Conditions réunies sur la dernière bougie',
+  SIGNAL_DEJA_DONNE: 'Signal du jour déjà donné',
+  POSITION_EN_COURS: 'Position Module A déjà en cours',
+  DONNEES_INSUFFISANTES: 'Données insuffisantes',
+};
+
+const ETIQUETTES_A = {
+  RANGE_EN_FORMATION: 'ATTENTE',
+  ATTENTE_CASSURE: 'ATTENTE',
+  CASSURE_CONTRE_H1: 'ATTENTE',
+  SIGNAL: 'SIGNAL',
+  SIGNAL_DEJA_DONNE: 'DÉJÀ DONNÉ',
+  POSITION_EN_COURS: 'EN COURS',
+  DONNEES_INSUFFISANTES: 'DONNÉES',
+};
+
+const TITRES_C = {
+  DONNEES_INSUFFISANTES: 'Données insuffisantes',
+  ATTENTE: 'En attente de cassure H4',
+  SIGNAL: 'Cassure Donchian sur la dernière H4',
+  POSITION_EN_COURS: 'Position Module C en cours',
+  SORTIE_DONCHIAN: 'Sortie Donchian sur la H4 clôturée',
+};
+
+const ETIQUETTES_C = {
+  DONNEES_INSUFFISANTES: 'DONNÉES',
+  ATTENTE: 'ATTENTE',
+  SIGNAL: 'SIGNAL',
+  POSITION_EN_COURS: 'EN COURS',
+  SORTIE_DONCHIAN: 'SORTIE',
+};
+
+function rendreAudit(cible, rapport) {
+  const el = $(cible);
+  const signeR = (valeur) => `${Number(valeur) >= 0 ? '+' : ''}${Number(valeur).toFixed(2)} R`;
+  const facteur = (valeur) => (valeur === null || valeur === undefined ? '—' : valeur === Infinity ? '∞' : Number(valeur).toFixed(2));
+  const pourcent = (valeur) => (valeur === null || valeur === undefined ? '—' : `${Number(valeur).toFixed(0)} %`);
+
+  if (!rapport || !rapport.trades.length) {
+    el.innerHTML = '<p class="muted small">Aucun trade clôturé à détailler.</p>';
+    return;
+  }
+
+  const t = rapport.total;
+  const entete = '<tr><th>Clôture EAT</th><th>Trades</th><th>Gag.</th><th>Perd.</th><th>BE</th><th>Net $</th><th>Net R</th></tr>';
+  const jours = rapport.parJour
+    .map((j) => `<tr><td>${j.jour}</td><td>${j.n}</td><td>${j.gagnants}</td><td>${j.perdants}</td><td>${j.breakeven}</td><td>${formaterPrix(j.netDollar)}</td><td>${signeR(j.netR)}</td></tr>`)
+    .join('');
+
+  const enteteMois = '<tr><th>Mois EAT</th><th>Trades</th><th>Gag.</th><th>Perd.</th><th>BE</th><th>Win</th><th>Net $</th><th>Net R</th><th>PF</th><th>Pire jour</th><th>Série</th></tr>';
+  const mois = rapport.parMois
+    .map((m) => `<tr><td>${m.mois}</td><td>${m.n}</td><td>${m.gagnants}</td><td>${m.perdants}</td><td>${m.breakeven}</td><td>${pourcent(m.winrate)}</td><td>${formaterPrix(m.netDollar)}</td><td>${signeR(m.netR)}</td><td>${facteur(m.profitFactor)}</td><td>${m.pireJour || '—'}</td><td>${m.plusLongueSerie}</td></tr>`)
+    .join('');
+
+  const enteteSens = '<tr><th>Sens</th><th>Trades</th><th>Gag.</th><th>Perd.</th><th>Net $</th><th>Net R</th></tr>';
+  const sens = [['BUY', rapport.buy], ['SELL', rapport.sell]]
+    .map(([nom, a]) => `<tr><td>${nom}</td><td>${a.n}</td><td>${a.gagnants}</td><td>${a.perdants}</td><td>${formaterPrix(a.netDollar)}</td><td>${signeR(a.netR)}</td></tr>`)
+    .join('');
+
+  el.innerHTML = `
+    <h3>Total</h3>
+    <p class="muted small">Trades ${t.n} · gagnants ${t.gagnants} · perdants ${t.perdants} · breakeven ${t.breakeven} · winrate ${pourcent(t.winrate)}<br />
+    Net ${formaterPrix(t.netDollar)} par once · net ${signeR(t.netR)} · profit factor ${facteur(t.profitFactor)}<br />
+    Drawdown max ${Number(t.drawdownMaxR).toFixed(2)} R · plus longue série de pertes ${t.plusLongueSerieDePertes}<br />
+    Mois positifs ${t.moisPositifs} · mois négatifs ${t.moisNegatifs} · pire mois ${t.pireMois || '—'} ${t.pireMoisNetR === null || t.pireMoisNetR === undefined ? '' : signeR(t.pireMoisNetR)} · meilleur mois ${t.meilleurMois || '—'} ${t.meilleurMoisNetR === null || t.meilleurMoisNetR === undefined ? '' : signeR(t.meilleurMoisNetR)}</p>
+    <h3>Par sens</h3>
+    <table><thead>${enteteSens}</thead><tbody>${sens}</tbody></table>
+    <h3>Par jour de clôture</h3>
+    <table><thead>${entete}</thead><tbody>${jours}</tbody></table>
+    <h3>Par mois de clôture</h3>
+    <table><thead>${enteteMois}</thead><tbody>${mois}</tbody></table>
+    <p class="muted small">Audit historique mensuel : non mesuré. Aucune liste mensuelle source dans le dépôt, donc aucun mois inventé.</p>
+  `;
+}
+
+function afficherAsan() {
+  const evaluation = state.asan;
+  const carte = $('asan-carte');
+  const actuelles = evaluation ? evaluation.conditions.filter((c) => c.ok).length : 0;
+  const auSignal = evaluation && evaluation.conditionsAuSignal ? evaluation.conditionsAuSignal : null;
+
+  carte.className = 'signal idle';
+  $('asan-dir').textContent = (evaluation && ETIQUETTES_A[evaluation.etat]) || 'ATTENTE';
+  $('asan-score').textContent = `${auSignal === null ? actuelles : auSignal}/4`;
+  $('asan-etat').textContent = evaluation ? TITRES_A[evaluation.etat] || 'Attente' : 'Connexion au flux…';
+  $('asan-raison').textContent = evaluation ? evaluation.raison : 'en attente du flux';
+  $('asan-mention').hidden = !evaluation || !['SIGNAL', 'SIGNAL_DEJA_DONNE'].includes(evaluation.etat);
+  $('asan-conditions-signal').hidden = auSignal === null;
+  $('asan-conditions-signal').textContent = `Conditions au signal : ${auSignal}/4`;
+  $('asan-etat-actuel').hidden = auSignal === null;
+  $('asan-etat-actuel').textContent = evaluation ? `État actuel : ${TITRES_A[evaluation.etat] || 'Attente'}` : '';
+
+  const plage = evaluation && evaluation.range;
+  $('asan-haut').textContent = plage && plage.haut !== null ? formaterPrix(plage.haut) : '—';
+  $('asan-bas').textContent = plage && plage.bas !== null ? formaterPrix(plage.bas) : '—';
+  $('asan-largeur').textContent = plage && plage.haut !== null && plage.bas !== null ? formaterPrix(plage.haut - plage.bas) : '—';
+  if (plage && plage.provisoire) {
+    $('asan-etat').textContent = `Range en formation · PROVISOIRE · ${plage.bougies}/24 bougies`;
+  }
+
+  const niveaux = evaluation && evaluation.niveaux;
+  $('asan-entry').textContent = niveaux ? formaterPrix(niveaux.entry) : '—';
+  $('asan-sl').textContent = niveaux ? formaterPrix(niveaux.sl) : '—';
+  $('asan-tp').textContent = niveaux ? formaterPrix(niveaux.tp) : '—';
+  $('asan-risque').textContent = niveaux ? formaterPrix(niveaux.riskDistance) : '—';
+  $('asan-rr').textContent = '1.5';
+
+  $('asan-biais').textContent = `Biais H1 : ${evaluation ? evaluation.biaisH1 : 'AUCUN'}`;
+  const prixLive = state.quote && state.quote.price;
+  $('asan-live').textContent = prixLive ? `Prix live : ${formaterPrix(prixLive)} · information seule` : 'Prix live : —';
+
+  const conditions = evaluation && evaluation.conditions;
+  $('asan-conditions').innerHTML = conditions && conditions.length
+    ? conditions.map((c) => `<li><span>${c.label}</span><span class="${c.ok ? 'ok' : 'non'}">${c.ok ? '✓' : '✗'}</span></li>`).join('')
+    : '<li class="muted">en attente du flux</li>';
+
+  const mesures = statistiques();
+  $('asan-stats').textContent = mesures.n
+    ? `${mesures.n} / ${mesures.plafond} trades clôturés · Total : ${mesures.totalR >= 0 ? '+' : ''}${mesures.totalR.toFixed(1)}R · Winrate : ${mesures.winrate.toFixed(0)} %`
+    : 'Aucun trade mesuré';
+  rendreAudit('asan-stats-audit', rapportAudit(lireJournal()));
+
+  const signal = evaluation && evaluation.signal;
+  if (signal) {
+    carte.className = `signal ${signal.direction === 'BUY' ? 'buy' : 'sell'}`;
+    $('asan-dir').textContent = signal.direction;
+    $('asan-heure').textContent = `Bougie M15 ${signal.ouvertureUtc || heureUtc(signal.epochBougie)}-${signal.clotureUtc || heureUtc(signal.epochBougie + 900)} UTC · Signal confirmé ${signal.heureEat} EAT`;
+    return;
+  }
+  $('asan-heure').textContent = plage && plage.provisoire ? 'Range figé à 09h00 EAT' : 'Prochain contrôle à la clôture M15';
+}
+
+function afficherTurtle() {
+  const evaluation = state.turtle;
+  const carte = $('turtle-carte');
+  carte.className = 'signal idle';
+
+  const actuelles = evaluation ? evaluation.conditions.filter((c) => c.ok).length : 0;
+  const auSignal = evaluation && evaluation.conditionsAuSignal ? evaluation.conditionsAuSignal : null;
+  $('turtle-dir').textContent = (evaluation && ETIQUETTES_C[evaluation.etat]) || 'ATTENTE';
+  $('turtle-score').textContent = `${auSignal === null ? actuelles : auSignal}/4`;
+  $('turtle-etat').textContent = evaluation ? TITRES_C[evaluation.etat] || 'Attente' : 'Connexion au flux…';
+  $('turtle-raison').textContent = evaluation ? evaluation.raison : 'en attente du flux';
+  $('turtle-mention').hidden = !evaluation || !['SIGNAL'].includes(evaluation.etat);
+  $('turtle-conditions-signal').hidden = auSignal === null;
+  $('turtle-conditions-signal').textContent = `Conditions au signal : ${auSignal}/4`;
+  $('turtle-etat-actuel').hidden = auSignal === null;
+  $('turtle-etat-actuel').textContent = evaluation ? `État actuel : ${TITRES_C[evaluation.etat] || 'Attente'}` : '';
+
+  const d = evaluation && evaluation.donchian;
+  const position = evaluation && (evaluation.position || evaluation.signal);
+  $('turtle-haut').textContent = d ? formaterPrix(d.high20) : '—';
+  $('turtle-bas').textContent = d ? formaterPrix(d.low20) : '—';
+  $('turtle-range').textContent = d ? formaterPrix(d.avgRange20) : '—';
+  /* Une position garde le risque figé à son entrée, pas celui du marché du jour. */
+  const risque = position && Number.isFinite(Number(position.riskDistance))
+    ? position.riskDistance
+    : (d ? d.riskDistance : null);
+  $('turtle-risque').textContent = risque === null ? '—' : formaterPrix(risque);
+  /* Le risque d'une position reste celui figé à son entrée. */
+  $('turtle-risque-dt').textContent = position ? "Risque à l'entrée" : 'Risque (2 × range moyenne)';
+  $('turtle-entry').textContent = position ? formaterPrix(position.entry) : '—';
+  $('turtle-sl').textContent = position ? formaterPrix(position.sl) : '—';
+  const sortie = position && position.exitLevel !== undefined && position.exitLevel !== null
+    ? formaterPrix(position.exitLevel)
+    : '—';
+  $('turtle-sortie').textContent = sortie;
+  $('turtle-tp').textContent = 'aucun';
+
+  const bougie = evaluation && evaluation.bougie;
+  $('turtle-bougie').textContent = bougie
+    ? `Bougie H4 ${heureUtc(bougie.epochSeconds)}-${heureUtc(bougie.epochSeconds + 4 * 3600)} UTC · confirmation ${bougie.confirmationEat} EAT`
+    : '—';
+
+  const prixLive = state.quote && state.quote.price;
+  $('turtle-live').textContent = prixLive ? `Prix live : ${formaterPrix(prixLive)} · information seule` : 'Prix live : —';
+
+  const conditions = evaluation && evaluation.conditions;
+  $('turtle-conditions').innerHTML = conditions && conditions.length
+    ? conditions.map((c) => `<li><span>${c.label}</span><span class="${c.ok ? 'ok' : 'non'}">${c.ok ? '✓' : '✗'}</span></li>`).join('')
+    : '<li class="muted">en attente du flux</li>';
+
+  const mesures = statistiquesC();
+  const derniere = mesureDerniereSortie();
+  $('turtle-stats').textContent = mesures.n
+    ? `${mesures.n} / ${mesures.plafond} trades clôturés · Total : ${mesures.totalR >= 0 ? '+' : ''}${mesures.totalR.toFixed(2)}R brut · Winrate : ${mesures.winrate.toFixed(0)} %`
+    : 'Aucun trade mesuré';
+  $('turtle-derniere').textContent = derniere;
+  rendreAudit('turtle-stats-audit', rapportAudit(lireJournalTurtle()));
+
+  if (evaluation && evaluation.signal) {
+    carte.className = `signal ${evaluation.signal.direction === 'BUY' ? 'buy' : 'sell'}`;
+    $('turtle-dir').textContent = evaluation.signal.direction;
+  } else if (evaluation && evaluation.position) {
+    carte.className = `signal ${evaluation.position.direction === 'BUY' ? 'buy' : 'sell'}`;
+    $('turtle-dir').textContent = evaluation.position.direction;
+  }
+}
+
+function afficherTitresModules() {
+  $('asan-audit').textContent = EFFICACITE_A.ligne;
+  $('asan-base').textContent = EFFICACITE_A.base;
+  $('turtle-audit').textContent = EFFICACITE_C.ligne;
+  $('turtle-base').textContent = EFFICACITE_C.base;
+  $('tab-asan').setAttribute('aria-label', `Onglet A · ASIAN · ${EFFICACITE_A.aria}`);
+  $('tab-turtle').setAttribute('aria-label', `Onglet C · TURTLE · ${EFFICACITE_C.aria}`);
 }
 
 function afficherCompteARebours() {
   const maintenant = Math.floor(Date.now() / 1000);
-  const pas = OM_UNITES[state.unite].step;
+  const pas = state.vue === 'ASAN' ? 900 : state.vue === 'TURTLE' ? 14400 : OM_UNITES[state.unite].step;
   const restant = pas - (maintenant % pas);
-  $('next-close').textContent = `prochaine bougie ${state.unite} dans ${String(Math.floor(restant / 60)).padStart(2, '0')}:${String(restant % 60).padStart(2, '0')}`;
+  $('next-close').textContent = `prochaine bougie ${state.vue === 'ASAN' ? 'M15' : state.vue === 'TURTLE' ? 'H4' : state.unite} dans ${String(Math.floor(restant / 60)).padStart(2, '0')}:${String(restant % 60).padStart(2, '0')}`;
 
   const plan = state.confirmes[state.unite] && state.confirmes[state.unite].plan;
   if (!plan) { $('signal-expire').textContent = '—'; return; }
@@ -198,8 +455,11 @@ function afficherTout() {
   afficherStatut();
   afficherPrix();
   afficherNav();
+  afficherVue();
   afficherSignal();
   afficherConditions();
+  afficherAsan();
+  afficherTurtle();
   afficherCompteARebours();
 }
 
@@ -363,8 +623,80 @@ function recalculer(client) {
     }
   }
 
+  const journalAvant = lireJournal();
+  const premiere = evaluateAsianRange({ bougies: convertir(client.candles.M15), h1: heures, nowSec: maintenant, journal: journalAvant });
+  if ((premiere.etat === 'SIGNAL' || premiere.etat === 'SIGNAL_DEJA_DONNE') && premiere.signal) {
+    creerEntree(premiere.signal);
+    const confirmation = premiere.signal.epochBougie + 900;
+    if (estFrais(confirmation, maintenant)) {
+      const texte = construireTexte({
+        module: 'ASIAN_RANGE_A',
+        type: 'SIGNAL',
+        direction: premiere.signal.direction,
+        entry: premiere.signal.entry,
+        sl: premiere.signal.sl,
+        tp: premiere.signal.tp,
+      });
+      envoyer(texte.titre, texte.corps, cleNotif('ASIAN_RANGE_A', 'SIGNAL', confirmation));
+    }
+  }
+  const journalApres = lireJournal();
+  state.asan = journalApres.length === journalAvant.length
+    ? premiere
+    : evaluateAsianRange({ bougies: convertir(client.candles.M15), h1: heures, nowSec: maintenant, journal: journalApres });
+
+  const h1Serie = convertir(client.candles.H1);
+  const turtleAvant = lireJournalTurtle();
+  const evalC = evaluateTurtleC({ h1: h1Serie, nowSec: maintenant, journal: turtleAvant });
+  if (evalC.etat === 'SORTIE_DONCHIAN' && evalC.position && evalC.sortie) {
+    cloturerDonchian(evalC.position.cle, evalC.sortie);
+    const confirmation = evalC.bougie.epochSeconds + 4 * 3600;
+    if (estFrais(confirmation, maintenant)) {
+      const texte = construireTexte({
+        module: 'TURTLE_C',
+        type: 'SORTIE',
+        direction: evalC.position.direction,
+        exitRef: evalC.sortie.exitRef,
+        resultatR: evalC.sortie.resultatR,
+      });
+      envoyer(texte.titre, texte.corps, cleNotif('TURTLE_C', 'SORTIE', confirmation));
+    }
+  } else if (evalC.etat === 'SIGNAL' && evalC.signal) {
+    creerEntreeTurtle(evalC.signal);
+    const confirmation = evalC.signal.epochBougie + 4 * 3600;
+    if (estFrais(confirmation, maintenant)) {
+      const texte = construireTexte({
+        module: 'TURTLE_C',
+        type: 'SIGNAL',
+        direction: evalC.signal.direction,
+        entry: evalC.signal.entry,
+        sl: evalC.signal.sl,
+      });
+      envoyer(texte.titre, texte.corps, cleNotif('TURTLE_C', 'SIGNAL', confirmation));
+    }
+  } else if (evalC.etat === 'POSITION_EN_COURS' && evalC.position && evalC.position.reconstruite) {
+    creerEntreeTurtle({
+      direction: evalC.position.direction,
+      entry: evalC.position.entreeBrute,
+      sl: evalC.position.slBrut,
+      riskDistance: evalC.position.riskBrut,
+      avgRange20: evalC.donchian.avgRange20,
+      donchianHigh20: evalC.donchian.high20,
+      donchianLow20: evalC.donchian.low20,
+      epochBougie: evalC.position.epochBougie,
+      heureEat: evalC.position.heureEat,
+      cle: evalC.position.cle,
+    });
+  }
+  const turtleApres = lireJournalTurtle();
+  state.turtle = turtleApres.length === turtleAvant.length && evalC.etat !== 'SORTIE_DONCHIAN'
+    ? evalC
+    : evaluateTurtleC({ h1: h1Serie, nowSec: maintenant, journal: turtleApres });
+
   afficherSignal();
   afficherConditions();
+  afficherAsan();
+  afficherTurtle();
   afficherCompteARebours();
 }
 
@@ -382,7 +714,11 @@ const client = new DerivClient({
   },
   onQuote: (quote) => {
     state.quote = quote;
+    suivrePrix(quote && quote.price);
+    suivrePrixTurtle(quote && quote.price);
     afficherPrix();
+    afficherAsan();
+    afficherTurtle();
     afficherCompteARebours();
   },
   onCandles: (tag) => {
@@ -401,15 +737,26 @@ setInterval(() => {
 
 /* ------------------------------------------------------------------ boutons */
 
-for (const unite of UNITES) {
-  const bouton = $(`tab-${unite.toLowerCase()}`);
+for (const vue of VUES) {
+  const bouton = $(`tab-${vue.toLowerCase()}`);
   if (!bouton) continue;
   bouton.addEventListener('click', () => {
-    state.unite = unite;
-    localStorage.setItem(CLE_UNITE, unite);
+    state.vue = vue;
+    if (vue === 'M5' || vue === 'M15') state.unite = vue;
+    /* Permission demandée au premier clic sur un onglet de module, jamais au chargement. */
+    if ((vue === 'ASAN' || vue === 'TURTLE')
+      && typeof Notification !== 'undefined'
+      && Notification.permission === 'default') {
+      Notification.requestPermission().catch(() => {});
+    }
+    localStorage.setItem(CLE_VUE, vue);
+    localStorage.setItem(CLE_UNITE, state.unite);
     afficherNav();
+    afficherVue();
     afficherSignal();
     afficherConditions();
+    afficherAsan();
+    afficherTurtle();
     afficherCompteARebours();
   });
 }
@@ -565,5 +912,6 @@ $('closed-copy').addEventListener('click', async () => {
 restaurerPlans();
 afficherAlerte();
 afficherPushRecu();
+afficherTitresModules();
 afficherTout();
 if (localStorage.getItem(CLE_ABONNEMENT)) afficherAbonnement(localStorage.getItem(CLE_ABONNEMENT));

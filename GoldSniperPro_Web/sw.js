@@ -2,7 +2,7 @@
    Aucun serveur, aucun push : l'app affiche elle-même l'alerte quand un signal
    est confirmé, le service worker la rend visible écran éteint ou app en fond. */
 
-const CACHE = 'or-momentum-v6';
+const CACHE = 'or-momentum-v11';
 const ASSETS = [
   './',
   './index.html',
@@ -10,6 +10,12 @@ const ASSETS = [
   './js/app.js',
   './js/deriv.js',
   './js/or_momentum.js',
+  './js/asian_range_a.js',
+  './js/asan_journal.js',
+  './js/turtle_c.js',
+  './js/turtle_journal.js',
+  './js/notifications.js',
+  './js/audit_stats.js',
   './manifest.webmanifest',
   './favicon.ico',
   './icons/icon-192.png',

@@ -218,3 +218,62 @@ main { padding: 0 16px 32px; display: grid; gap: 14px; }
 }
 .sub-json[hidden] { display: none; }
 code { background: rgba(255, 255, 255, 0.08); padding: 1px 5px; border-radius: 5px; font-size: 12px; }
+
+/* L attribut hidden doit gagner contre les display: flex/grid des cartes. */
+[hidden] { display: none !important; }
+
+/* MODULE A · ASIAN RANGE : titre de module et mention de non-validation. */
+.asan-module {
+  margin: 0 0 2px 2px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+  color: var(--or);
+}
+.asan-mention {
+  margin: 6px 0 0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  color: var(--or);
+}
+.asan .levels + .levels { margin-top: 8px; }
+
+/* Titres de module : nom, efficacité d'audit, base de calcul. */
+.module-titre {
+  margin: 4px 2px 10px;
+}
+.module-nom {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  color: var(--or);
+}
+.module-audit {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--texte);
+}
+.module-base {
+  margin: 2px 0 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.signal-ligne {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--texte);
+}
+
+/* Audit jour et mois des résultats mesurés, tableaux compacts. */
+.audit { margin-top: 10px; overflow-x: auto; }
+.audit h3 { margin: 12px 0 6px; font-size: 11px; letter-spacing: 0.6px; color: var(--muted); text-transform: uppercase; }
+.audit table { width: 100%; border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums; }
+.audit th, .audit td { padding: 3px 4px; text-align: right; white-space: nowrap; }
+.audit th:first-child, .audit td:first-child { text-align: left; }
+.audit thead th { color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--bord); }
+.audit tbody tr + tr td { border-top: 1px solid rgba(255, 255, 255, 0.04); }
